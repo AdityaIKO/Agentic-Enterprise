@@ -369,7 +369,7 @@ card(sl, M + 6.0, 5.2, W_ - 6.0, 1.8, "Aturan tetap menyaring dulu", "Kapasitas 
 # ==================================================================== 10 orchestrator
 sl = new_slide("Build: orchestrator dan knowledge graph", "b_orch", "orange", None, BTABS, "b_orch")
 card(sl, M, 1.1, 6.3, 1.0, "Orchestrator hanya memilih siapa yang bekerja", "Skor = 0,4 kapabilitas + 0,2 ketersediaan + 0,2 rekam jejak − 0,1 biaya − 0,1 risiko", "orange", True, 16, 12.5)
-table(sl, [["Permintaan", "Dirutekan ke", "Skor"], ["pembeli minta diskon, negosiasi harga", "quote", "0,37"], ["kapal mungkin roll, cek booking", "logistics", "0,38"], ["caption Instagram bahasa Jepang", "content", "0,36"], ["kapasitas pemasok untuk PO", "procurement", "0,34"], ["blah blah", "tidak ada: tanya pemilik", "-"]], M, 2.3, [3.7, 2.0, 0.8], 0.45, 11.5, "orange", None, True, 1)
+table(sl, [["Permintaan", "Dirutekan ke", "Skor"], ["pembeli minta diskon, negosiasi harga", "quote", "0,63"], ["kapal mungkin roll, cek booking", "logistics", "0,65"], ["caption Instagram bahasa Jepang", "content", "0,67"], ["kapasitas pemasok untuk PO", "procurement", "0,65"], ["blah blah", "tidak ada: tanya pemilik", "-"]], M, 2.3, [3.7, 2.0, 0.8], 0.45, 11.5, "orange", None, True, 1)
 text(sl, M, 5.1, 6.3, 0.4, "Ada di halaman Today: kotak 'Ask the orchestrator'", 13, 9, False, SLATE)
 card(sl, M + 6.5, 1.1, W_ - 6.5, 2.0, "Knowledge graph", "pembeli → order → produk → pemasok; order → pengiriman. Analisis dampak: bila pemasok X gagal, order mana yang kena. Riwayat pembeli jadi sinyal konsistensi di skor kepercayaan.", "teal", False, 16, 12.5)
 bars_v(sl, M + 6.5, 3.25, W_ - 6.5, 2.3, "Pencarian: top-1 benar", f"{RT['queries']} kueri, 7 bahasa, 16 dokumen", ["kata kunci", "vektor", "hibrid"], [RT["top1Pct"]["keywordOnly"], RT["top1Pct"]["vectorOnly"], RT["top1Pct"]["hybrid"]], [C["sky"], C["amber"], C["green"]], lambda v: f"{v:.0f}%", 125, "orange")
@@ -443,7 +443,7 @@ card(sl, M, 5.1, 6.2, 1.9, "Agent-to-agent", "Suatu hari pembeli mengirim RFQ le
 card(sl, M + 6.4, 5.1, W_ - 6.4, 1.9, "Nilai bagi Anda", "Waktu: RFQ bahasa apa pun terbaca. Risiko: injeksi dan konkurensi terukur. Kendali: tidak ada komitmen tanpa Anda. Biaya: sen sampai beberapa dolar per bulan.", "green", True, 15, 12.5)
 
 # ==================================================================== 16 status
-sl = new_slide("Status per komponen dan langkah berikutnya", "status", "amber", "8 selesai, 2 sebagian, 2 ditunda")
+sl = new_slide("Status per komponen dan langkah berikutnya", "status", "amber", "7 selesai, 2 sebagian, 2 ditunda")
 rows = [["Komponen", "Status"], ["Gateway AI, skema, fallback", "Selesai"], ["Penjaga injeksi, kepercayaan", "Selesai"], ["Ekstraksi RFQ", "Sebagian"], ["Knowledge graph, pencarian", "Selesai"], ["Orchestrator", "Selesai"], ["Utilitas, memori freight", "Selesai"],
         ["Tiga tingkat aksi, assurance, kunci", "Selesai"], ["WhatsApp masuk", "Selesai"], ["Reviewer terjemahan", "Sebagian"], ["WhatsApp keluar", "Ditunda"], ["Simulasi dengan AI", "Ditunda"]]
 fl_ = {(i, 1): {"Selesai": TINT["green"], "Sebagian": TINT["amber"], "Ditunda": TINT["rose"]}[rows[i][1]] for i in range(1, len(rows))}
