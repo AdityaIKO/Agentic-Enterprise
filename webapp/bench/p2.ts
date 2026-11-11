@@ -10,6 +10,8 @@ import { reviewCaption } from "../src/lib/agents/linguist";
 import { claimsCheck } from "../src/lib/agents/marketing";
 import { caption, PLATFORMS, LANGS, type LangId } from "../src/lib/agents/content";
 import { seedStore } from "../src/lib/seed";
+import { estimateFreight } from "../src/lib/agents/freight";
+import { rollOverDecision, ROLL_COSTS } from "../src/lib/agents/decision";
 import type { AiConfig, Transport } from "../src/lib/ai/gateway";
 
 let seed = 12345; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
@@ -184,6 +186,30 @@ const noisy = (t: Truth, e: number): Transport => async () => ({ text: JSON.stri
   const vecTop = (q: string) => { const qv = embed(q); return docs.map((d) => [d.id, cos(embed(d.text), qv)] as const).sort((a, b) => b[1] - a[1])[0][0]; };
   const hyTop = (q: string) => hybridSearch(docs, q, 1)[0].id;
   out.retrieval = { queries: Q.length, note: "Small hand-made query set (typos, 7 languages, grade-specific). Top-1 = a correct document ranked first. 16 documents only, so treat as a sanity check, not a benchmark.", top1Pct: { keywordOnly: pct(top1(kwTop)), vectorOnly: pct(top1(vecTop)), hybrid: pct(top1(hyTop)) } };
+
+  // ================================================================== B6 freight memory
+  const LANES_N = 200, WEEKS = 52; let errStatic = 0, errLast = 0, errAvg = 0, errMem = 0, nPred = 0, flipStatic = 0, flipMem = 0, nDec = 0;
+  const dayStr = (w: number) => new Date(Date.UTC(2026, 0, 5 + 7 * w)).toISOString().slice(0, 10);
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(2 * Math.PI * rnd());
+  for (let l = 0; l < LANES_N; l++) {
+    const st = seedStore(); st.freightRates = []; let rate = 2500 + rnd() * 1500; const truth: number[] = [], quotes: { w: number; usd: number }[] = [];
+    for (let w = 0; w < WEEKS; w++) {
+      rate *= Math.exp(0.025 * gauss() + (rnd() < 0.03 ? (rnd() < 0.6 ? 0.35 : -0.25) : 0));              // weekly drift plus rare shocks (disruption, rate war)
+      truth.push(rate);
+      if (w % 2 === 0) { const q = Math.round(rate * (1 + 0.05 * gauss())); quotes.push({ w, usd: q }); st.freightRates.push({ id: "q" + w, lane: "Hamburg", container: "40ft", usd: q, quotedOn: dayStr(w) }); }
+    }
+    const fixed = (truth.slice(0, 8).reduce((a, b) => a + b, 0) / 8);                                            // "set once" assumption, as in Project 1
+    for (let w = 10; w < WEEKS - 1; w++) {
+      const target = truth[w + 1], today = dayStr(w); const past = quotes.filter((q) => q.w <= w);
+      const memEst = estimateFreight({ ...st, freightRates: st.freightRates!.filter((r) => r.quotedOn <= today) } as any, "Hamburg", "40ft", today)!.usd;
+      const last = past[past.length - 1].usd, avg = past.filter((q) => q.w > w - 13).reduce((a, q) => a + q.usd, 0) / past.filter((q) => q.w > w - 13).length;
+      errStatic += Math.abs(fixed - target) / target; errLast += Math.abs(last - target) / target; errAvg += Math.abs(avg - target) / target; errMem += Math.abs(memEst - target) / target; nPred++;
+      for (const pr of [0.05, 0.2, 0.5]) { const c = (r: number) => ({ ...ROLL_COSTS, switchFee: Math.round(r * 0.25 + 100) }); const best = rollOverDecision(pr, 2, c(target)).chosen; nDec++; if (rollOverDecision(pr, 2, c(fixed)).chosen !== best) flipStatic++; if (rollOverDecision(pr, 2, c(memEst)).chosen !== best) flipMem++; }
+    }
+  }
+  out.freightMemory = { lanes: LANES_N, weeks: WEEKS, note: "SYNTHETIC rate series (weekly random walk plus rare shocks; a quote every 2 weeks with 5% noise). Shows how much staleness costs; real lanes will behave differently.",
+    nextWeekRateErrorPct: { fixedAssumptionSetOnce: +(100 * errStatic / nPred).toFixed(1), lastQuoteOnly: +(100 * errLast / nPred).toFixed(1), plainAverageLast13Weeks: +(100 * errAvg / nPred).toFixed(1), freightMemoryDecayWeighted: +(100 * errMem / nPred).toFixed(1) },
+    wrongActionPct: { fixedAssumption: +(100 * flipStatic / nDec).toFixed(1), freightMemory: +(100 * flipMem / nDec).toFixed(1) } };
 
   fs.mkdirSync("../outputs", { recursive: true });
   fs.writeFileSync("../outputs/project2_results.json", JSON.stringify(out, null, 1));

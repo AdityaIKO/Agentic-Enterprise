@@ -58,6 +58,7 @@ export interface Inquiry {
   createdAt: string;
   parsed: ParsedRfq;
   status: "new" | "quoted" | "won" | "lost";
+  source?: { channel: string; from?: string; messageId?: string };
   ai?: { usedModel: boolean; filledByModel: string[]; conflicts: string[]; flags: string[]; trust: number; trusted: boolean };
 }
 
@@ -168,6 +169,7 @@ export interface Lead {
 
 export interface Store {
   version: number;
+  freightRates?: import("./agents/freight").FreightRate[];   // dated forwarder quotes (freight rate memory)
   rev?: number;                // revision for optimistic locking (see store.ts)
   leads: Lead[];
   suppliers: Supplier[];

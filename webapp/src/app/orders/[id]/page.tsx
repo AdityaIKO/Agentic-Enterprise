@@ -3,6 +3,7 @@ import { load } from "@/lib/store";
 import { procurementPlan } from "@/lib/agents/procurement";
 import { checklist, HS, invoiceDraft, packingListDraft } from "@/lib/agents/docs";
 import { shipmentRisk } from "@/lib/agents/logistics";
+import { estimateFreight } from "@/lib/agents/freight";
 import { ActionButton, ProposalCard } from "@/components/Actions";
 import { usd } from "@/lib/format";
 
@@ -20,7 +21,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   try { plan = procurementPlan(o, prod, s); } catch (e) { planErr = (e as Error).message; }
   const docs = checklist(o);
   const sh = s.shipments.find((x) => x.orderId === o.id);
-  const risk = sh ? shipmentRisk(sh, o, s.today) : null;
+  const risk = sh ? shipmentRisk(sh, o, s.today, estimateFreight(s, o.destination, o.container, s.today)) : null;
   const inv = s.invoices.filter((i) => i.orderId === o.id);
   const props = s.proposals.filter((p) => p.status === "pending" && ((p.action.data as any)?.orderId === o.id));
   const sup = s.suppliers.find((x) => x.id === o.supplierId);
@@ -65,7 +66,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         <>
           <p>{sh.id}: {sh.carrier}, {sh.vessel}. Closing {sh.closing} ({risk.daysToClosing} days), ETD {sh.etd}, ETA {sh.eta}. Closing/roll-over risk: <span className={"tag " + risk.level}>{risk.level}</span></p>
           <ul className="tight">{risk.reasons.map((r, i) => <li key={i} className="warn">{r}</li>)}</ul>
-          <p className="mute">Decision support (expected cost per option, P(roll) = {Math.round(risk.decision.pRoll * 100)}%): {risk.decision.rows.map((r) => `${r.action} $${Math.abs(r.eu)}`).join(" · ")}. Lowest expected cost: <b>{risk.decision.chosen}</b>. You decide.</p>
+          <p className="mute">Decision support (expected cost per option, P(roll) = {Math.round(risk.decision.pRoll * 100)}%): {risk.decision.rows.map((r) => `${r.action} $${Math.abs(r.eu)}`).join(" · ")}. Lowest expected cost: <b>{risk.decision.chosen}</b>{risk.decision.stableAcrossRange === false && " (changes within the freight range: get a fresh quote)"}. You decide.</p>
+          <p className="mute">{risk.decision.freight}</p>
           {risk.missingDocs.length > 0 && <p className="mute">Not yet confirmed: {risk.missingDocs.join("; ")}</p>}
         </>
       ) : <p className="mute">No booking yet. Once the supplier confirms and the cargo has a ready date, book the vessel with closing at least 3 days after it.</p>}

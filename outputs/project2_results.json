@@ -101,5 +101,20 @@
    "vectorOnly": 83.3,
    "hybrid": 94.4
   }
+ },
+ "freightMemory": {
+  "lanes": 200,
+  "weeks": 52,
+  "note": "SYNTHETIC rate series (weekly random walk plus rare shocks; a quote every 2 weeks with 5% noise). Shows how much staleness costs; real lanes will behave differently.",
+  "nextWeekRateErrorPct": {
+   "fixedAssumptionSetOnce": 22.4,
+   "lastQuoteOnly": 5.9,
+   "plainAverageLast13Weeks": 9.2,
+   "freightMemoryDecayWeighted": 6
+  },
+  "wrongActionPct": {
+   "fixedAssumption": 2.2,
+   "freightMemory": 0.8
+  }
  }
 }

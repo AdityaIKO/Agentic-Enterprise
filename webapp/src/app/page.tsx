@@ -4,6 +4,7 @@ import { receivables } from "@/lib/agents/finance";
 import { ProposalCard, ActionButton } from "@/components/Actions";
 import { usd } from "@/lib/format";
 import Link from "next/link";
+import { OrchestratorBox } from "@/components/Forms2";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,9 @@ export default function Home() {
         <div className="kpi"><b>{usd(due)}</b>unpaid invoices</div>
         <div className="kpi"><b>{s.shipments.length}</b>active shipments</div>
       </div>
+
+      <h3>Ask the orchestrator</h3>
+      <OrchestratorBox />
 
       <h3>Needs your attention ({items.length})</h3>
       <table><tbody>
