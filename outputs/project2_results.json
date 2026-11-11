@@ -113,8 +113,8 @@
    "freightMemoryDecayWeighted": 6
   },
   "wrongActionPct": {
-   "fixedAssumption": 2.2,
-   "freightMemory": 0.8
+   "fixedAssumption": 0,
+   "freightMemory": 0
   }
  }
 }

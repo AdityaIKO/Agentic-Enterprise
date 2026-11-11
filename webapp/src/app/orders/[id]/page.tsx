@@ -21,7 +21,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   try { plan = procurementPlan(o, prod, s); } catch (e) { planErr = (e as Error).message; }
   const docs = checklist(o);
   const sh = s.shipments.find((x) => x.orderId === o.id);
-  const risk = sh ? shipmentRisk(sh, o, s.today, estimateFreight(s, o.destination, o.container, s.today)) : null;
+  const risk = sh ? shipmentRisk(sh, o, s.today, estimateFreight(s, o.destination, o.container, s.today, undefined, o.country)) : null;
   const inv = s.invoices.filter((i) => i.orderId === o.id);
   const props = s.proposals.filter((p) => p.status === "pending" && ((p.action.data as any)?.orderId === o.id));
   const sup = s.suppliers.find((x) => x.id === o.supplierId);

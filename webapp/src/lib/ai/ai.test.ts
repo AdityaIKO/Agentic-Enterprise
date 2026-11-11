@@ -238,3 +238,15 @@ test("whatsapp: signature verified, text extracted, duplicates and non-text igno
   const a = await intakeMessage(st, texts[0].text, "whatsapp", texts[0].fromMasked, texts[0].id); assert.equal(a.parsed.qtyT, 25); assert.equal(a.source?.messageId, "wamid.1");
   const b = await intakeMessage(st, texts[1].text, "whatsapp", texts[1].fromMasked, texts[1].id); assert.ok(b.ai!.flags[0].includes("injection"));
 });
+
+test("freight: country-level and past-shipment quotes (Turkey, Iraq, UAE, Yemen) feed port lookups", () => {
+  const st = seedStore();
+  const r = parseFreightRules("Turkey 40HC USD 10,500 (past shipment)\nIraq 40HC USD 14,000 past shipment\nUAE 40HC USD 13,000 past shipment\nYemen 40HC USD 11,000 past shipment", "2026-11-10");
+  assert.equal(r.length, 4); assert.deepEqual(r.map((x) => [x.lane, x.usd]), [["Turkey", 10500], ["Iraq", 14000], ["United Arab Emirates", 13000], ["Yemen", 11000]]);
+  assert.ok(r.every((x) => x.quotedOn < "2026-09-01" && x.container === "40ft"));
+  addRates(st, r, (p) => p + Math.random());
+  const mersin = estimateFreight(st, "Mersin", "40ft", "2026-11-10")!; assert.equal(mersin.usd, 10500); assert.ok(mersin.note.includes("Country-level"));
+  assert.ok(mersin.stale);                                                      // 90-day-old memory is flagged stale
+  assert.equal(estimateFreight(st, "Jebel Ali", "40ft", "2026-11-10")!.usd, 13000);
+  assert.equal(estimateFreight(st, "Somewhere", "40ft", "2026-11-10", undefined, "Iraq")!.usd, 14000);
+});

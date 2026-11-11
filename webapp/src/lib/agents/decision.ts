@@ -12,7 +12,7 @@ export function bestAction<S extends string>(actions: ActionUtility<S>[], dist: 
   return { chosen: rows[0].action, rows };
 }
 
-/** Roll-over handling. States: the vessel rolls (delay) or sails as booked. Costs in USD per container, negative = cost. */
+/** Roll-over handling. States: the vessel rolls (delay) or sails as booked. Costs in USD per container (re-booking scales with the number of containers), negative = cost. */
 export const ROLL_COSTS = { delayPerContainer: 1800, switchFee: 350, notifyCost: 25, delayMitigatedShare: 0.65 };
 export function rollOverDecision(pRoll: number, containers: number, c = ROLL_COSTS) {
   const dist: Outcome<"roll" | "ok">[] = [{ state: "roll", p: pRoll }, { state: "ok", p: 1 - pRoll }];
@@ -20,7 +20,7 @@ export function rollOverDecision(pRoll: number, containers: number, c = ROLL_COS
   const acts: ActionUtility<"roll" | "ok">[] = [
     { action: "keep booking", utility: { roll: delay, ok: 0 } },
     { action: "notify buyer, keep booking", utility: { roll: delay * (1 - c.delayMitigatedShare), ok: -c.notifyCost }, note: "buyer warned early: part of the delay penalty avoided" },
-    { action: "move to an earlier vessel", utility: { roll: -c.switchFee, ok: -c.switchFee }, note: "fee is paid either way" },
+    { action: "move to an earlier vessel", utility: { roll: -c.switchFee * containers, ok: -c.switchFee * containers }, note: "re-booking cost per container, paid either way" },
   ];
   return bestAction(acts, dist);
 }
@@ -29,7 +29,7 @@ export function realisedCost(action: string, rolled: boolean, containers: number
   const delay = c.delayPerContainer * containers;
   if (action === "keep booking") return rolled ? delay : 0;
   if (action === "notify buyer, keep booking") return rolled ? delay * (1 - c.delayMitigatedShare) : c.notifyCost;
-  return c.switchFee;
+  return c.switchFee * containers;
 }
 
 /** Supplier choice by utility: U = w1*ServiceLevel - w2*Cost - w3*Risk (the course's supplier example). Rules (capacity, floor) still filter first. */

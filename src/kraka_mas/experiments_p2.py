@@ -13,13 +13,13 @@ C = dict(delay=1800.0, switch=350.0, notify=25.0, mitigated=0.65)
 def realised(action, rolled, k):
     if action == "keep": return C["delay"] * k * rolled
     if action == "notify": return C["delay"] * k * (1 - C["mitigated"]) * rolled + C["notify"] * (1 - rolled)
-    return C["switch"] * np.ones_like(k, dtype=float)             # move to an earlier vessel: fee is paid, assumed not to roll
+    return C["switch"] * k                                         # move to an earlier vessel: re-booking fee per container, assumed not to roll
 
 
 def eu(action, p, k):
     if action == "keep": return p * C["delay"] * k
     if action == "notify": return p * C["delay"] * k * (1 - C["mitigated"]) + (1 - p) * C["notify"]
-    return C["switch"] * np.ones_like(p)
+    return C["switch"] * k
 
 
 def main():

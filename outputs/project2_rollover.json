@@ -9,16 +9,16 @@
  "avg_cost_per_shipment_usd": {
   "always_keep": 489.6,
   "always_notify": 193.0,
-  "always_switch": 350.0,
-  "rule_switch_if_p_over_50": 460.6,
+  "always_switch": 701.8,
+  "rule_switch_if_p_over_50": 465.1,
   "rule_notify_if_p_over_25": 371.2,
-  "expected_utility": 168.4,
-  "hindsight_best_unachievable": 46.9
+  "expected_utility": 191.5,
+  "hindsight_best_unachievable": 95.2
  },
  "share_of_decisions": {
   "keep": 0.02,
-  "notify": 0.854,
-  "switch": 0.126
+  "notify": 0.969,
+  "switch": 0.011
  },
  "risk_model": {
   "auc": 0.7580831408775982,
