@@ -1,24 +1,14 @@
-// Optional LLM layer. Agents work without it (template drafts). With AI_API_KEY set, drafts are polished by the model,
-// but the model only rewrites text: numbers, prices and claims come from the agents and are re-checked by the claims guardrail.
+// Optional language-model polish for drafts. Goes through the AI gateway (any OpenAI-compatible endpoint; none configured = unchanged draft).
+// The model may only reword: every number in the draft must survive unchanged, otherwise the original draft is kept.
+import { aiJson, obj, str } from "./ai/gateway";
+
+const nums = (t: string) => (t.match(/\d+(?:[.,]\d+)?/g) ?? []).sort().join("|");
+
 export async function polish(instruction: string, draft: string): Promise<{ text: string; usedLlm: boolean }> {
-  const key = process.env.AI_API_KEY, model = process.env.AI_MODEL;
-  if (!key || !model) return { text: draft, usedLlm: false };
-  try {
-    const res = await fetch("https://api.model-provider.example/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": key, "api-version": "2023-06-01" },
-      body: JSON.stringify({
-        model,
-        max_tokens: 700,
-        system: "You edit business drafts for a charcoal exporter. Keep every number, price, date and factual claim exactly as given. Do not add claims, certifications or capacities. Return only the edited text.",
-        messages: [{ role: "user", content: `${instruction}\n\nDRAFT:\n${draft}` }],
-      }),
-    });
-    if (!res.ok) return { text: draft, usedLlm: false };
-    const j = (await res.json()) as { content?: { text?: string }[] };
-    const t = j.content?.[0]?.text?.trim();
-    return t ? { text: t, usedLlm: true } : { text: draft, usedLlm: false };
-  } catch {
-    return { text: draft, usedLlm: false };
-  }
+  const r = await aiJson<{ text: string }>("polish", {
+    system: 'You edit business drafts for a charcoal exporter. Keep every number, price, date and factual claim exactly as given. Do not add claims, certifications or capacities. Reply with JSON {"text": the edited text}.',
+    user: `${instruction}\n\nDRAFT:\n${draft}`, validate: obj<{ text: string }>({ text: str(6000) }), fallback: { text: draft },
+  });
+  if (!r.usedModel || nums(r.value.text) !== nums(draft)) return { text: draft, usedLlm: false };
+  return { text: r.value.text, usedLlm: true };
 }

@@ -1,0 +1,27 @@
+{
+ "n_test": 1000,
+ "assumptions": {
+  "delay": 1800.0,
+  "switch": 350.0,
+  "notify": 25.0,
+  "mitigated": 0.65
+ },
+ "avg_cost_per_shipment_usd": {
+  "always_keep": 489.6,
+  "always_notify": 193.0,
+  "always_switch": 350.0,
+  "rule_switch_if_p_over_50": 460.6,
+  "rule_notify_if_p_over_25": 371.2,
+  "expected_utility": 168.4,
+  "hindsight_best_unachievable": 46.9
+ },
+ "share_of_decisions": {
+  "keep": 0.02,
+  "notify": 0.854,
+  "switch": 0.126
+ },
+ "risk_model": {
+  "auc": 0.7580831408775982,
+  "brier": 0.10213982556179552
+ }
+}

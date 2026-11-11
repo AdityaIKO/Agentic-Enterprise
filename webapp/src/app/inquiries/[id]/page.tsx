@@ -43,6 +43,10 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
       <p className="lead">Status: <b>{inq.status}</b></p>
       <h3>Buyer message</h3>
       <pre>{inq.raw}</pre>
+      {inq.ai && (inq.ai.flags.length > 0 || inq.ai.conflicts.length > 0 || inq.ai.usedModel) && (
+        <div className="card"><b>AI reading</b> <span className="mute">(source trust {inq.ai.trust}{inq.ai.trusted ? ", trusted" : ", not yet trusted"})</span>
+          <ul className="tight">{inq.ai.usedModel && <li className="ok">A language model filled: {inq.ai.filledByModel.join(", ") || "nothing (rules already read everything)"}.</li>}{inq.ai.conflicts.map((c, i) => <li key={i} className="warn">{c}</li>)}{inq.ai.flags.map((f, i) => <li key={i} className="warn">{f}</li>)}</ul></div>
+      )}
 
       <h3>What the RFQ agent understood</h3>
       <table><tbody>

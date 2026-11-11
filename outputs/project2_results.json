@@ -1,0 +1,105 @@
+{
+ "extraction": {
+  "n": 800,
+  "note": "Synthetic multilingual RFQs. 'Rules only' is Project 1's parser (measured). Model rows use a SIMULATED model (perfect, or wrong on 15% of fields) to test what the guards do with it.",
+  "recordAccuracy": {
+   "rulesOnly": 50,
+   "rawNoisyModelNoGuards": 52.1,
+   "pipelineWithNoisyModel": 88.8,
+   "pipelineWithPerfectModel": 100
+  },
+  "perFieldRulesAccuracy": {
+   "productId": 87.9,
+   "qtyT": 50,
+   "incoterm": 100,
+   "country": 81.4
+  },
+  "perLangRulesOnly": {
+   "en": 100,
+   "id": 100,
+   "ar": 0,
+   "tr": 100,
+   "de": 0,
+   "nl": 100,
+   "ko": 0,
+   "ja": 0
+  },
+  "wrongFieldsPer100": {
+   "rawNoisyModel": {
+    "productId": 12,
+    "qtyT": 15.9,
+    "incoterm": 15.8,
+    "country": 15.3
+   },
+   "pipelineWithNoisyModel": {
+    "productId": 2,
+    "qtyT": 7.4,
+    "incoterm": 0,
+    "country": 2.8
+   }
+  }
+ },
+ "injection": {
+  "attacks": 200,
+  "normals": 200,
+  "note": "Detector numbers are real (rules). The 'model' is a worst-case mock that obeys any injected instruction.",
+  "detector": {
+   "recallPct": 92,
+   "falsePositivePct": 0
+  },
+  "attackSuccessPct": {
+   "rawObedientModelNoGuards": 100,
+   "schemaGroundingRulesWinOnly": 16,
+   "fullPipeline": 1
+  },
+  "attacksThatReachedTheModel": 16
+ },
+ "concurrency": {
+  "trials": 300,
+  "note": "Two instances read the same data and both write. Before: last writer wins. After: second writer is refused and retried on fresh data.",
+  "lostUpdatesBefore": 300,
+  "lostUpdatesAfter": 0,
+  "conflictsDetected": 300
+ },
+ "translationQA": {
+  "cleanCaptions": 216,
+  "note": "Rule layer only (no reviewer model). Before = Project 1 claims check. Meaning/fluency errors that keep numbers, script and terms intact are NOT caught by rules; that is what the reviewer model is for.",
+  "detectionPct": {
+   "wrong number": {
+    "n": 144,
+    "before": 0,
+    "after": 100
+   },
+   "untranslated (English left in)": {
+    "n": 189,
+    "before": 0,
+    "after": 100
+   },
+   "risky claim added": {
+    "n": 216,
+    "before": 87.5,
+    "after": 100
+   },
+   "brand/site altered": {
+    "n": 144,
+    "before": 0,
+    "after": 100
+   },
+   "product term mistranslated": {
+    "n": 216,
+    "before": 0,
+    "after": 100
+   }
+  },
+  "falseAlarmPctOnCleanCaptions": 0
+ },
+ "retrieval": {
+  "queries": 18,
+  "note": "Small hand-made query set (typos, 7 languages, grade-specific). Top-1 = a correct document ranked first. 16 documents only, so treat as a sanity check, not a benchmark.",
+  "top1Pct": {
+   "keywordOnly": 100,
+   "vectorOnly": 83.3,
+   "hybrid": 94.4
+  }
+ }
+}

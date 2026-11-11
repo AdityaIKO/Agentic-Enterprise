@@ -65,6 +65,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         <>
           <p>{sh.id}: {sh.carrier}, {sh.vessel}. Closing {sh.closing} ({risk.daysToClosing} days), ETD {sh.etd}, ETA {sh.eta}. Closing/roll-over risk: <span className={"tag " + risk.level}>{risk.level}</span></p>
           <ul className="tight">{risk.reasons.map((r, i) => <li key={i} className="warn">{r}</li>)}</ul>
+          <p className="mute">Decision support (expected cost per option, P(roll) = {Math.round(risk.decision.pRoll * 100)}%): {risk.decision.rows.map((r) => `${r.action} $${Math.abs(r.eu)}`).join(" · ")}. Lowest expected cost: <b>{risk.decision.chosen}</b>. You decide.</p>
           {risk.missingDocs.length > 0 && <p className="mute">Not yet confirmed: {risk.missingDocs.join("; ")}</p>}
         </>
       ) : <p className="mute">No booking yet. Once the supplier confirms and the cargo has a ready date, book the vessel with closing at least 3 days after it.</p>}

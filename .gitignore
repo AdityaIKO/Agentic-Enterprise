@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 docs/_formulas/
 .pytest_cache/
+
+# real inquiries / private data for benchmarks (never commit)
+webapp/data/

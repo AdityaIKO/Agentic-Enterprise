@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { load, save, propose } from "@/lib/store";
+import { load, save, propose, audit } from "@/lib/store";
 import { PLATFORMS, LANGS, caption, captionCheck, type LangId, type PlatformId } from "@/lib/agents/content";
+import { reviewCaption } from "@/lib/agents/linguist";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +12,17 @@ export async function POST(req: Request) {
   const p = s.products.find((x) => x.id === productId);
   const L = (langs ?? []).filter((l) => LANGS.some((x) => x.id === l)); const PL = PLATFORMS.filter((x) => (platforms ?? []).includes(x.id));
   if (!p || !L.length || !PL.length) return NextResponse.json({ error: "choose a product, at least one language and one platform" }, { status: 400 });
-  const flags = new Set<string>(); const lines: string[] = [];
-  for (const pl of PL) for (const l of L) { const text = caption(p, l, pl); const chk = captionCheck(text, s.settings); chk.flags.forEach((f) => flags.add(f)); lines.push(`[${pl.name} / ${l}] ${text.replace(/\n+/g, " | ")}`); }
-  const prop = propose(s, { agent: "Content studio agent", title: `Publish content pack: ${p.name} (${PL.length} platforms, ${L.length} languages)`, summary: flags.size ? `Claims check FLAGGED: ${[...flags].join(", ")}. Review before use.` : "Claims check passed: only verified claims used. Translations are drafts: have a native speaker check them.", detail: lines.join("\n"), action: { type: "publish_content", data: { productId, langs: L, platforms: PL.map((x) => x.id) } }, level: 2 });
+  const flags = new Set<string>(); const lines: string[] = []; const review: string[] = []; let human = 0, fix = 0, scoreSum = 0, n = 0, llmUsed = false;
+  for (const pl of PL) for (const l of L) {
+    const text = caption(p, l, pl); const chk = captionCheck(text, s.settings); chk.flags.forEach((f) => flags.add(f));
+    const rep = await reviewCaption(text, l, caption(p, "en", pl), pl, s.settings);          // linguist supervisor: rules always, reviewer model if configured
+    llmUsed ||= Boolean(rep.llm); scoreSum += rep.score; n++;
+    if (rep.status === "needs_human") human++; else if (rep.status === "fix") fix++;
+    if (rep.status !== "pass") review.push(`[${pl.name} / ${l}] ${rep.status}: ${rep.checks.filter((c) => !c.ok).map((c) => `${c.id} (${c.detail})`).join("; ") || "reviewer score below bar"}`);
+    lines.push(`[${pl.name} / ${l}] ${rep.finalText.replace(/\n+/g, " | ")}  (review ${rep.score}/5, ${rep.status})`);
+  }
+  audit(s, "Linguist agent", "ai.review", `${n} captions: ${n - human - fix} pass, ${fix} fix, ${human} need a human; ${llmUsed ? "reviewer model used" : "rule checks only"}`);
+  const prop = propose(s, { agent: "Content studio agent", title: `Publish content pack: ${p.name} (${PL.length} platforms, ${L.length} languages)`, summary: (flags.size ? `Claims check FLAGGED: ${[...flags].join(", ")}. ` : "Claims check passed. ") + `Linguist review (${llmUsed ? "reviewer model + rules" : "rules only; meaning not verified"}): avg ${(scoreSum / Math.max(1, n)).toFixed(1)}/5, ${human} caption(s) need a human check, ${fix} need a fix.`, detail: (review.length ? "REVIEW FINDINGS\n" + review.join("\n") + "\n\n" : "") + lines.join("\n"), action: { type: "publish_content", data: { productId, langs: L, platforms: PL.map((x) => x.id) } }, level: 2 });
   save(s);
   return NextResponse.json({ proposalId: prop.id });
 }

@@ -44,7 +44,7 @@ const PACKS: Record<LangId, Pack> = {
     chips: { coconut: "Low ash · long burn", sawdust: "Pressed sawdust · even burn", hardwood: "Hardwood lump · long burn" }, hook: "Sourcing charcoal?", why: "Why KrakaCoal", shipping: "FOB Central Java, full-container supply", tags: ["charcoal", "shisha", "hookah", "bbq", "indonesia", "export"] },
   id: { type: { coconut: "Arang shisha batok kelapa", sawdust: "Arang serbuk gergaji", hardwood: "Arang kayu keras" }, tail: "langsung dari Indonesia", verified: "Setiap batch diuji lab · FOB Jawa Tengah · mulai 1 kontainer penuh", cta: "Minta penawaran", ash: "Abu", burn: "Bakar", upTo: "hingga", grade: "Grade",
     chips: { coconut: "Abu rendah · bakar lama", sawdust: "Serbuk gergaji dipres · bakar merata", hardwood: "Arang kayu keras · bakar lama" }, hook: "Cari pemasok arang?", why: "Mengapa KrakaCoal", shipping: "FOB Jawa Tengah, pasokan per kontainer penuh", tags: ["arang", "shisha", "hookah", "bbq", "indonesia", "ekspor"] },
-  ar: { type: { coconut: "فحم الشيشة من قشور جوز الهند", sawdust: "فحم نشارة الخشب", hardwood: "فحم الخشب الصلب" }, tail: "مباشرة من إندونيسيا", verified: "كل دفعة مفحوصة مخبريًا · تسليم FOB جاوة الوسطى · من حاوية كاملة واحدة", cta: "اطلب عرض سعر", ash: "الرماد", burn: "مدة الاحتراق", upTo: "حتى", grade: "الدرجة",
+  ar: { type: { coconut: "فحم الشيشة من قشور جوز الهند", sawdust: "فحم نشارة الخشب", hardwood: "فحم الخشب الصلب" }, tail: "مباشرة من إندونيسيا", verified: "كل دفعة مفحوصة مخبريًا · تسليم FOB جاوة الوسطى · من 1 حاوية كاملة", cta: "اطلب عرض سعر", ash: "الرماد", burn: "مدة الاحتراق", upTo: "حتى", grade: "الدرجة",
     chips: { coconut: "رماد قليل · احتراق طويل", sawdust: "نشارة مضغوطة · احتراق منتظم", hardwood: "خشب صلب · احتراق طويل" }, hook: "تبحث عن مورّد فحم؟", why: "لماذا كراكا كول", shipping: "تسليم FOB جاوة الوسطى، توريد حاويات كاملة", tags: ["فحم_شيشة", "shisha", "hookah", "فحم", "اندونيسيا", "تصدير"] },
   tr: { type: { coconut: "Hindistan cevizi kabuğu nargile kömürü", sawdust: "Talaş kömürü", hardwood: "Sert odun kömürü" }, tail: "doğrudan Endonezya'dan", verified: "Laboratuvarda test edilmiş partiler · FOB Orta Cava · 1 tam konteynerden başlayarak", cta: "Teklif isteyin", ash: "Kül", burn: "Yanma", upTo: "en fazla", grade: "Sınıf",
     chips: { coconut: "Düşük kül · uzun yanma", sawdust: "Preslenmiş talaş · düzenli yanma", hardwood: "Sert odun · uzun yanma" }, hook: "Kömür mü arıyorsunuz?", why: "Neden KrakaCoal", shipping: "FOB Orta Cava, tam konteyner tedarik", tags: ["kömür", "nargile", "shisha", "mangal", "endonezya", "ihracat"] },
@@ -58,6 +58,7 @@ const PACKS: Record<LangId, Pack> = {
     chips: { coconut: "低灰分 · 長時間燃焼", sawdust: "圧縮おがくず · 均一な燃焼", hardwood: "硬木 · 長時間燃焼" }, hook: "炭をお探しですか?", why: "KrakaCoalが選ばれる理由", shipping: "FOB 中部ジャワ、コンテナ単位で供給", tags: ["炭", "シーシャ", "水タバコ", "BBQ", "インドネシア", "輸出"] },
 };
 export const pack = (l: LangId) => PACKS[l];
+export const PACKS_FOR_REVIEW = PACKS;
 export const SITE = "krakacoal.com";
 
 /** Localised one-line spec from the stored product spec text (numbers are language-neutral). */

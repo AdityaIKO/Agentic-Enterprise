@@ -38,7 +38,8 @@ Data lives in `data/store.json` (created from demo seed data on first run). Edit
 ## Environment variables (`.env.example`)
 * `APP_PASSWORD`: HTTP Basic auth for the whole app (user `admin`). Set it on any public deployment.
 * `BRAVE_SEARCH_API_KEY`: turns on web discovery in the Lead finder (public search results only; LinkedIn pages are never scraped).
-* `AI_API_KEY` and `AI_MODEL` (both required; the model name is yours to choose): lets a language model polish replies and content. The model only rewrites text; numbers and claims come from the agents and the claims guardrail.
+* `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (key only if the provider needs one), optional `AI_REVIEW_MODEL`: any OpenAI-compatible endpoint, including a free local model (Ollama). Lets a language model read free-form RFQs, review translations and polish drafts. Without them everything runs on rules and templates. The model never decides prices, numbers or claims; guards in code check it on the way in and out.
+* `AI_PRICE_IN_PER_M`, `AI_PRICE_OUT_PER_M`: optional price per million tokens, only to estimate cost on the Assurance page.
 * `DATA_FILE`: path of the JSON data file.
 
 ## Honest limits
