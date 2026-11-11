@@ -196,7 +196,7 @@ const noisy = (t: Truth, e: number): Transport => async () => ({ text: JSON.stri
     for (let w = 0; w < WEEKS; w++) {
       rate *= Math.exp(0.025 * gauss() + (rnd() < 0.03 ? (rnd() < 0.6 ? 0.35 : -0.25) : 0));              // weekly drift plus rare shocks (disruption, rate war)
       truth.push(rate);
-      if (w % 2 === 0) { const q = Math.round(rate * (1 + 0.05 * gauss())); quotes.push({ w, usd: q }); st.freightRates.push({ id: "q" + w, lane: "Hamburg", container: "40ft", usd: q, quotedOn: dayStr(w) }); }
+      if (w % 2 === 0) { const q = Math.round(rate * (1 + 0.05 * gauss())); quotes.push({ w, usd: q }); st.freightRates.push({ id: "q" + w, lane: "Hamburg", container: "40ft", usd: q, quotedOn: dayStr(w), source: "owner" }); }
     }
     const fixed = (truth.slice(0, 8).reduce((a, b) => a + b, 0) / 8);                                            // "set once" assumption, as in Project 1
     for (let w = 10; w < WEEKS - 1; w++) {
