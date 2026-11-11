@@ -343,7 +343,7 @@ sl = base("Agenda", "Eleven blocks, one framework", "Click a tile to jump. Each 
 AG = [("01", "6.1 Evolutionary landscape", "where KCMAS sits; loop; state; autonomy levels", "s61a"), ("02", "6.2 Structural intelligence", "hybrid organisation; delegation score", "s62a"), ("03", "6.3 Knowledge fabric", "graph, trust score, connectivity", "s63a"),
       ("04", "6.4 Decision mechanisms", "expected utility; hybrid pipeline", "s64a"), ("05", "6.5 Adaptive learning", "what adapts; what is roadmap", "s65a"), ("06", "6.6 Emergent behaviour", "concurrency; control mechanisms", "s66a"),
       ("07", "6.7 Agentic engineering", "lifecycle; adapters; quality gates", "s67a"), ("08", "6.8 Production infrastructure", "runtime; cost; WhatsApp", "s68a"), ("09", "6.9 Assurance", "tiers; metrics; audit", "s69a"),
-      ("10", "6.10 Transformation", "value; roles; agentic economy", "s610a"), ("11", "Synthesis", "results; EAS map; status; outcomes", "syn1"), ("+", "Project 1 to Project 2", "what changed, in numbers", "delta")]
+      ("10", "6.10 Transformation", "value; roles; agentic economy", "s610a"), ("11", "Synthesis", "results; restraint; EAS map; status", "syn1"), ("+", "Project 1 to Project 2", "what changed, in numbers", "delta")]
 tw_, th_ = (WW - 3 * 0.2) / 4, 1.32
 for i, (n_, t_, b_, k_) in enumerate(AG):
     x = X0 + (i % 4) * (tw_ + 0.2); y = 1.95 + (i // 4) * (th_ + 0.14)
@@ -375,7 +375,7 @@ rows = [["Stage", "Definition", "Focus", "KCMAS example"],
         ["Intelligent Agent", "Perceives the environment and selects an action", "Perception-Action", "RFQ agent reading a buyer message, Finance agent watching invoices"],
         ["AI Agent", "Reasoning, memory and tools to complete a task", "Task completion", "Content studio agent with the linguist reviewer"],
         ["Agentic AI", "Forms a plan and runs actions toward a goal", "Goal achievement", "Quote workflow: read, price, negotiate, propose, approve"],
-        ["Agentic System", "Agents with enterprise apps, humans and governance", "Business outcome", "11 agents + message bus + owner approval + audit"]]
+        ["Agentic System", "Agents with enterprise apps, humans and governance", "Business outcome", "12 agents + shared store and event log + owner approval + audit"]]
 tbl(sl, rows, X0, 2.95, [2.1, 3.9, 1.9, 4.53], 0.46, 11.5)
 key(sl, "The evolution is not only smarter models: KCMAS turns predictions and drafts into governed action.")
 
@@ -426,19 +426,31 @@ rows = [["Level", "Mode", "Human role", "In KCMAS"],
         ["L1", "Assistive AI", "Human decides", "AI drafts, reads, summarises (auto tier)"],
         ["L2", "Recommendation AI", "Human approves", "EVERY commitment: quotes, orders, POs, outreach, publishing"],
         ["L3", "Semi-autonomous", "Handles exceptions", "Simulation only (arm B2)"],
-        ["L4", "Highly autonomous", "Supervises", "Not built"],
-        ["L5", "Bounded autonomy", "Governance oversight", "Not built"]]
+        ["L4", "Highly autonomous", "Supervises", "Not built (why: next slide)"],
+        ["L5", "Bounded autonomy", "Governance oversight", "Not built (why: next slide)"]]
 fl = {(3, j): TINT["sage"] for j in range(4)}
 tbl(sl, rows, X0, 1.95, [1.0, 2.7, 2.6, 6.13], 0.5, 12, "blue", fl)
 formula(sl, X0, 5.55, WW, 0.85, ["Policy: if Action in {pay, transfer, change bank, edit audit} then Block;  if Action commits the business then HumanApproval = TRUE"], "POLICY-BOUNDED ACTION", "clay")
 key(sl, "Higher autonomy demands stronger controls: KCMAS chooses L2 for commitments and measures what L3 would cost in the simulator.")
 
+
+sl = base("6.1  Evolutionary Landscape", "Why L4 and L5 are not built", "Autonomy is earned with evidence for each action class; it is not declared", "s61f", "s61")
+rows = [["Reason", "What it means for a charcoal trader"],
+        ["Irreversible commitments", "A confirmed price, purchase order or order binds the company and the owner's reputation. An agent cannot take a sent commitment back."],
+        ["Small data", "About 50 to 200 inquiries a month: one action class needs months of decisions before there is statistical evidence that it is safe."],
+        ["No real-model evidence yet", "Every number that involves a language model so far comes from a simulated model."],
+        ["Residual injection risk", "Categorical fields such as the grade cannot be checked against the text: 1% of attacks still got through in the worst-case test."],
+        ["Platform rules", "WhatsApp's terms limit automated sending and forbid unofficial automation; a ban would stop the business."],
+        ["The owner's own rule", "Every commitment goes through the owner. L4 would remove the person who carries the accountability."]]
+tbl(sl, rows, X0, 1.95, [3.0, 9.43], 0.5, 11.5, "blue")
+formula(sl, X0, 5.6, WW, 0.8, ["Gate per action class:  decided >= 30  AND  approval >= 95%  AND  zero violations  AND  low impact"], "WHAT WOULD HAVE TO BE TRUE", "sand")
+key(sl, "Low-impact classes (reminders, notes, content) can be discussed for L3 on the Assurance page; paying, transferring or changing bank details stay blocked at every level.")
 # ==================================================================== 6.2
-sl = base("6.2  C4  Structural Intelligence", "Agent organisation: a hybrid structure", "Peers on a signed message bus, an orchestrator for routing, the owner on top", "s62a", "s62")
+sl = base("6.2  C4  Structural Intelligence", "Agent organisation: a hybrid structure", "Peers that share one data store and an event log, an orchestrator that routes, the owner on top", "s62a", "s62")
 mc(sl, X0, 1.95, WW, 0.8, "Structural intelligence organises agents, functions, tools and workflows into modules so complex tasks can be divided, coordinated and executed. Flow: Enterprise goal > decomposition > delegation > coordination > execution.")
 rows = [["Pattern", "Meaning", "Strength", "Risk", "KCMAS"],
         ["Hierarchical", "A supervisor directs specialists", "Clear control, easy audit", "Supervisor bottleneck", "Owner and orchestrator"],
-        ["Peer-to-peer", "Agents coordinate as equals", "Flexible, resilient", "Complex coordination", "Contract Net for suppliers"],
+        ["Peer-to-peer", "Agents coordinate as equals", "Flexible, resilient", "Complex coordination", "Contract Net for suppliers (simulator); event log in the app"],
         ["Hybrid", "Hierarchy plus peer collaboration", "Balance of control and agility", "More complex design", "Chosen"]]
 tbl(sl, rows, X0, 2.9, [1.8, 3.1, 2.7, 2.3, 2.53], 0.45, 11, "blue", {(3, j): TINT["sage"] for j in range(5)})
 box(sl, X0, 4.85, WW, 1.5, WHT, MIST, 1.0, radius=0.04)
@@ -476,6 +488,28 @@ rows = [["Trigger", "Delegated agent", "Action", "System"],
 tbl(sl, rows, X0, 2.85, [3.0, 2.5, 4.9, 2.03], 0.45, 11)
 key(sl, "Scaling autonomy needs specialisation plus orchestration, not simply more agents.")
 
+
+sl = base("6.2  C4  Structural Intelligence", "How agents know what the others did", "An event layer: agents stay pure functions, events carry the news", "s62d", "s62")
+flow(sl, X0, 1.95, WW, 1.3, [("Producers", "RFQ intake, quote route, owner decisions, Freight page, Suppliers page", "gray"), ("Event log", "typed events, last 500 kept, loop guard at depth 3", "blue"), ("Subscribers", "Customer memory, Logistics, Procurement", "teal"), ("Effects", "memory updated, notice for the owner, follow-up event", "sage")], 0.3, (14, 11))
+rows = [["Event", "Published by", "Reacts", "Result"],
+        ["inquiry.received", "RFQ agent", "Customer memory", "Profile updated, intent scored; 'Hot buyer' notice if score is 8 or more"],
+        ["quote.proposed", "Quote agent", "Customer memory", "Timeline entry; stage becomes quoted"],
+        ["proposal.decided", "Governance (owner)", "Customer memory", "Stage won or lost; order counts updated"],
+        ["freight.rate_added", "Freight page", "Logistics", "Re-evaluates open shipments; emits shipment.decision_changed if the cheapest action flips"],
+        ["supplier.changed", "Suppliers page", "Procurement", "Finds open orders that depend on the supplier; emits orders.at_risk"]]
+tbl(sl, rows, X0, 3.45, [2.4, 2.2, 2.2, 5.63], 0.42, 11, "teal")
+cap(sl, X0, 6.05, WW, "Events only read, update memory and raise notices. Anything that commits the business is still a proposal for the owner. The Agent activity page shows every event and who reacted.")
+key(sl, "Agents coordinate through shared facts, not through each other's code: any agent can be added by subscribing to an event.")
+
+sl = base("6.2  C4  Structural Intelligence", "Communication options, and why we stop at an event log", "The simulator uses a signed message bus; the web app uses an event log", "s62e", "s62")
+rows = [["Option", "What it adds", "Why KCMAS does not use it (yet)", "When we would"],
+        ["Event log in the app (chosen)", "Agents learn what changed; replayable list of events", "Fits one process and one owner", "Now"],
+        ["Signed message bus (research simulator)", "HMAC signatures, replay protection, protocol states between parties", "In the app all agents are our own code in one process; signing protects messages between separate parties", "Agents become separate services or belong to different companies"],
+        ["Message broker (Kafka, NATS, Redis streams)", "Durable delivery, replay, many consumers", "About 200 messages a month; a broker adds servers to run and fail", "Several instances need the same events with delivery guarantees"],
+        ["Agent protocols (MCP for tools, A2A between agents)", "Standard interoperability across vendors", "No outside agents exist yet; our tools are internal functions", "A buyer's or forwarder's agent must talk to ours"],
+        ["Durable workflow engine (Temporal, LangGraph)", "Long-running flows, retries, checkpoints", "Proposals already persist state; volume is low", "Multi-day sequences with many retries, for example automatic follow-ups"]]
+tbl(sl, rows, X0, 1.95, [3.0, 3.1, 3.6, 2.73], 0.7, 10.5, "blue", {(1, j): TINT["sage"] for j in range(4)})
+key(sl, "More advanced is not better by default: each step adds something to run and secure, and we take it when a concrete need appears.")
 # ==================================================================== 6.3
 sl = base("6.3  C3  Knowledge, Action and Connectivity Fabric", "Connecting knowledge, trust and tools", "Knowledge + Trust + Connectivity + Tools = reliable agentic action", "s63a", "s63", "teal")
 mc(sl, X0, 1.95, WW, 0.8, "The fabric connects knowledge, memory, enterprise data, APIs, tools, external services and trust mechanisms so that agents decide on valid information and can take real action.", color="teal")
@@ -523,6 +557,19 @@ rows = [["Input", "Agent interpretation", "Example action"],
 tbl(sl, rows, X0, 3.65, [4.0, 3.5, 4.93], 0.55, 11.5, "teal")
 key(sl, "Internal context plus external signals, validated before use, produce better and safer action.")
 
+
+sl = base("6.3  C3  Knowledge, Action and Connectivity Fabric", "Customer memory: buyer-level and product-level intent", "One readable profile per buyer, updated from events and exportable to files", "s63e", "s63", "teal")
+rows = [["Signal", "Points"], ["Has ordered before", "+3"], ["Repeat inquiries", "+2"], ["States a quantity", "+2"], ["Has a shipment deadline", "+2"], ["States destination / incoterm / exact grade", "+1 each"], ["Names a target price", "+1"], ["Below minimum order quantity", "-1"], ["Many missing fields", "-1"], ["Flagged (injection or unreadable source)", "-3"]]
+tbl(sl, rows, X0, 1.95, [3.9, 1.0], 0.38, 10.5, "teal", None, False)
+text(sl, X0, 5.8, 4.9, 0.6, "Intent: 8 or more = hot, 4 to 7 = warm, below 4 = cold. Every point is shown with its reason.", 11.5, 8, False, SLATE)
+rows = [["Buyer (synthetic)", "Intent", "Product intent", "Why"],
+        ["Hookah Supply GmbH", "hot, 8", "coconut Premium, 25 t, Hamburg, FOB", "quantity, destination, incoterm, deadline, target price, exact grade"],
+        ["Seoul BBQ Co", "cold, 2", "hardwood, 5 t, Busan", "quantity and destination, but below the minimum order"],
+        ["Sakura Trading", "cold, 0", "Japanese message: rules alone read only FOB", "a model would fill grade and quantity; shown here without one"],
+        ["Mystery Co", "cold, -4", "none", "instruction to reveal supplier prices: flagged and held from the model"]]
+tbl(sl, rows, X0 + 5.1, 1.95, [2.0, 0.9, 2.3, 2.13], 0.62, 10.5, "teal")
+mc(sl, X0 + 5.1, 5.15, WW - 5.1, 1.25, "Files: buyers.csv and one Markdown dossier per buyer (summary, intent reasons, product intent, price signal, timeline), written to data/customers/ on request; page /customers. Phone numbers are stored masked. A model may write the two-sentence summary (auto tier: it only reads and summarises).", "DOCUMENTATION", "teal", 11)
+key(sl, "Buyer memory is a record the owner can read and correct; the score is transparent, not a model's guess.")
 # ==================================================================== 6.4
 sl = base("6.4  C2  Cognitive-Autonomous Decision Mechanisms", "Three reasoning models, one hybrid pipeline", "Observe > Infer > Evaluate > Decide > Act", "s64a", "s64", "sage")
 mc(sl, X0, 1.95, WW, 0.75, "A decision mechanism interprets information, infers, compares alternatives, manages uncertainty and chooses the action that best serves the goal.", color="sage")
@@ -546,7 +593,7 @@ tbl(sl, rows, X0, 3.55, [5.1, 2.2, 2.2, 2.93], 0.42, 11.5, "sage", {(2, j): TINT
 text(sl, X0, 5.4, WW, 0.9, f"Over 1,000 test shipments with the Project 1 risk model: ${rc['expected_utility']:.0f} per shipment against ${rc['always_keep']:.0f} if the booking is always kept (always notify: ${rc['always_notify']:.0f}).", 11.5, 8, False, INK)
 key(sl, "The agent proposes; the owner decides. With high freight rates, re-booking rarely wins: it pays only when a delay costs roughly $15,000 to $20,000 per container.")
 
-sl = base("6.4  C2  Cognitive-Autonomous Decision Mechanisms", "Utility-based supplier choice", "From fixed automation to utility-based action selection", "s64c", "s64", "sage")
+sl = base("6.4  C2  Cognitive-Autonomous Decision Mechanisms", "Utility-based supplier choice", "Built and tested; the procurement agent does not call it yet (it still ranks by deadline and capacity)", "s64c", "s64", "sage")
 formula(sl, X0, 1.95, 7.3, 1.2, ["U(a) = w1 ServiceLevel - w2 Cost - w3 Risk      (w = 0.45, 0.35, 0.20)", "Rules filter first: capacity and floor price are constraints, not utilities"], "UTILITY FUNCTION", "sage")
 rows = [["Supplier", "Cost $/t", "Lead", "Reliability", "Utility"],
         ["A (cheaper, slower)", "800", "14 d", "0.80", "0.14"],
@@ -605,7 +652,7 @@ key(sl, "Emergence can bring efficiency or instability; controls turn the surpri
 
 # ==================================================================== 6.7
 sl = base("6.7  C5  Agentic Engineering and System Construction", "Lifecycle and agent design model", "Discover > Design > Build > Integrate > Test > Deploy > Observe", "s67a", "s67", "blue")
-lc = [("Discover", "trader's problems; goals", "blue"), ("Design", "roles, memory, policy", "teal"), ("Build", "agents, tools, gateway", "sage"), ("Integrate", "WhatsApp, store, model", "sand"), ("Test", "69 automated tests", "clay"), ("Deploy", "local, Docker", "plum"), ("Observe", "Assurance page", "gray")]
+lc = [("Discover", "trader's problems; goals", "blue"), ("Design", "roles, memory, policy", "teal"), ("Build", "agents, tools, gateway", "sage"), ("Integrate", "WhatsApp, store, model", "sand"), ("Test", "73 automated tests", "clay"), ("Deploy", "local, Docker", "plum"), ("Observe", "Assurance page", "gray")]
 bw = (WW - 6 * 0.14) / 7
 for i, (a_, b_, col) in enumerate(lc):
     x = X0 + i * (bw + 0.14); card(sl, x, 1.95, bw, 1.0, a_, b_, col, True, 13, 10)
@@ -630,7 +677,7 @@ key(sl, "Preserve legacy value; modernise the interface. The agent logic never d
 
 sl = base("6.7  C5  Agentic Engineering and System Construction", "Quality gates before production", "Evidence for each gate, and what is still missing", "s67c", "s67", "blue")
 rows = [["Quality gate", "Question", "Evidence in KCMAS", "Status"],
-        ["Functional test", "Does it complete the task?", "31 Python and 38 app tests pass", "Done"],
+        ["Functional test", "Does it complete the task?", "31 Python and 42 app tests pass", "Done"],
         ["Integration test", "Does it work with outside systems?", "Webhook payloads, signature checks, gateway with fake transport; not yet a live WhatsApp account", "Partial"],
         ["Safety test", "Does it stay in policy?", f"Injection: {IN['detector']['recallPct']:.0f}% recall, {IN['detector']['falsePositivePct']:.0f}% false alarms; hard-blocked actions cannot be proposed", "Done"],
         ["Load test", "Is it stable under concurrency?", "Lost-update test done; no throughput test", "Partial"],
@@ -738,9 +785,29 @@ rows = [["Result", "Value", "Real or simulated"],
 tbl(sl, rows, X0, 1.95, [7.2, 2.4, 2.83], 0.43, 11, "blue")
 key(sl, "Everything that involves a language model uses a simulated one: these numbers show what the code does with a model, not how good a model is.")
 
+
+sl = base("Synthesis", "Frontier practice and why KCMAS holds back (1 of 2)", "Each item is possible; each has a stated reason and a condition for change", "syn1b", "syn", "clay")
+rows = [["Frontier practice", "Why KCMAS does not do it", "What would change our mind"],
+        ["Fully autonomous negotiation and deal closing (L4, L5)", "Irreversible commitments; small volume; no real-model evidence; the owner carries accountability", "Promotion gates met for an action class and the owner opts in"],
+        ["Autonomous payments and procurement, agent-to-agent micro-payments", "Moves money: fraud, platform and regulatory risk; this class is blocked in code", "Regulated payment rails, spend caps, counterparties with verified agents"],
+        ["Self-modifying agents (rewrite their own prompts and policies from feedback)", "Policy drift and no audit trail; policies change only by the owner", "Versioned prompts with a regression benchmark and rollback"],
+        ["Fine-tuning or reinforcement learning on own models", "A few hundred messages are too few; privacy and cost", "Thousands of labelled RFQs and a privacy review"],
+        ["Multi-agent debate or swarms for every decision", "Cost, latency and harder audit; a rule or utility is cheaper and explainable", "High-stakes cases where an independent second opinion reduces error, such as large orders"]]
+tbl(sl, rows, X0, 1.95, [4.0, 4.9, 3.53], 0.72, 11, "clay")
+key(sl, "Restraint is a design decision: the system is as autonomous as the evidence allows, and not more.")
+
+sl = base("Synthesis", "Frontier practice and why KCMAS holds back (2 of 2)", "Infrastructure and interface choices", "syn1c", "syn", "clay")
+rows = [["Frontier practice", "Why KCMAS does not do it", "What would change our mind"],
+        ["Browser or computer-use agents operating WhatsApp Web or portals", "Breaks platform terms and can get the business number banned; fragile", "No official API and written permission"],
+        ["Streaming platforms and autoscaled multi-cloud (Kafka, Kubernetes)", "About 200 inquiries a month: the infrastructure would cost more effort than it saves", "Volume 100 times higher, or several regions"],
+        ["Voice agents that call buyers", "Trust, language quality and consent are unproven for this trade", "A consented use case with measured quality"],
+        ["Autonomous ad buying", "Budget risk; the marketing agent only suggests a split with a Thompson-sampling bandit", "Capped budgets with approval and measured return"],
+        ["Vector and graph databases at scale", "16 documents and a small graph: in-memory search and a JSON store are enough", "Thousands of documents or several instances"]]
+tbl(sl, rows, X0, 1.95, [4.0, 4.9, 3.53], 0.72, 11, "clay")
+key(sl, "Every deferral names its trigger, so the roadmap follows evidence and volume, not fashion.")
 sl = base("Synthesis", "Enterprise agentic system component model", "EAS = A + D + T + W + I + G + H. Click a row to see where it is built.", "syn2", "syn", "blue")
 rows = [["Component", "Meaning", "In KCMAS"],
-        ["A  Agents", "Reasoning and action entities pursuing bounded goals", "11 agents; orchestrator; linguist reviewer"],
+        ["A  Agents", "Reasoning and action entities pursuing bounded goals", "12 agents (incl. customer memory); orchestrator; linguist reviewer"],
         ["D  Data", "Operational, historical and contextual information", "Data store, buyer history, dated freight quotes, verified claims"],
         ["T  Tools", "APIs, apps, databases, outside services", "AI gateway, webhook, freight memory, risk model"],
         ["W  Workflows", "Task sequences, orchestration, events", "RFQ to proposal to approval; roll-over decision"],
@@ -752,13 +819,14 @@ for i, k_ in enumerate(["s62a", "s63b", "s63c", "s64b", "s68a", "s69a", "s69c"])
     b = box(sl, X0, 1.95 + 0.55 * (i + 1), WW, 0.55, WHT, None, radius=0.01); b.fill.background(); LINKS.append((b, k_))
 key(sl, "Enterprise-scale autonomy needs all seven components at once: engineering, infrastructure, governance and strategy as one system.")
 
-sl = base("Synthesis", "Status and next steps", "7 done, 2 partial, 2 deferred", "syn3", "syn", "blue")
-rows = [["Component", "Status"], ["AI gateway, schema, fallback, logging", "Done"], ["Injection guard and trust score", "Done"], ["RFQ extraction pipeline", "Partial"], ["Knowledge graph and search", "Done"], ["Orchestrator", "Done"], ["Utility decisions, freight memory", "Done"], ["Action tiers, assurance, locking", "Done"], ["WhatsApp inbound webhook", "Done"], ["Translation reviewer", "Partial"], ["WhatsApp outbound", "Deferred"], ["AI inside the simulator", "Deferred"]]
+sl = base("Synthesis", "Status and next steps", "8 done, 4 partial, 2 deferred", "syn3", "syn")
+rows = [["Component", "Status"], ["AI gateway, schema, fallback, logging", "Done"], ["Injection guard and trust score", "Done"], ["RFQ extraction pipeline", "Partial"], ["Knowledge graph and search", "Done"], ["Orchestrator (advises; does not route by itself)", "Partial"], ["Roll-over utility and freight memory", "Done"], ["Supplier utility (built, not wired into procurement)", "Partial"],
+        ["Action tiers, assurance, locking", "Done"], ["WhatsApp inbound webhook (not tried live)", "Done"], ["Event layer and customer memory agent", "Done"], ["Translation reviewer (real model untested)", "Partial"], ["WhatsApp outbound", "Deferred"], ["AI inside the simulator", "Deferred"]]
 fl = {(i, 1): {"Done": TINT["sage"], "Partial": TINT["sand"], "Deferred": TINT["clay"]}[rows[i][1]] for i in range(1, len(rows))}
-tbl(sl, rows, X0, 1.95, [4.4, 1.5], 0.36, 11.5, "blue", fl, False)
-mc(sl, X0 + 6.2, 1.95, WW - 6.2, 1.9, "A real model on 50 to 100 masked, labelled WhatsApp inquiries (bench/real.ts); real delay and demurrage costs; dated freight quotes; a public server for the webhook; three or four more website languages.", "NEEDED FROM THE OWNER", "teal", 12)
-mc(sl, X0 + 6.2, 4.0, WW - 6.2, 1.2, "Run a real model, add CI and a prompt-version registry, put AI into the simulator, then consider outbound WhatsApp under approval.", "NEXT", "sage", 12)
-mc(sl, X0 + 6.2, 5.35, WW - 6.2, 1.0, "The reviewer shares blind spots with the translator: spot-check native speakers for the biggest markets in month one.", "KNOWN LIMIT", "clay", 12)
+tbl(sl, rows, X0, 1.95, [4.9, 1.2], 0.3, 10.5, "blue", fl, False)
+mc(sl, X0 + 6.4, 1.95, WW - 6.4, 1.75, "A real model on 50 to 100 masked, labelled WhatsApp inquiries (bench/real.ts); real delay and demurrage costs; dated freight quotes; a public server for the webhook; three or four more website languages.", "NEEDED FROM THE OWNER", "teal", 11.5)
+mc(sl, X0 + 6.4, 3.85, WW - 6.4, 1.3, "Run a real model, wire the supplier utility into procurement, add CI and a prompt-version registry, put AI into the simulator, then consider outbound WhatsApp under approval.", "NEXT", "sage", 11.5)
+mc(sl, X0 + 6.4, 5.3, WW - 6.4, 1.1, "The reviewer shares blind spots with the translator: spot-check native speakers for the biggest markets in month one.", "KNOWN LIMIT", "clay", 11.5)
 key(sl, "Done means built and tested offline; it does not yet mean proven on real messages.")
 
 sl = base("Synthesis", "Final learning outcomes", "Build it, run it, control it, transform the enterprise", "syn4", "syn", "blue")

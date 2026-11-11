@@ -57,7 +57,7 @@ def arch_fig(path):
     box(1, 40, 22, 9, "Pembeli / pemasok\n(email, WhatsApp, PDF)", "#FFE9A8")
     box(30, 40, 24, 9, "Lapisan AI per agen\n(LLM + skema keluaran)", "#BFE3FF", bold=True)
     box(61, 40, 24, 9, "Penjaga (kode)\nlantai harga, skema,\nklaim, injeksi", "#FFC9C9", bold=True)
-    box(30, 26, 24, 9, "Agen KCMAS\n(11 agen, satu jalur pesan)", "#CFF2CF")
+    box(30, 26, 24, 9, "Agen KCMAS\n(12 agen, data bersama\n+ log peristiwa)", "#CFF2CF")
     box(61, 26, 24, 9, "Persetujuan pemilik\n(semua komitmen)", "#FFD9A8", bold=True)
     box(30, 12, 24, 9, "Model ML kecil\nHS, risiko roll-over, bandit", "#E6D9FF")
     box(61, 12, 24, 9, "Log audit berantai hash\n+ log evaluasi AI", "#E5E7EB")
@@ -140,7 +140,7 @@ S += [P("2. Hubungan Project 1 dan Project 2", h1),
              ["Tujuan", "Membuktikan jalur multi-agen dengan persetujuan pemilik.", "Menambah AI per agen dan mengukur nilai serta risikonya."],
              ["Pembacaan pesan", "Aturan (regex), kuat di bahasa Inggris dan sejenis.", "Aturan + model lewat skema, penjaga injeksi dan kepercayaan."],
              ["Keputusan", "Aturan dan model ML kecil (HS, risiko roll-over).", "Ditambah utilitas harapan dan pemilihan pemasok berbasis utilitas."],
-             ["Koordinasi", "Satu jalur pesan bertanda tangan, Contract Net.", "Ditambah orchestrator dengan skor delegasi."],
+             ["Koordinasi", "Simulator: jalur pesan bertanda tangan (HMAC), Contract Net. Aplikasi web: agen adalah fungsi yang berbagi satu penyimpanan data.", "Ditambah log peristiwa (agen saling tahu pembaruan), orchestrator dengan skor delegasi, dan agen memori pelanggan."],
              ["Pengetahuan", "Daftar klaim terverifikasi.", "Knowledge graph, pencarian hibrid, memori freight bertanggal."],
              ["Tata kelola", "Persetujuan semua komitmen, audit berantai hash.", "Tiga tingkat aksi, metrik assurance, kunci optimistik, kebijakan WhatsApp."],
              ["Bahasa/konten", "Content studio dari templat terverifikasi.", "Reviewer terjemahan (aturan + model kedua) dengan umpan balik."],
@@ -182,7 +182,10 @@ S += [P("4. BUILD", h1), P("4.1 Komponen yang dibangun", h2),
              ["WhatsApp (hanya masuk)", "lib/whatsapp.ts, api/whatsapp/webhook", "Webhook resmi Cloud API: tanda tangan HMAC diverifikasi, duplikat diabaikan, nomor disamarkan, tidak pernah mengirim."],
              ["Knowledge graph + pencarian hibrid", "lib/ai/kg.ts", "Graf pembeli, order, produk, pemasok, pengiriman; analisis dampak pemasok; BM25 + vektor dengan reciprocal rank fusion; glosarium multibahasa."],
              ["Orchestrator", "lib/agents/orchestrator.ts", "Skor delegasi = 0,4 kapabilitas + 0,2 ketersediaan + 0,2 rekam jejak - 0,1 biaya - 0,1 risiko. Hanya memilih siapa; tidak dapat menyetujui."],
-             ["Keputusan utilitas", "lib/agents/decision.ts", "Utilitas harapan a* = argmax sum P(s|E)U(a,s) untuk roll-over; pemilihan pemasok dengan utilitas berbobot."],
+             ["Keputusan utilitas", "lib/agents/decision.ts", "Utilitas harapan a* = argmax sum P(s|E)U(a,s) untuk roll-over (dipakai agen logistik). Fungsi utilitas pemasok sudah dibuat dan diuji tetapi belum dipanggil agen pengadaan, yang masih memakai aturan tenggat dan kapasitas."],
+             ["Log peristiwa", "lib/agents/bus.ts, halaman /activity", "Peristiwa bertipe (inquiry.received, quote.proposed, proposal.decided, freight.rate_added, supplier.changed). Agen yang berlangganan bereaksi: memperbarui memori atau menambah pemberitahuan; tidak pernah mengomit bisnis. Tersimpan 500 terakhir, batas kedalaman 3."],
+             ["Agen memori pelanggan", "lib/agents/customer.ts, halaman /customers", "Satu profil per pembeli: bahasa, produk dan grade, volume, tujuan, sinyal harga, tahap, niat (panas/hangat/dingin dengan alasan tiap poin), riwayat. Ekspor CSV dan satu dossier Markdown per pembeli. Nomor telepon disamarkan."],
+             ["Gerbang promosi otonomi", "lib/agents/assurance.ts", "Indikator kapan satu kelas aksi dapat dibahas naik dari L2 ke L3: minimal 30 keputusan, persetujuan 95% atau lebih, nol pelanggaran, kelas berdampak rendah. Tidak pernah otomatis; aksi uang tetap diblokir."],
              ["Memori freight", "lib/agents/freight.ts", "Kuotasi bertanggal per lane (pelabuhan atau negara), bobot 0,5^(umur/14 hari), rentang, peringatan usang setelah 21 hari, kutipan sumber."],
              ["Kebijakan aksi tiga tingkat", "lib/tiers.ts, actionPolicy.ts", "auto, approval, hard_block; propose() menolak aksi diblokir."],
              ["Assurance", "lib/agents/assurance.ts, halaman /assurance", "Goal completion, approval rate, compliance, safety violation, biaya per inquiry, p50/p95."],
@@ -249,7 +252,7 @@ S += [P("5. DEPLOY", h1), P("5.1 Cara menjalankan", h2),
       P("Pembacaan pesan masuk memakai webhook resmi Cloud API (/api/whatsapp/webhook): tanda tangan diverifikasi, duplikat diabaikan, nomor disamarkan, dan aplikasi tidak pernah mengirim apa pun. Pemilik menyalin draf yang disetujui ke WhatsApp. Perlu alamat HTTPS publik. Notifikasi ke ponsel opsional lewat NOTIFY_URL. Mengotomasi WhatsApp Web atau pustaka tidak resmi melanggar syarat WhatsApp dan berisiko membuat nomor bisnis diblokir, sehingga tidak dipakai."),
       P("Biaya menurut dokumentasi Meta yang saya temukan: sejak 1 Juli 2025 harga per pesan; balasan non-templat di dalam jendela layanan pelanggan terbuka gratis; pesan templat yang Anda mulai berbayar. Satu sumber pihak ketiga menyebut perubahan mulai 1 Oktober 2026 yang tidak dapat saya konfirmasi. Kebijakan coexistence (nomor yang sama di aplikasi Business dan API) juga perlu diperiksa langsung. Balasan gratis tidak bergantung pada apakah teksnya ditulis AI, tetapi ada kebijakan Meta tentang chatbot yang perlu dibaca sebelum mengirim otomatis."),
       P("5.5 AgentOps dan keandalan", h2),
-      *B(["Pengujian: 31 tes Python dan 38 tes aplikasi (gateway, penjaga, ekstraksi, knowledge graph, orchestrator, keputusan, tier, konkurensi, linguist, freight, WhatsApp).",
+      *B(["Pengujian: 31 tes Python dan 42 tes aplikasi (gateway, penjaga, ekstraksi, knowledge graph, orchestrator, keputusan, tier, konkurensi, linguist, freight, WhatsApp).",
           "Fallback: bila model gagal atau lambat, agen memakai aturan dan templat dan sistem tetap berjalan.",
           "Pencatatan: setiap panggilan model, kegagalan, biaya, p50/p95 tampil di halaman Assurance dan /api/health.",
           "Yang belum ada: pipeline CI otomatis, registri versi prompt dengan rollback, kuota token per agen. Ini masuk rencana berikutnya."])]
@@ -311,7 +314,9 @@ S += [P("9. Status per komponen dan keterbatasan", h1),
              ["Ekstraksi RFQ", "Sebagian", "Pipeline selesai; akurasi model nyata belum diukur."],
              ["Knowledge graph dan pencarian", "Selesai (kecil)", "16 dokumen; embedding nyata dapat menggantikan embed()."],
              ["Orchestrator", "Selesai", "Tersedia di halaman Today; belum merutekan otomatis."],
-             ["Keputusan utilitas, memori freight", "Selesai", "Biaya tunda masih asumsi; data nyata perlu dimasukkan."],
+             ["Utilitas roll-over, memori freight", "Selesai", "Biaya tunda masih asumsi; data nyata perlu dimasukkan."],
+             ["Utilitas pemasok", "Sebagian", "Dibangun dan diuji; belum dipanggil agen pengadaan."],
+             ["Log peristiwa dan agen memori pelanggan", "Selesai", "Ekspor CSV dan dossier per pembeli; nomor disamarkan."],
              ["Tiga tingkat aksi, assurance, kunci optimistik", "Selesai", "Berjalan; CI belum otomatis."],
              ["WhatsApp masuk", "Selesai (kode)", "Perlu server publik dan akun Meta; belum diuji end-to-end."],
              ["Reviewer terjemahan", "Sebagian", "Aturan teruji; model kedua belum diuji. 8 dari 11-12 bahasa."],
