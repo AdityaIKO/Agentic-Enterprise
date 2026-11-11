@@ -250,3 +250,56 @@ test("freight: country-level and past-shipment quotes (Turkey, Iraq, UAE, Yemen)
   assert.equal(estimateFreight(st, "Jebel Ali", "40ft", "2026-11-10")!.usd, 13000);
   assert.equal(estimateFreight(st, "Somewhere", "40ft", "2026-11-10", undefined, "Iraq")!.usd, 14000);
 });
+
+import { emit, HANDLERS, recentNotices } from "../agents/bus";
+import { allBuyers, scoreIntent, csv, dossier, buyerKey, detectLanguages, rebuildBuyers } from "../agents/customer";
+import { promotionTable } from "../agents/assurance";
+import { decide } from "../governance";
+
+test("event layer: inquiry reaches Customer memory; freight rate flips a logistics decision; supplier change flags open orders; handler failure is contained", async () => {
+  const st = seedStore(); st.freightRates = [];
+  const inq = await intakeMessage(st, "Hello, please quote 25 MT coconut Premium grade FOB Hamburg, target $1000/MT, shipment before end of next month. Regards, Hookah Supply GmbH", "whatsapp", "49••••4567", "wamid.A");
+  const ev = st.events!.find((e) => e.type === "inquiry.received")!; assert.ok(ev.handledBy.includes("Customer memory"));
+  const b = allBuyers(st).find((x) => x.name.includes("Hookah"))!; assert.equal(b.counts.inquiries, 1); assert.ok(b.intent.score >= 8 && b.intent.level === "hot"); assert.ok(b.intent.reasons.some((r) => r.includes("deadline")));
+  assert.ok(recentNotices(st).some((n) => n.text.startsWith("Hot buyer")));
+  // a second inquiry from the same buyer raises counts, not a new profile
+  await intakeMessage(st, "Hello again, need 25 MT coconut Premium FOB Hamburg. Regards, Hookah Supply GmbH", "email");
+  assert.equal(allBuyers(st).filter((x) => x.name.includes("Hookah")).length, 1); assert.equal(allBuyers(st).find((x) => x.name.includes("Hookah"))!.counts.inquiries, 2);
+  // freight: first quote records the baseline, a much dearer quote changes the cheapest action
+  const o = st.orders.find((x) => st.shipments.some((sh) => sh.orderId === x.id))!; addRates(st, [{ lane: o.destination, container: o.container, usd: 300, quotedOn: st.today }], (p) => p + "1"); emit(st, "freight.rate_added", "test");
+  addRates(st, [{ lane: o.destination, container: o.container, usd: 90000, quotedOn: st.today }], (p) => p + "2"); const e2 = emit(st, "freight.rate_added", "test");
+  assert.ok(e2.handledBy.includes("Logistics")); assert.ok(st.shipmentDecisions && Object.keys(st.shipmentDecisions).length > 0);
+});
+
+test("supplier events and failing handlers", () => {
+  const st = seedStore(); const sup = st.suppliers.find((x) => st.products.some((p) => p.supplierId === x.id && st.orders.some((o) => o.productId === p.id && !["shipped", "closed"].includes(o.status))))!;
+  sup.active = false; const e = emit(st, "supplier.changed", "owner", { supplierId: sup.id, active: false });
+  assert.ok(e.handledBy.includes("Procurement")); assert.ok(e.notices[0].includes("open order"));
+  HANDLERS.push({ agent: "Broken", on: ["freight.rate_added"], run: () => { throw new Error("boom"); } });
+  const e2 = emit(st, "freight.rate_added", "test"); HANDLERS.pop();
+  assert.ok(e2.handledBy.includes("Logistics")); assert.ok(!e2.handledBy.includes("Broken")); assert.ok(st.audit.some((a) => a.event === "event.handler_failed"));
+});
+
+test("customer memory: transparent intent, languages, stage from decisions, CSV and dossier files", async () => {
+  const st = seedStore(); st.buyers = {};
+  const i1 = await intakeMessage(st, "ヨコハマ港向けにココナッツ殻のシーシャ炭を25トン、FOBでお願いします。 Regards, Sakura Trading", "whatsapp", "81••••9999", "wamid.J");
+  const b = allBuyers(st).find((x) => x.name.includes("Sakura"))!; assert.ok(b.languages.includes("Japanese")); assert.equal(b.stage, "engaged");
+  assert.deepEqual(detectLanguages("مرحبا"), ["Arabic"]);
+  decide(st, propose(st, { agent: "Quote agent", title: "q", summary: "s", action: { type: "send_quote", data: { inquiryId: i1.id, priceUsdT: 1000 } }, level: 2 }).id, "approved");
+  assert.equal(allBuyers(st).find((x) => x.name.includes("Sakura"))!.timeline.some((t) => t.type === "quote-decision"), true);
+  const c = csv(st); assert.ok(c.split("\n")[0].startsWith("id,name,stage")); assert.ok(c.includes("Sakura"));
+  assert.ok(dossier(b).includes("## Buyer-level intent") && dossier(b).includes("## Timeline"));
+  const low = scoreIntent({ ...b, flags: ["possible injection"], counts: { ...b.counts, orders: 0, inquiries: 1 } }); assert.ok(low.reasons.some((r) => r.includes("flagged")));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cust-")); const { writeFiles } = await import("../agents/customer"); const w = await writeFiles(st, dir);
+  assert.ok(fs.existsSync(path.join(dir, "buyers.csv")) && w.files >= 2);
+  rebuildBuyers(st); assert.ok(Object.keys(st.buyers!).length >= st.orders.length / 2);          // backfill from orders and inquiries
+});
+
+test("autonomy promotion gate: indicator only, money-moving classes never eligible", () => {
+  const st = seedStore();
+  for (let i = 0; i < 40; i++) { const p = propose(st, { agent: "Finance agent", title: "r" + i, summary: "", action: { type: "send_reminder", data: {} }, level: 2 }); decide(st, p.id, "approved"); }
+  for (let i = 0; i < 40; i++) { const p = propose(st, { agent: "Quote agent", title: "q" + i, summary: "", action: { type: "send_quote", data: {} }, level: 2 }); decide(st, p.id, "approved"); }
+  const t = promotionTable(st); const rem = t.find((x) => x.type === "send_reminder")!, qt = t.find((x) => x.type === "send_quote")!;
+  assert.ok(rem.eligible); assert.ok(!qt.eligible && qt.reasons.some((r) => r.includes("stays L2")));
+  audit(st, "x", "policy.violation", "test"); assert.ok(!promotionTable(st).find((x) => x.type === "send_reminder")!.eligible);
+});

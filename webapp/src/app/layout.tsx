@@ -5,8 +5,8 @@ import Link from "next/link";
 export const metadata: Metadata = { title: "Kraka Ops Copilot", description: "Software agents that help a charcoal trader run quoting, purchasing, documents, shipping, cash and marketing." };
 
 const nav: [string, [string, string][]][] = [
-  ["Overview", [["/", "Today"], ["/assurance", "Assurance"], ["/audit", "Audit log"]]],
-  ["Sell", [["/leads", "Lead finder"], ["/inquiries", "Inquiries (RFQ agent)"], ["/orders", "Orders"], ["/marketing", "Marketing agent"], ["/content", "Content studio"]]],
+  ["Overview", [["/", "Today"], ["/assurance", "Assurance"], ["/activity", "Agent activity"], ["/audit", "Audit log"]]],
+  ["Sell", [["/leads", "Lead finder"], ["/inquiries", "Inquiries (RFQ agent)"], ["/customers", "Customers"], ["/orders", "Orders"], ["/marketing", "Marketing agent"], ["/content", "Content studio"]]],
   ["Supply", [["/products", "Products and prices"], ["/suppliers", "Suppliers"], ["/freight", "Freight rates"]]],
   ["Money", [["/finance", "Finance agent"]]],
   ["Setup", [["/settings", "Settings"]]],

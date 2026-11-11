@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emit } from "@/lib/agents/bus";
 import { load, save, propose } from "@/lib/store";
 import { floorFob } from "@/lib/agents/quote";
 import { claimsCheck } from "@/lib/agents/marketing";
@@ -18,6 +19,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (priceUsdT < floor) return NextResponse.json({ error: `USD ${priceUsdT} is below the floor USD ${floor}. Only you can approve a lower price as a separate exception.` }, { status: 400 });
   const chk = claimsCheck(reply, s.settings);
   const prop = propose(s, { agent: "Quote agent", title: `Send quote reply for ${inq.id} (${prod.name}, USD ${priceUsdT}/t FOB)`, summary: chk.ok ? "Price is at or above the floor. Claims check passed." : `Claims check FLAGGED: ${chk.flags.join(", ")}. Review before sending.`, detail: reply, action: { type: "send_quote", data: { inquiryId: id, priceUsdT } }, level: 2 });
+  emit(s, "quote.proposed", "Quote agent", { inquiryId: id, proposalId: prop.id });
   save(s);
   return NextResponse.json({ proposalId: prop.id });
 }

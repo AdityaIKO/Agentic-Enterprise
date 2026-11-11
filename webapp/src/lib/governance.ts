@@ -1,5 +1,6 @@
 import type { Order, Store } from "./types";
 import { audit, uid } from "./store";
+import { emit } from "./agents/bus";
 
 /** Executes an approved proposal. Agents never call this themselves: only a human decision does. */
 export function decide(s: Store, id: string, decision: "approved" | "rejected", actor = "owner", opts: { confirmLarge?: boolean } = {}) {
@@ -9,7 +10,8 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
   if (decision === "approved" && p.large && !opts.confirmLarge) throw new Error("Large order: tick the second confirmation (buyer credit, supplier capacity, down payment) before approving.");
   p.status = decision; p.decidedAt = new Date().toISOString();
   audit(s, actor, `proposal.${decision}`, `${p.id}: ${p.title}`);
-  if (decision === "rejected") return p;
+  const pd = p.action.data as Record<string, any>;
+  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId }); return p; }
   const a = p.action; const d = a.data as Record<string, any>;
   switch (a.type) {
     case "send_quote": {
@@ -45,6 +47,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
       break;
     default: break;
   }
+  emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, orderId: d?.order?.id });
   return p;
 }
 

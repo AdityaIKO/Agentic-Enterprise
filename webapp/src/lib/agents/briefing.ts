@@ -4,6 +4,7 @@ import { shipmentRisk } from "./logistics";
 import { procurementPlan } from "./procurement";
 import { marginTable } from "./quote";
 import { budgetPlan } from "./marketing";
+import { recentNotices } from "./bus";
 
 export interface BriefItem { agent: string; priority: 1 | 2 | 3; text: string; href: string }
 
@@ -12,6 +13,7 @@ const days = (a: string, b: string) => Math.round((new Date(b).getTime() - new D
 /** Daily briefing: every agent contributes at most a few lines, sorted by urgency. This is the "avoid cognitive overload" layer. */
 export function briefing(s: Store): BriefItem[] {
   const out: BriefItem[] = [];
+  for (const n of recentNotices(s, 5)) out.push({ agent: "Agent updates", priority: n.text.startsWith("Hot buyer") ? 2 : 3, text: n.text, href: "/activity" });
   const pend = s.proposals.filter((p) => p.status === "pending").length;
   if (pend) out.push({ agent: "Governance", priority: 1, text: `${pend} agent proposal(s) wait for your approval.`, href: "/" });
   for (const r of receivables(s)) {

@@ -28,3 +28,14 @@ export function OrchestratorBox() {
     </div>
   );
 }
+
+export function ExportButtons() {
+  const [msg, setMsg] = useState("");
+  return (
+    <p>
+      <a className="btn alt" href="/api/customers/export?format=csv">Download CSV</a>{" "}
+      <a className="btn alt" href="/api/customers/export?format=md">Download dossiers (Markdown)</a>{" "}
+      <button className="btn" onClick={async () => { const r = await fetch("/api/customers/export", { method: "POST" }); const j = await r.json(); setMsg(`Wrote ${j.files} files to ${j.dir}`); }}>Write files on the server</button> <span className="mute">{msg}</span>
+    </p>
+  );
+}

@@ -167,9 +167,24 @@ export interface Lead {
   createdAt: string;
 }
 
+export interface AgentEvent { id: string; t: string; type: string; source: string; data: Record<string, unknown>; handledBy: string[]; notices: string[] }
+
+export interface BuyerProfile {
+  id: string; name: string; channels: string[]; contact?: string; languages: string[]; firstSeen: string; lastSeen: string;
+  stage: "new" | "engaged" | "quoted" | "won" | "lost" | "repeat";
+  intent: { level: "hot" | "warm" | "cold"; score: number; reasons: string[] };
+  interests: { categories: Record<string, number>; products: Record<string, number>; qtyT: number[]; destinations: Record<string, number>; incoterms: Record<string, number>; packaging: Record<string, number>; targetVsListPct: number[] };
+  counts: { inquiries: number; quotes: number; orders: number; won: number; lost: number };
+  flags: string[]; trust: number | null;
+  timeline: { t: string; type: string; ref?: string; note: string }[];
+}
+
 export interface Store {
   version: number;
   freightRates?: import("./agents/freight").FreightRate[];   // dated forwarder quotes (freight rate memory)
+  events?: AgentEvent[];                        // agent-to-agent activity feed (see agents/bus.ts)
+  buyers?: Record<string, BuyerProfile>;        // customer memory (see agents/customer.ts)
+  shipmentDecisions?: Record<string, string>;   // last recommended roll-over action per shipment
   rev?: number;                // revision for optimistic locking (see store.ts)
   leads: Lead[];
   suppliers: Supplier[];

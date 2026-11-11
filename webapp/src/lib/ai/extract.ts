@@ -27,7 +27,7 @@ export async function extractRfq(text: string, products: Product[], src: SourceI
   const gate = admit(text, src);
   const res: ExtractResult = { rfq, admitted: gate.toModel, admitReason: gate.reason, usedModel: false, filledByModel: [], conflicts: [], ownerFlags: [] };
   if (gate.injection.flagged) res.ownerFlags.push(`Possible prompt injection: ${gate.injection.hits.join(", ")}. The message was not shown to the language model.`);
-  else if (!gate.trust.usable) res.ownerFlags.push(`Low source trust (${gate.trust.trust}): rule-based reading only.`);
+  else if (!gate.trust.readable) res.ownerFlags.push(`Low source trust (${gate.trust.trust}): rule-based reading only.`);   // readable-but-not-yet-trusted sources are not flagged: they are shown as 'not yet trusted'
   if (!gate.toModel) return res;
 
   const m = await aiJson<ModelRfq>("rfq.extract", { system: SYSTEM(products), user: wrapUntrusted(text), validate: validate(products.map((p) => p.id)),

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { emit } from "@/lib/agents/bus";
 import { load, save, audit } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (typeof b.paymentTerms === "string") p.paymentTerms = b.paymentTerms || "not entered";
   if (typeof b.active === "boolean") p.active = b.active;
   audit(s, "owner", "supplier.updated", `${p.id} ${JSON.stringify(b)}`);
+  emit(s, "supplier.changed", "owner", { supplierId: p.id, active: p.active, reliability: p.reliability });
   save(s);
   return NextResponse.json({ ok: true });
 }

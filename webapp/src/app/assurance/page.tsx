@@ -30,6 +30,12 @@ export default function Assurance() {
         <tr><td>Latency p50 / p95</td><td>{a.ai.p50ms} / {a.ai.p95ms} ms</td><td>Tokens in / out</td><td>{a.ai.tokensIn} / {a.ai.tokensOut}</td></tr>
         <tr><td>Estimated cost</td><td>${a.ai.costUsd.toFixed(4)}</td><td>Cost per inquiry</td><td>{a.costPerInquiryUsd === null ? "n/a" : `$${a.costPerInquiryUsd.toFixed(4)}`}</td></tr>
       </tbody></table>
+      <h3>Autonomy promotion gates</h3>
+      <p className="mute">When could an action class move from "you approve" to "you handle exceptions"? Only with evidence, and never for commitments that move money or contracts. This is an indicator; nothing changes by itself.</p>
+      <table><thead><tr><th>Action</th><th>Decided</th><th>Approved</th><th>Gate</th></tr></thead><tbody>
+        {a.promotion.map((p) => <tr key={p.type}><td>{p.type}</td><td>{p.decided}</td><td>{(p.approvalRate * 100).toFixed(0)}%</td><td className={p.eligible ? "ok" : "mute"}>{p.eligible ? "eligible to discuss L3" : p.reasons.join("; ")}</td></tr>)}
+        {!a.promotion.length && <tr><td className="mute" colSpan={4}>No decided proposals yet.</td></tr>}
+      </tbody></table>
       <h3>What agents may do</h3>
       <table><thead><tr><th>Tier</th><th>Rule</th><th>Actions</th></tr></thead><tbody>
         <tr><td><b>Auto</b></td><td className="mute">no side effects: runs, always logged</td><td>{TIERS.auto.join(", ")}</td></tr>

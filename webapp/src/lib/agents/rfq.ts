@@ -74,7 +74,7 @@ export function parseRfq(text: string): ParsedRfq {
     p.deadline = new Date(Date.UTC(year, mi + 1, 0)).toISOString().slice(0, 10);   // end of that month
   }
 
-  const sign = t.match(/(?:regards|best|sincerely|thanks|from)[,:]?\s+([A-Z][\w.&-]+(?:\s[A-Z][\w.&-]+){0,3})/);
+  const sign = t.match(/(?:[Rr]egards|[Bb]est regards|[Ss]incerely|[Tt]hanks|[Tt]hank you|[Ff]rom)[,:.]?\s+([A-Z][\w.&-]+(?:\s[A-Z][\w.&-]+){0,3})/);   // signature line; capitalised closings count too
   if (sign) p.buyerName = sign[1].trim();
 
   for (const [k, v] of [["product", p.category], ["grade", p.productId], ["quantity", p.qtyT], ["destination", p.country], ["incoterm", p.incoterm], ["shipment deadline", p.deadline]] as const) if (v === null) p.missing.push(k);

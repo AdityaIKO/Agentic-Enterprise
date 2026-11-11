@@ -5,6 +5,7 @@ import { extractRfq } from "../ai/extract";
 import { buyerHistory } from "../ai/kg";
 import { trustScore, type SourceInfo } from "../ai/guard";
 import { audit, uid } from "../store";
+import { emit } from "./bus";
 
 export async function intakeMessage(s: Store, text: string, channel: SourceInfo["channel"], from?: string, messageId?: string): Promise<Inquiry> {
   const h = buyerHistory(s, parseRfq(text).buyerName);
@@ -16,5 +17,6 @@ export async function intakeMessage(s: Store, text: string, channel: SourceInfo[
   s.inquiries.unshift(inq);
   audit(s, "RFQ agent", "inquiry.parsed", `${inq.id} via ${channel}${from ? " " + from : ""}: ${r.rfq.category ?? "?"}, ${r.rfq.qtyT ?? "?"} t, ${r.rfq.country ?? "?"}; missing: ${r.rfq.missing.join(", ") || "none"}; trust ${t.trust}${r.usedModel ? "; model filled " + (r.filledByModel.join(", ") || "nothing") : ""}`);
   for (const f of r.ownerFlags) audit(s, "RFQ agent", "ai.flag", `${inq.id}: ${f}`);
+  emit(s, "inquiry.received", "RFQ agent", { inquiryId: inq.id });
   return inq;
 }
