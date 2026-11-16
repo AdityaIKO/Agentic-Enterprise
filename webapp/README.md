@@ -18,6 +18,17 @@ with your people. The agents read your data, compute, draft, and file *proposals
 | Marketing agent | Suggests where to spend the weekly ad budget (Thompson sampling), which product earns most per container, and drafts content that only uses verified claims |
 | Governance | Approval inbox, hash-chained audit log, daily briefing that ranks what needs attention |
 
+## Office page (`/office`)
+A 3D picture (three.js, runs in the browser, no paid service) of the 13 agents and the owner in one open-plan office: desk clusters per division, a meeting table, a coffee point, a lounge, a mission board and the owner's glass room with the approval desk.
+* **It is an animation of recorded data, not agents working in real time.** Scenes are built from the event log, the proposals and the audit counts. No real language model was tested behind it.
+* **Read-only.** The page only reads the store. It never approves, rejects or sends anything; approve / reject stays on Today.
+* What recorded events look like: `inquiry.received` makes the Intake agents turn to each other and talk; `quote.proposed` makes the Quote agent carry a document to the owner's desk; `proposal.decided` shows the decision that was made on Today; freight and supplier events show a bubble or a visit between desks. Notices from the event log appear as speech bubbles. Every pending proposal is a sheet on the owner's tray.
+* Between events the agents wander on a seeded schedule (own desk, coffee, meeting table, a colleague, lounge) and walk around the furniture. The wander is decoration, not recorded behaviour.
+* On load the page acts out the latest 6 recorded events, then repeats them while nothing new arrives; it re-reads the store every 8 seconds. The clock shows the browser's current time.
+* Movement rules are pure functions in `src/lib/office/` (`layout.ts`, `path.ts`, `sim.ts`) with tests in `office.test.ts`; `src/components/OfficeScene.tsx` only draws.
+* Not built yet: a document per proposal travelling to the owner's desk, the click panel per agent (last actions and tier), and the 30-second replay of a day.
+* Checked: unit tests for the floor plan, path-finding, seeded wander, facing and event-to-scene mapping; headless-browser screenshots with demo data. Not checked: orbit, zoom, drag and the buttons by hand, and smooth live motion (only still frames could be captured in the build sandbox).
+
 ## Your business model in the app
 One or two suppliers per product, each able to fill a container. You buy at the supplier price and sell at your list price (USD/MT, **FOB Central Java, freight not included**); your income is the difference, so the markup differs per grade (roughly 6-10% on coconut and sawdust, higher on hardwood with the current sheets). Negotiation is capped: the floor is the higher of "supplier price + minimum markup" and "list price less the maximum discount" (defaults 5% and 1.5%: assumptions, change them in Settings). Prices come from your price sheets; hardwood supplier quotes are IDR at 17,500 per USD and are assumed per MT.
 
