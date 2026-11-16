@@ -1,7 +1,7 @@
 /** Movement logic for the office, pure and deterministic (seeded), separate from the three.js drawing.
  *  It turns RECORDED events into small scenes (who walks where, who turns to whom, what the bubble says) and fills quiet time with a seeded wander.
  *  This is an animation of recorded data. No agent runs here and nothing is approved, sent or changed. */
-import { AGENTS, OWNER, OWNER_SEAT, OWNER_VISIT, MEETING_SPOTS, MEETING_TABLE, COFFEE_SPOTS, COFFEE_COUNTER, LOUNGE_SPOTS, LOUNGE_TABLE, seatOf, visitSpot, agentForActor, actionLabel, type Pt, type Rect } from "./layout";
+import { AGENTS, OWNER, OWNER_SEAT, OWNER_VISIT, OWNER_SPOTS, MEETING_SPOTS, MEETING_TABLE, COFFEE_SPOTS, COFFEE_COUNTER, LOUNGE_SPOTS, LOUNGE_TABLE, seatOf, visitSpot, agentForActor, actionLabel, type Pt, type Rect } from "./layout";
 import { findPath, walkable } from "./path";
 
 export const SPEED = 2.4;                         // metres per second
@@ -15,15 +15,19 @@ export function initialFacing(id: string, seed: number) { return (Math.floor(rng
 export const angleTo = (from: Pt, to: Pt) => Math.atan2(to.x - from.x, to.z - from.z);
 const mid = (r: Rect): Pt => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 });
 
-export interface Step { to: Pt; face?: Pt; angle?: number; hold: number; say?: string; carry?: boolean; activity: Activity }
+export interface Step { to: Pt; face?: Pt; angle?: number; hold: number; say?: string; carry?: boolean; deliver?: string[]; activity: Activity }
 export interface Actor { id: string; x: number; z: number; facing: number; plan: Step[]; path: Pt[]; hold: number; moving: boolean; carrying: boolean; busy: boolean; activity: Activity; sidestep: boolean }
 export interface Bubble { id: number; actor: string; text: string; until: number }
-export interface Sim { t: number; seed: number; rand: () => number; actors: Record<string, Actor>; bubbles: Bubble[]; nextBubble: number }
+export interface Sim { t: number; seed: number; rand: () => number; actors: Record<string, Actor>; bubbles: Bubble[]; nextBubble: number;
+  /** Proposal ids lying on the owner's tray: put there when a document is handed over, removed when the recorded decision is shown. */
+  tray: string[];
+  /** False during the day replay: idle agents then stay at their desks. */
+  wander: boolean }
 
 export function createSim(seed = 7): Sim {
   const rand = rng(seed), actors: Record<string, Actor> = {};
   for (const id of [...AGENTS.map((a) => a.id), OWNER.id]) { const s = seatOf(id); actors[id] = { id, x: s.x, z: s.z, facing: initialFacing(id, seed), plan: [], path: [], hold: 1 + rand() * 6, moving: false, carrying: false, busy: false, activity: "desk", sidestep: false }; }
-  return { t: 0, seed, rand, actors, bubbles: [], nextBubble: 1 };
+  return { t: 0, seed, rand, actors, bubbles: [], nextBubble: 1, tray: [], wander: true };
 }
 
 export function say(sim: Sim, actor: string, text: string, seconds = 4) { sim.bubbles = sim.bubbles.filter((b) => b.actor !== actor); sim.bubbles.push({ id: sim.nextBubble++, actor, text: clip(text), until: sim.t + seconds }); }
@@ -64,13 +68,21 @@ function arrive(sim: Sim, a: Actor) {
   if (s.face) a.facing = angleTo(a, s.face); else if (s.angle !== undefined) a.facing = s.angle;
   a.hold = Math.max(0.01, s.hold); a.activity = s.activity; if (!s.carry) a.carrying = false;
   if (s.say) say(sim, a.id, s.say, Math.max(3.5, Math.min(s.hold, 6)));
+  if (s.deliver) putOnTray(sim, s.deliver);
 }
+const putOnTray = (sim: Sim, ids: string[]) => { for (const id of ids) if (!sim.tray.includes(id)) sim.tray.push(id); };
+/** Proposal ids that someone is still carrying to the owner. */
+export const carriedIds = (sim: Sim) => Object.values(sim.actors).flatMap((a) => a.plan.flatMap((s) => s.deliver ?? []));
 function begin(sim: Sim, a: Actor) {
   const s = a.plan[0]; if (!s) return;
   a.carrying = !!s.carry; a.path = findPath(a, s.to); a.hold = 0;
   if (a.path.length) { a.moving = true; a.activity = s.activity; } else arrive(sim, a);
 }
-function setPlan(sim: Sim, id: string, plan: Step[], busy = true) { const a = sim.actors[id]; if (!a) return; a.plan = plan; a.busy = busy; begin(sim, a); }
+function setPlan(sim: Sim, id: string, plan: Step[], busy = true) {
+  const a = sim.actors[id]; if (!a) return;
+  for (const s of a.plan) if (s.deliver) putOnTray(sim, s.deliver);            // a new scene interrupts a delivery: the document still ends up on the tray
+  a.plan = plan; a.busy = busy; begin(sim, a);
+}
 
 /** Advance the office by dt seconds. */
 export function step(sim: Sim, dt: number) {
@@ -88,7 +100,7 @@ export function step(sim: Sim, dt: number) {
     }
     a.hold -= dt; if (a.hold > 0) continue;
     a.plan.shift();
-    if (!a.plan.length) { a.busy = false; if (a.id === OWNER.id) { a.hold = 5; a.facing = OWNER_SEAT.angle; continue; } a.plan = wanderPlan(sim, a.id); }
+    if (!a.plan.length) { a.busy = false; if (a.id === OWNER.id) { a.hold = 5; a.facing = OWNER_SEAT.angle; continue; } a.plan = sim.wander ? wanderPlan(sim, a.id) : [deskStep(a.id, 4)]; }
     begin(sim, a);
   }
 }
@@ -98,10 +110,11 @@ export const anyBusy = (sim: Sim) => Object.values(sim.actors).some((a) => a.bus
 export interface OfficeEvent { id: string; t: string; type: string; source: string; handledBy: string[]; notices: string[]; data: Record<string, unknown> }
 export type Directive =
   | { kind: "talk"; actors: string[]; lines: { actor: string; text: string }[] }
-  | { kind: "deliver"; actor: string; text: string }                       // walks a document to the owner's desk
+  | { kind: "deliver"; actor: string; text: string; proposalId?: string }  // walks a document to the owner's desk
+  | { kind: "tray"; proposalId: string }                                   // a document from a sender without a desk simply appears on the tray
   | { kind: "visit"; actor: string; target: string; text: string }
   | { kind: "say"; actor: string; text: string }
-  | { kind: "decision"; decision: "approved" | "rejected"; actor: string | null; what: string };
+  | { kind: "decision"; decision: "approved" | "rejected"; actor: string | null; what: string; proposalId?: string };
 
 /** The scene for one recorded event. Pure: same event, same scene. Unknown events show a bubble on the desk that emitted them, or nothing. */
 export function directivesForEvent(e: OfficeEvent, proposals: { id: string; agent: string }[] = []): Directive[] {
@@ -111,13 +124,14 @@ export function directivesForEvent(e: OfficeEvent, proposals: { id: string; agen
     case "inquiry.received":
       return [{ kind: "talk", actors: ["rfq", "memory", "followup"], lines: [{ actor: "rfq", text: "New inquiry received" }, { actor: "memory", text: note ?? "Buyer profile updated" }] }];
     case "quote.proposed": {
-      const out: Directive[] = [{ kind: "deliver", actor: src ?? "quote", text: "Quote drafted. Taking it to the owner." }];
+      const pid = typeof d.proposalId === "string" ? d.proposalId : undefined, known = !!pid && proposals.some((x) => x.id === pid);
+      const out: Directive[] = known ? [] : [{ kind: "deliver", actor: src ?? "quote", text: "Quote drafted. Taking it to the owner.", ...(pid ? { proposalId: pid } : {}) }];   // a known proposal gets its own delivery scene
       if (handlers.includes("memory")) out.push({ kind: "say", actor: "memory", text: "Quote noted in the buyer profile" });
       return out;
     }
     case "proposal.decided": {
       const p = proposals.find((x) => x.id === d.proposalId), who = p ? agentForActor(p.agent)?.id ?? null : null;
-      return [{ kind: "decision", decision: d.decision === "rejected" ? "rejected" : "approved", actor: who, what: actionLabel(String(d.actionType ?? "proposal")) }];
+      return [{ kind: "decision", decision: d.decision === "rejected" ? "rejected" : "approved", actor: who, what: actionLabel(String(d.actionType ?? "proposal")), ...(typeof d.proposalId === "string" ? { proposalId: d.proposalId } : {}) }];
     }
     case "freight.rate_added":
       return [{ kind: "talk", actors: ["logistics", "docs"], lines: [{ actor: "logistics", text: note ?? "New freight rate recorded" }] }];
@@ -143,9 +157,13 @@ export function applyDirective(sim: Sim, d: Directive) {
     });
     return;
   }
+  if (d.kind === "tray") { putOnTray(sim, [d.proposalId]); return; }
   if (d.kind === "deliver") {
-    setPlan(sim, d.actor, [{ ...deskStep(d.actor, 1.6), say: d.text }, { to: OWNER_VISIT, face: OWNER_SEAT, hold: 3, carry: true, say: "For your approval", activity: "delivering" }, { to: OWNER_VISIT, face: OWNER_SEAT, hold: 0.6, activity: "delivering" }, deskStep(d.actor, 3)]);
-    setPlan(sim, OWNER.id, [{ to: OWNER_SEAT, face: OWNER_VISIT, hold: 16, activity: "desk" }]);
+    const ids = d.proposalId ? [d.proposalId] : [], a = sim.actors[d.actor]; if (!a) { putOnTray(sim, ids); return; }
+    const going = a.plan.find((s) => s.deliver); if (going) { going.deliver!.push(...ids); return; }       // already on the way: one trip, two documents
+    const spot = OWNER_SPOTS.find((p) => !taken(sim, p, d.actor)) ?? OWNER_VISIT;
+    setPlan(sim, d.actor, [{ ...deskStep(d.actor, 1.6), say: d.text }, { to: spot, face: OWNER_SEAT, hold: 3, carry: true, say: "For your approval", activity: "delivering" }, { to: spot, face: OWNER_SEAT, hold: 0.6, deliver: ids, activity: "delivering" }, deskStep(d.actor, 3)]);
+    setPlan(sim, OWNER.id, [{ to: OWNER_SEAT, face: spot, hold: 16, activity: "desk" }]);
     return;
   }
   if (d.kind === "visit") {
@@ -155,6 +173,7 @@ export function applyDirective(sim: Sim, d: Directive) {
     return;
   }
   // decision: the owner decided on Today; the office only shows that it was recorded
+  if (d.proposalId) sim.tray = sim.tray.filter((id) => id !== d.proposalId);
   const target = d.actor ? seatOf(d.actor) : OWNER_VISIT;
   setPlan(sim, OWNER.id, [{ to: OWNER_SEAT, face: target, hold: 5, say: `${d.what}: ${d.decision} on Today`, activity: "desk" }]);
   if (d.actor) setPlan(sim, d.actor, [{ to: seatOf(d.actor), face: OWNER_SEAT, hold: 2.2, activity: "talking" }, { to: seatOf(d.actor), face: OWNER_SEAT, hold: 4, say: d.decision === "approved" ? "Approved. Noted." : "Rejected. Noted.", activity: "talking" }]);

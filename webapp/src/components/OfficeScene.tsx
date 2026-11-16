@@ -7,14 +7,11 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { AGENTS, ZONES, FLOOR, OWNER, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, APPROVAL_TRAY, MEETING_TABLE, COFFEE_COUNTER, SOFA, LOUNGE_TABLE, LOUNGE_RUG, BOARD, PLANTS, DIR_ANGLE, actionLabel, agentForActor, type Rect } from "@/lib/office/layout";
 import { liftBubbles } from "@/lib/office/screen";
-import { createSim, step, applyDirective, directivesForEvent, anyBusy, type OfficeEvent } from "@/lib/office/sim";
+import { createSim, step, applyDirective, anyBusy, carriedIds, type Activity } from "@/lib/office/sim";
+import { buildBeats, dayWindow, scheduleReplay, trayAt, agentPanel, PANEL_IDS, type Beat, type Records } from "@/lib/office/timeline";
 
-export interface OfficeSnapshot {
-  today: string; decided: number; eventsTotal: number; auditTotal: number;
-  pending: { id: string; agent: string; type: string }[];
-  events: OfficeEvent[];                                   // most recent recorded events, oldest first
-  proposals: { id: string; agent: string }[];
-}
+/** What the page reads from the store: recorded proposals, events and audit entries (amounts already masked on the server), plus totals. */
+export interface OfficeSnapshot extends Records { today: string; eventsTotal: number; auditTotal: number }
 
 // Neutral base with two accents: orange for things waiting for the owner, teal for speech.
 const C = { floor: "#efe6d6", slab: "#d9cfbf", wall: "#faf8f4", trim: "#e7e0d4", wood: "#d8b98f", walnut: "#8b5e3c", white: "#ffffff", grey: "#c7cbd1", dark: "#4a5059", rugA: "#e2ddd4", rugB: "#d9dee4", glass: "#b9d9e8", sky: "#d9edf8", plant: "#5fa777", pot: "#f1ede6", accent: "#ff6b35", accent2: "#14b8a6", ink: "#1f2430", label: "#8a8f98" };
@@ -22,7 +19,9 @@ const SKIN = ["#f6d2b0", "#e0ac69", "#c68642", "#8d5524", "#ffdbac"];
 const HAIR = ["#2b2118", "#5a3825", "#111111", "#b55239", "#6b6f76"];
 const SHIRT = ["#3d5a80", "#f4f1ea", "#6b705c", "#b08968", "#495057", "#84a59d", "#e9c46a", "#9aa5b1"];
 const CAM_DIR = new THREE.Vector3(1, 0.82, 1).normalize();     // isometric-style corner view
-const REPLAY_N = 6;                                            // how many recent recorded events are acted out when nothing new arrives
+const REPLAY_N = 6;                                            // how many recent recorded beats are acted out when nothing new arrives
+const REPLAY_S = 30, REPLAY_SPEED = 3;                         // the day replay: 30 seconds, people move three times as fast
+const ACTIVITY: Record<Activity, string> = { desk: "at its desk", coffee: "at the coffee point", meeting: "at the meeting table", visiting: "with a colleague", lounge: "in the lounge", delivering: "taking a document to the owner", talking: "talking" };
 const FONT = 'ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif';
 
 const mat = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
@@ -95,7 +94,7 @@ function glassPane(w: number, h: number, d: number, x: number, z: number) {
 
 interface Person { group: THREE.Group; legs: THREE.Mesh[]; arms: THREE.Mesh[]; doc: THREE.Mesh; tagW: number; tagH: number }
 /** A small blocky person; the model looks towards +z. `i` only varies skin, hair and shirt. */
-function buildPerson(i: number, name: string, owner = false): Person {
+function buildPerson(i: number, id: string, name: string, owner = false): Person {
   const g = new THREE.Group(), skin = SKIN[i % SKIN.length], hair = HAIR[(i * 3 + 1) % HAIR.length], shirt = owner ? "#22304a" : SHIRT[(i * 5 + 2) % SHIRT.length];
   const limb = (r: number, h: number, color: string, x: number, y: number) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 12).translate(0, -h / 2, 0), mat(color)); m.position.set(x, y, 0); m.castShadow = true; g.add(m); return m; };
   const legs = [limb(0.11, 0.55, "#2b2d42", -0.15, 0.62), limb(0.11, 0.55, "#2b2d42", 0.15, 0.62)];
@@ -107,40 +106,45 @@ function buildPerson(i: number, name: string, owner = false): Person {
   if (owner) g.add(box(0.1, 0.34, 0.02, C.accent, 0, 1.12, 0.33, false));                    // tie
   const doc = box(0.34, 0.44, 0.03, "#fff", 0, 1.12, 0.42, false); (doc.material as THREE.MeshLambertMaterial).color.set("#fff"); doc.add(box(0.34, 0.09, 0.035, C.accent, 0, 0.175, 0, false)); doc.rotation.x = -0.5; doc.visible = false; g.add(doc);
   const tag = nameTag(name, owner); tag.position.y = 2.5; g.add(tag);
-  g.scale.setScalar(1.12); return { group: g, legs, arms, doc, tagW: tag.scale.x * 1.12, tagH: tag.scale.y * 1.12 };
+  g.scale.setScalar(1.12); g.userData.actorId = id; return { group: g, legs, arms, doc, tagW: tag.scale.x * 1.12, tagH: tag.scale.y * 1.12 };
 }
 
 /** Mission board: few lines, large type, so it reads from the default camera. Shows action types, never proposal titles (titles can contain prices). */
 function drawBoard(c: HTMLCanvasElement, s: OfficeSnapshot) {
-  const g = c.getContext("2d")!, Wd = c.width, H = c.height, n = s.pending.length; g.fillStyle = "#fff"; g.fillRect(0, 0, Wd, H);
+  const g = c.getContext("2d")!, Wd = c.width, H = c.height, pending = s.proposals.filter((p) => p.status === "pending"), n = pending.length; g.fillStyle = "#fff"; g.fillRect(0, 0, Wd, H);
   const fit = (t: string, w: number) => { let str = t; while (g.measureText(str).width > w && str.length > 4) str = str.slice(0, -2); return str === t ? t : str + "…"; };
   g.textBaseline = "alphabetic"; g.textAlign = "left"; g.fillStyle = C.ink; g.font = `800 70px ${FONT}`; g.fillText("MISSION BOARD", 56, 96);
   g.font = `500 36px ${FONT}`; g.fillStyle = C.label; g.textAlign = "right"; g.fillText(`Recorded data, read-only  ·  app date ${s.today}`, Wd - 56, 92); g.textAlign = "left";
   g.fillStyle = "#e3e5e8"; g.fillRect(56, 124, Wd - 112, 4); g.fillRect(800, 160, 4, H - 200);
   g.font = `800 250px ${FONT}`; g.fillStyle = n ? C.accent : C.ink; g.fillText(String(n), 56, 380); const nw = g.measureText(String(n)).width;
   g.font = `700 50px ${FONT}`; g.fillStyle = C.ink; g.fillText("waiting for", 86 + nw, 290); g.fillText("the owner", 86 + nw, 352);
-  g.font = `500 44px ${FONT}`; g.fillStyle = C.dark; s.pending.slice(0, 2).forEach((p, i) => g.fillText(fit(`${actionLabel(p.type)}  ·  ${agentForActor(p.agent)?.name ?? p.agent}`, 700), 56, 468 + i * 58));
+  g.font = `500 44px ${FONT}`; g.fillStyle = C.dark; pending.slice(0, 2).forEach((p, i) => g.fillText(fit(`${actionLabel(p.type)}  ·  ${agentForActor(p.agent)?.name ?? p.agent}`, 700), 56, 468 + i * 58));
   if (!n) g.fillText("Nothing to decide right now", 56, 468);
   g.font = `700 40px ${FONT}`; g.fillStyle = C.label; g.fillText("LATEST RECORDED EVENTS", 850, 200);
   const ev = s.events.slice(-3).reverse(); g.font = `700 74px ${FONT}`;          // three large rows read from the default camera; more would not
   ev.forEach((e, i) => { g.fillStyle = C.label; g.fillText(hhmm(e.t), 850, 300 + i * 96); g.fillStyle = C.ink; g.fillText(fit(e.type.replace(/[._]/g, " "), Wd - 1150), 1080, 300 + i * 96); });
   if (!ev.length) { g.fillStyle = C.ink; g.fillText("No events recorded yet", 850, 300); }
-  g.font = `500 36px ${FONT}`; g.fillStyle = C.label; g.textAlign = "right"; g.fillText(`${s.eventsTotal} events  ·  ${s.auditTotal} audit entries  ·  ${s.decided} proposals decided`, Wd - 56, H - 30); g.textAlign = "left";
+  g.font = `500 36px ${FONT}`; g.fillStyle = C.label; g.textAlign = "right"; g.fillText(`${s.eventsTotal} events  ·  ${s.auditTotal} audit entries  ·  ${s.proposals.length - n} proposals decided`, Wd - 56, H - 30); g.textAlign = "left";
 }
 const hhmm = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? "--:--" : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
 const dayMon = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
 
-interface SceneApi { reset: () => void; setSnap: (s: OfficeSnapshot) => void; setPaused: (p: boolean) => void }
+interface SceneApi { reset: () => void; setSnap: (s: OfficeSnapshot) => void; setPaused: (p: boolean) => void; select: (id: string | null) => void; startReplay: () => boolean; stopReplay: () => void; activity: (id: string) => string }
+interface ReplayState { p: number; clock: number; from: number; to: number }
 
 export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
   const host = useRef<HTMLDivElement>(null), api = useRef<SceneApi | null>(null), first = useRef(snap), router = useRouter();
   const [now, setNow] = useState<Date | null>(null), [caption, setCaption] = useState("Agents wander until a recorded event is acted out."), [paused, setPaused] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null), [replay, setReplay] = useState<ReplayState | null>(null);
+  const hooks = useRef({ setCaption, setSelected, setReplay });
 
   useEffect(() => { setNow(new Date()); const a = setInterval(() => setNow(new Date()), 1000), b = setInterval(() => router.refresh(), 8000); return () => { clearInterval(a); clearInterval(b); }; }, [router]);
   useEffect(() => { api.current?.setSnap(snap); }, [snap]);
   useEffect(() => { api.current?.setPaused(paused); }, [paused]);
+  useEffect(() => { api.current?.select(selected); }, [selected]);
 
   useEffect(() => {
+    const ui = hooks.current;
     const el = host.current!; const Wd = () => el.clientWidth, Hh = () => el.clientHeight;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.setSize(Wd(), Hh()); renderer.setClearColor(0x000000, 0);
@@ -214,27 +218,51 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     const hHand = hand(0.36, 0.07, C.ink), mHand = hand(0.52, 0.045, C.ink), sHand = hand(0.54, 0.02, C.accent); scene.add(clock);
 
     // people
-    const sim = createSim(7), people = new Map<string, Person>();
-    AGENTS.forEach((a, i) => { const p = buildPerson(i, a.name); people.set(a.id, p); scene.add(p.group); });
-    const own = buildPerson(2, OWNER.name, true); people.set(OWNER.id, own); scene.add(own.group);
-    for (const [id, p] of people) { const a = sim.actors[id]; p.group.position.set(a.x, 0, a.z); p.group.rotation.y = a.facing; }
+    let sim = createSim(7); const people = new Map<string, Person>();
+    AGENTS.forEach((a, i) => { const p = buildPerson(i, a.id, a.name); people.set(a.id, p); scene.add(p.group); });
+    const own = buildPerson(2, OWNER.id, OWNER.name, true); people.set(OWNER.id, own); scene.add(own.group);
+    const snapPeople = () => { for (const [id, p] of people) { const a = sim.actors[id]; p.group.position.set(a.x, 0, a.z); p.group.rotation.y = a.facing; } }; snapPeople();
     const bubbles = new Map<number, THREE.Sprite>(), tmp = new THREE.Vector3(), camUp = new THREE.Vector3();
+    const clearBubbles = () => { for (const [id, s] of bubbles) { scene.remove(s); s.material.map?.dispose(); s.material.dispose(); bubbles.delete(id); } };
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.06, 8, 48), new THREE.MeshBasicMaterial({ color: C.accent })); ring.rotation.x = Math.PI / 2; ring.visible = false; scene.add(ring);
+    let selectedId: string | null = null;
 
-    // recorded state: board, tray, and the queue of recorded events to act out
-    let cur = first.current, started = false, lastStart = -99, lastEnd = 0, replaying = false; const seen = new Set<string>(), queue: OfficeEvent[] = [];
-    const setSnap = (s: OfficeSnapshot) => {
-      cur = s; drawBoard(bc, s); btex.needsUpdate = true;
+    // recorded state: board, tray, and the queue of recorded beats (proposals and events) to act out
+    let cur = first.current, started = false, lastStart = -99, lastEnd = 0, replaying = false, trayN = -1, pendingIds = new Set<string>();
+    const seen = new Set<string>(), queue: Beat[] = []; let recent: Beat[] = [];
+    const drawTray = () => {
+      if (sim.tray.length === trayN) return; trayN = sim.tray.length;
       for (const c of [...tray.children]) { tray.remove(c); (c as THREE.Mesh).geometry.dispose(); }
-      tray.add(box(0.62, 0.05, 0.8, C.grey, 0, 0.03, 0, false));
-      for (let k = 0; k < Math.min(s.pending.length, 12); k++) tray.add(box(0.5, 0.03, 0.68, k === Math.min(s.pending.length, 12) - 1 ? C.accent : k % 2 ? "#fff" : "#f6efe0", (k % 3) * 0.02, 0.075 + k * 0.035, ((k * 7) % 3) * 0.015, false));
-      const fresh = s.events.filter((e) => !seen.has(e.id)); fresh.forEach((e) => seen.add(e.id));
-      queue.push(...(started ? fresh : fresh.slice(-REPLAY_N))); started = true;      // first load: act out only the latest few
+      tray.add(box(0.62, 0.05, 0.8, C.grey, 0, 0.03, 0, false)); const n = Math.min(trayN, 12);
+      for (let k = 0; k < n; k++) tray.add(box(0.5, 0.03, 0.68, k === n - 1 ? C.accent : k % 2 ? "#fff" : "#f6efe0", (k % 3) * 0.02, 0.075 + k * 0.035, ((k * 7) % 3) * 0.015, false));
+    };
+    const setSnap = (s: OfficeSnapshot) => {
+      cur = s; drawBoard(bc, s); btex.needsUpdate = true; pendingIds = new Set(s.proposals.filter((p) => p.status === "pending").map((p) => p.id));
+      const beats = buildBeats(s); recent = beats.slice(-REPLAY_N);
+      const fresh = beats.filter((b) => !seen.has(b.key)); fresh.forEach((b) => seen.add(b.key));
+      if (mode === "live") queue.push(...(started ? fresh : fresh.slice(-REPLAY_N)));       // first load: act out only the latest few
+      started = true;
+    };
+    const docIds = (b: Beat) => b.directives.flatMap((d) => ((d.kind === "deliver" || d.kind === "tray") && d.proposalId ? [d.proposalId] : []));
+    /** Live view: the tray holds exactly the pending proposals, except documents that are still being carried or are about to be. */
+    const reconcileTray = () => {
+      const coming = new Set([...queue.flatMap(docIds), ...carriedIds(sim)]);
+      sim.tray = sim.tray.filter((id) => pendingIds.has(id)); for (const id of pendingIds) if (!sim.tray.includes(id) && !coming.has(id)) sim.tray.push(id);
+    };
+    const when = (b: Beat) => { const iso = new Date(b.t).toISOString(); return `${dayMon(iso)} ${hhmm(iso)}`; };
+    const play = (b: Beat) => { b.directives.forEach((d) => applyDirective(sim, d)); lastStart = sim.t; ui.setCaption(`${replaying ? "Recorded earlier, shown again" : "Recorded"}: ${b.label}, ${when(b)}`); };
+
+    // day replay: the latest active day from the proposals, the event log and the audit log, in 30 seconds
+    const frac = () => Math.min(1, Math.max(0, (tau - 0.5) / (REPLAY_S - 2.5)));          // same mapping as scheduleReplay, so the clock and the scenes agree
+    let mode: "live" | "replay" = "live", tau = 0, si = 0, lastProg = -1, plan: { at: number; beat: Beat }[] = [], win = { from: 0, to: 0 };
+    const endReplay = (text: string) => { mode = "live"; sim.wander = true; queue.length = 0; replaying = false; lastStart = sim.t; lastEnd = sim.t; ui.setReplay(null); ui.setCaption(text); };
+    const startReplay = () => {
+      const w = dayWindow(buildBeats(cur, { audit: true }), new Date().getTimezoneOffset()); if (!w) { ui.setCaption("Nothing recorded yet, so there is no day to replay."); return false; }
+      sim = createSim(7); sim.wander = false; sim.tray = trayAt(cur.proposals, w.from); clearBubbles(); snapPeople(); queue.length = 0; trayN = -1;
+      plan = scheduleReplay(w.beats, w.from, w.to, REPLAY_S); win = w; tau = 0; si = 0; lastProg = -1; mode = "replay";
+      ui.setCaption(`Replay of ${dayMon(new Date(w.from).toISOString())}: ${w.beats.length} recorded items in ${REPLAY_S} seconds`); return true;
     };
     setSnap(cur);
-    const play = (e: OfficeEvent) => {
-      directivesForEvent(e, cur.proposals).forEach((d) => applyDirective(sim, d)); lastStart = sim.t;
-      setCaption(`${replaying ? "Replay of a recorded event" : "Recorded event"}: ${e.type}, ${dayMon(e.t)} ${hhmm(e.t)}, from ${e.source}`);
-    };
 
     // camera: orthographic, isometric-style, framed tightly on the floor plate; limited orbit and zoom
     const target = new THREE.Vector3(0, 1.85, 0); const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
@@ -244,24 +272,49 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     controls.minAzimuthAngle = Math.PI * 0.05; controls.maxAzimuthAngle = Math.PI * 0.45; controls.screenSpacePanning = true;
     const reset = () => { camera.position.copy(target).addScaledVector(CAM_DIR, 80); camera.zoom = 1; controls.target.copy(target); camera.updateProjectionMatrix(); controls.update(); };
     fit(); reset();
-    let isPaused = false; api.current = { reset, setSnap, setPaused: (p) => { isPaused = p; } };
+
+    // click a person (a click, not a drag) to open the details panel; click empty floor to close it
+    const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let down: { x: number; y: number } | null = null;
+    const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onUp = (e: PointerEvent) => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) { down = null; return; } down = null;
+      const r = renderer.domElement.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera);
+      let o: THREE.Object3D | null = ray.intersectObjects([...people.values()].map((p) => p.group), true)[0]?.object ?? null;
+      while (o && !o.userData.actorId) o = o.parent;
+      ui.setSelected(o ? (o.userData.actorId as string) : null);
+    };
+    renderer.domElement.addEventListener("pointerdown", onDown); renderer.domElement.addEventListener("pointerup", onUp);
+
+    let isPaused = false;
+    api.current = { reset, setSnap, setPaused: (p) => { isPaused = p; }, select: (id) => { selectedId = id; }, startReplay, stopReplay: () => { if (mode === "replay") endReplay("Replay stopped. Back to the live view."); },
+      activity: (id) => { const a = sim.actors[id]; return a ? (a.moving ? `walking (${ACTIVITY[a.activity]})` : ACTIVITY[a.activity]) : ""; } };
 
     const timer = new THREE.Clock(); let raf = 0, acc = 0;
     const loop = () => {
       const dt = Math.min(timer.getDelta(), 0.5);
       if (!isPaused) {
-        acc += dt; while (acc >= 0.05) { step(sim, 0.05); acc -= 0.05; }
-        const busy = anyBusy(sim); if (busy) lastEnd = sim.t;
-        if (queue.length && sim.t > 1.5 && (!busy || sim.t - lastStart > 30) && sim.t - lastStart > 2.5) play(queue.shift()!);
-        else if (!queue.length && !busy && sim.t - lastEnd > 12 && cur.events.length) { replaying = true; queue.push(...cur.events.slice(-REPLAY_N)); }
-        else if (!queue.length && !busy && sim.t - lastEnd > 3 && sim.t - lastEnd < 3.1) setCaption("Agents wander until the next recorded event is acted out.");
+        acc += dt * (mode === "replay" ? REPLAY_SPEED : 1); while (acc >= 0.05) { step(sim, 0.05); acc -= 0.05; }
+        if (mode === "replay") {
+          tau += dt;
+          while (si < plan.length && plan[si].at <= tau) { const b = plan[si++].beat; b.directives.forEach((d) => applyDirective(sim, d)); ui.setCaption(`Replay ${hhmm(new Date(b.t).toISOString())}: ${b.label}`); }
+          if (tau - lastProg > 0.2) { lastProg = tau; const p = Math.min(1, tau / REPLAY_S); ui.setReplay({ p, clock: win.from + (win.to - win.from) * frac(), from: win.from, to: win.to }); }
+          if (tau >= REPLAY_S) endReplay("Replay finished. Back to the live view.");
+        } else {
+          reconcileTray();
+          const busy = anyBusy(sim); if (busy) lastEnd = sim.t;
+          if (queue.length && sim.t > 1.5 && (!busy || sim.t - lastStart > 30) && sim.t - lastStart > 2.5) play(queue.shift()!);
+          else if (!queue.length && !busy && sim.t - lastEnd > 12 && recent.length) { replaying = true; queue.push(...recent); }
+          else if (!queue.length && !busy && sim.t - lastEnd > 3 && sim.t - lastEnd < 3.1) ui.setCaption("Agents wander until the next recorded item is acted out.");
+        }
       }
+      drawTray();
       for (const [id, p] of people) {
         const a = sim.actors[id], g = p.group, swing = a.moving ? Math.sin(sim.t * 11 + id.length) * 0.6 : 0;
         g.position.set(a.x, a.moving ? Math.abs(Math.sin(sim.t * 11 + id.length)) * 0.05 : 0, a.z);
         const diff = Math.atan2(Math.sin(a.facing - g.rotation.y), Math.cos(a.facing - g.rotation.y)); g.rotation.y += diff * Math.min(1, dt * 10);
         p.legs[0].rotation.x = swing; p.legs[1].rotation.x = -swing; p.arms[0].rotation.x = a.carrying ? -1.1 : -swing * 0.8; p.arms[1].rotation.x = a.carrying ? -1.1 : swing * 0.8; p.doc.visible = a.carrying;
       }
+      const sel = selectedId ? sim.actors[selectedId] : null; ring.visible = !!sel; if (sel) ring.position.set(sel.x, 0.08, sel.z);
       const live = new Set(sim.bubbles.map((b) => b.id));
       for (const [id, s] of bubbles) if (!live.has(id)) { scene.remove(s); s.material.map?.dispose(); s.material.dispose(); bubbles.delete(id); }
       for (const b of sim.bubbles) if (!bubbles.has(b.id)) { const s = bubbleSprite(b.text); bubbles.set(b.id, s); scene.add(s); }
@@ -271,7 +324,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
       const lifts = liftBubbles(sim.bubbles.map((b) => { const a = sim.actors[b.actor], s = bubbles.get(b.id)!; return { id: b.id, owner: b.actor, ...scr(a.x, 3.2, a.z), w: s.scale.x, h: s.scale.y }; }), tagBoxes);
       camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
       for (const b of sim.bubbles) { const a = sim.actors[b.actor]; bubbles.get(b.id)!.position.set(a.x, 3.2, a.z).addScaledVector(camUp, lifts[b.id] ?? 0); }
-      const d = new Date(), hr = d.getHours() % 12, mn = d.getMinutes(), sc = d.getSeconds();
+      const d = mode === "replay" ? new Date(win.from + (win.to - win.from) * frac()) : new Date(), hr = d.getHours() % 12, mn = d.getMinutes(), sc = d.getSeconds();
       hHand.rotation.x = -((hr + mn / 60) / 12) * Math.PI * 2; mHand.rotation.x = -((mn + sc / 60) / 60) * Math.PI * 2; sHand.rotation.x = -(sc / 60) * Math.PI * 2;
       controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop);
     };
@@ -280,12 +333,15 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     (window as unknown as { __officeReady?: boolean }).__officeReady = true;
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose(); api.current = null;
+      renderer.domElement.removeEventListener("pointerdown", onDown); renderer.domElement.removeEventListener("pointerup", onUp);
       scene.traverse((ob) => { const m = ob as THREE.Mesh; m.geometry?.dispose?.(); const mm = m.material as THREE.Material | THREE.Material[] | undefined; for (const x of Array.isArray(mm) ? mm : mm ? [mm] : []) { (x as THREE.MeshBasicMaterial).map?.dispose?.(); x.dispose(); } });
       renderer.dispose(); el.removeChild(renderer.domElement);
     };
   }, []);
 
-  const hh = now ? now.getHours() : 0, mm = now ? now.getMinutes() : 0, ss = now ? now.getSeconds() : 0, rot = (deg: number) => `rotate(${deg} 24 24)`;
+  const shown = replay ? new Date(replay.clock) : now, hh = shown ? shown.getHours() : 0, mm = shown ? shown.getMinutes() : 0, ss = shown && !replay ? shown.getSeconds() : 0, rot = (deg: number) => `rotate(${deg} 24 24)`;
+  const time = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const pendingN = snap.proposals.filter((p) => p.status === "pending").length, panel = selected ? agentPanel(selected, snap) : null;
   return (
     <div className="office">
       <div ref={host} className="office-canvas" />
@@ -293,19 +349,41 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
         <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#fff" stroke="#1f2430" strokeWidth="2" />
           <line x1="24" y1="24" x2="24" y2="12" stroke="#1f2430" strokeWidth="3" strokeLinecap="round" transform={rot(((hh % 12) + mm / 60) * 30)} />
           <line x1="24" y1="24" x2="24" y2="6" stroke="#1f2430" strokeWidth="2" strokeLinecap="round" transform={rot((mm + ss / 60) * 6)} />
-          <line x1="24" y1="24" x2="24" y2="5" stroke="#ff6b35" strokeWidth="1" transform={rot(ss * 6)} /></svg>
-        <div><b>{now ? now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "--:--"}</b><span>{now ? now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : ""}</span></div>
+          {!replay && <line x1="24" y1="24" x2="24" y2="5" stroke="#ff6b35" strokeWidth="1" transform={rot(ss * 6)} />}</svg>
+        <div><b>{shown ? time(shown) : "--:--"}</b><span>{replay ? `Replay of ${shown!.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}` : shown ? shown.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : ""}</span></div>
       </div>
       <div className="office-card office-status">
-        <div><b className={snap.pending.length ? "hot" : ""}>{snap.pending.length}</b> waiting for the owner</div>
+        <div><b className={pendingN ? "hot" : ""}>{pendingN}</b> waiting for the owner</div>
         <span>Decide on Today. This page is read-only.</span>
       </div>
+      {panel && (
+        <div className="office-card office-panel">
+          <button className="office-x" aria-label="Close" onClick={() => setSelected(null)}>×</button>
+          <h4>{panel.name}</h4>
+          <span>{panel.division === "Owner's room" ? panel.division : `${panel.division[0].toUpperCase()}${panel.division.slice(1)} division`}</span>
+          <p>{panel.role}</p>
+          {panel.tier !== "human" && <p><b className={`tier ${panel.tier}`}>{panel.tier}</b> {panel.tier === "approval" ? "Anything that commits the business becomes a proposal for the owner." : "Reads, drafts and scores without asking. Always logged."}</p>}
+          {panel.actions.length > 0 && <ul>{panel.actions.map((x) => <li key={x.action}>{x.action.replace(/_/g, " ")} <i className={`tier ${x.tier}`}>{x.tier === "hard_block" ? "hard block: never done by an agent" : x.tier}</i></li>)}</ul>}
+          <p className="counts">Proposals: <b>{panel.counts.pending}</b> pending, <b>{panel.counts.approved}</b> approved, <b>{panel.counts.rejected}</b> rejected</p>
+          <h5>Last recorded actions</h5>
+          {panel.last.length ? <ul className="log">{panel.last.map((l, i) => <li key={i}><i>{new Date(l.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</i> {l.text}</li>)}</ul> : <span>Nothing recorded yet.</span>}
+          <span>In the picture now: {api.current?.activity(panel.id) || "at its desk"}. The picture is an animation, not a live status.</span>
+        </div>
+      )}
       <div className="office-card office-hud">
         <button className="btn alt" onClick={() => api.current?.reset()}>Reset view</button>
         <button className="btn alt" onClick={() => setPaused((p) => !p)}>{paused ? "Play" : "Pause"}</button>
-        <span>Drag to turn, scroll to zoom, right-drag to move.</span>
+        <button className="btn alt" onClick={() => { if (replay) api.current?.stopReplay(); else { setPaused(false); api.current?.startReplay(); } }}>{replay ? "Stop replay" : "Replay day (30 s)"}</button>
+        <select aria-label="Agent details" value={selected ?? ""} onChange={(e) => setSelected(e.target.value || null)}>
+          <option value="">Agent details…</option>
+          {PANEL_IDS.map((id) => <option key={id} value={id}>{id === OWNER.id ? OWNER.name : AGENTS.find((a) => a.id === id)!.name}</option>)}
+        </select>
       </div>
-      <div className="office-card office-caption"><b>{caption}</b><span>Animation of recorded data, not agents working live.</span></div>
+      <div className="office-card office-caption">
+        <b>{caption}</b>
+        {replay && <div className="office-bar"><i style={{ width: `${replay.p * 100}%` }} /></div>}
+        <span>{replay ? `${time(new Date(replay.from))} to ${time(new Date(replay.to))} of the latest active day, from the event log, proposals and audit log.` : "Animation of recorded data, not agents working live."}</span>
+      </div>
     </div>
   );
 }

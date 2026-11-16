@@ -120,10 +120,10 @@ test("office sim: quote.proposed makes the Quote agent carry a document to the o
 test("office sim: other recorded events map to scenes; unknown sources stay silent; the owner's decision is shown as recorded on Today", () => {
   const props = [{ id: "PR-9", agent: "Follow-up agent" }];
   const dec = directivesForEvent(ev("proposal.decided", "owner", { data: { proposalId: "PR-9", decision: "rejected", actionType: "follow_up" } }), props);
-  assert.deepEqual(dec, [{ kind: "decision", decision: "rejected", actor: "followup", what: "Follow-up message" }]);
+  assert.deepEqual(dec, [{ kind: "decision", decision: "rejected", actor: "followup", what: "Follow-up message", proposalId: "PR-9" }]);
   const sim = createSim(7); applyDirective(sim, dec[0]); let owner = ""; run(sim, 4, () => { const b = sim.bubbles.find((x) => x.actor === "owner"); if (b) owner = b.text; });
   assert.equal(owner, "Follow-up message: rejected on Today");
-  assert.deepEqual(directivesForEvent(ev("proposal.decided", "owner", { data: { proposalId: "gone", decision: "approved" } }))[0], { kind: "decision", decision: "approved", actor: null, what: "proposal" });
+  assert.deepEqual(directivesForEvent(ev("proposal.decided", "owner", { data: { proposalId: "gone", decision: "approved" } }))[0], { kind: "decision", decision: "approved", actor: null, what: "proposal", proposalId: "gone" });
   assert.equal(directivesForEvent(ev("freight.rate_added", "Logistics agent"))[0].kind, "talk");
   assert.deepEqual(directivesForEvent(ev("supplier.changed", "owner")), []);
   assert.equal(directivesForEvent(ev("supplier.changed", "owner", { handledBy: ["Procurement"], notices: ["Supplier X is inactive"] }))[0].kind, "say");
@@ -155,4 +155,99 @@ test("office screen: a bubble rises above another person's name tag and above an
   const l = liftBubbles([{ id: 2, owner: "memory", x: 1.2, y: 1.3, w: 3, h: 1 }, { id: 1, owner: "rfq", x: 0, y: 0.4, w: 3, h: 1 }], tags);
   assert.ok(l[1] > 0, "rfq's bubble clears memory's tag"); assert.ok(0.4 + l[1] >= 0.9 + 0.25);
   const top1 = 0.4 + l[1] + 1; assert.ok(1.3 + l[2] >= top1 || l[2] === 0 && 1.3 >= top1, "the newer bubble clears the older one");
+});
+
+// ---------- stage 3: proposals travelling, the day replay and the details panel ----------
+import { buildBeats, dayWindow, scheduleReplay, trayAt, agentPanel, maskAmounts, PANEL_IDS, type Records } from "./timeline";
+import { carriedIds } from "./sim";
+import { OWNER_SPOTS } from "./layout";
+
+const at = (h: number, m = 0) => `2026-01-05T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.000Z`;
+const REC: Records = {
+  proposals: [
+    { id: "PR-1", agent: "Quote agent", type: "send_quote", status: "approved", createdAt: at(9, 5), decidedAt: at(11) },
+    { id: "PR-2", agent: "Follow-up agent", type: "follow_up", status: "pending", createdAt: at(14) },
+    { id: "PR-0", agent: "Lead finder", type: "send_outreach", status: "pending", createdAt: "2026-01-04T10:00:00.000Z" },
+    { id: "PR-X", agent: "Somebody new", type: "note", status: "pending", createdAt: at(15) },
+  ],
+  events: [
+    ev("inquiry.received", "RFQ agent", { id: "EV-a", t: at(9), handledBy: ["Customer memory"] }),
+    ev("quote.proposed", "Quote agent", { id: "EV-b", t: at(9, 5), handledBy: ["Customer memory"], data: { proposalId: "PR-1" } }),
+    ev("proposal.decided", "owner", { id: "EV-c", t: at(11), data: { proposalId: "PR-1", decision: "approved", actionType: "send_quote" } }),
+  ],
+  audit: [
+    { t: at(9), actor: "RFQ agent", event: "auto.extract", detail: "RFQ-1" },
+    { t: at(9, 5), actor: "Quote agent", event: "proposal.created", detail: "PR-1: Send quote reply (Premium, USD 1,234/t FOB)" },
+    { t: at(11), actor: "owner", event: "proposal.approved", detail: "PR-1: Send quote reply (Premium, USD 1,234/t FOB)" },
+    { t: at(14), actor: "Follow-up agent", event: "followup.proposed", detail: "1 draft(s) for the owner" },
+    { t: at(14), actor: "system", event: "something", detail: "x" },
+  ],
+};
+
+test("office timeline: one beat per proposal and per event, in time order; a known proposal is delivered once, by its own beat", () => {
+  const beats = buildBeats(REC);
+  assert.deepEqual(beats.map((b) => b.key), ["p:PR-0", "e:EV-a", "p:PR-1", "e:EV-b", "e:EV-c", "p:PR-2", "p:PR-X"]);
+  const k = (key: string) => beats.find((b) => b.key === key)!;
+  assert.deepEqual(k("p:PR-1").directives, [{ kind: "deliver", actor: "quote", text: "Quote reply drafted. Taking it to the owner.", proposalId: "PR-1" }]);
+  assert.deepEqual(k("e:EV-b").directives.map((d) => d.kind), ["say"], "quote.proposed does not deliver a second time");
+  assert.deepEqual(k("p:PR-X").directives, [{ kind: "tray", proposalId: "PR-X" }], "a sender without a desk: the document just appears");
+  assert.equal(k("e:EV-c").directives[0].kind, "decision");
+  const withAudit = buildBeats(REC, { audit: true }).filter((b) => b.kind === "audit");
+  assert.deepEqual(withAudit.map((b) => b.label), ["auto.extract", "followup.proposed"], "audit beats: agents only, proposals and decisions not repeated");
+  assert.ok(!JSON.stringify(buildBeats(REC, { audit: true })).includes("1,234"), "no amount reaches a scene");
+});
+
+test("office sim: a proposal document travels to the tray and waits there until the recorded decision", () => {
+  const sim = createSim(7), beats = buildBeats(REC), k = (key: string) => beats.find((b) => b.key === key)!;
+  k("p:PR-1").directives.forEach((d) => applyDirective(sim, d));
+  assert.deepEqual(sim.tray, []); assert.deepEqual(carriedIds(sim), ["PR-1"]);
+  let carried = false; run(sim, 30, () => { if (sim.actors.quote.carrying) carried = true; });
+  assert.ok(carried); assert.deepEqual(sim.tray, ["PR-1"], "handed over"); assert.deepEqual(carriedIds(sim), []);
+  run(sim, 60); assert.deepEqual(sim.tray, ["PR-1"], "it waits: nothing in the office can decide it");
+  k("e:EV-c").directives.forEach((d) => applyDirective(sim, d)); assert.deepEqual(sim.tray, [], "gone once the decision made on Today is shown");
+  k("p:PR-X").directives.forEach((d) => applyDirective(sim, d)); assert.deepEqual(sim.tray, ["PR-X"]);
+});
+
+test("office sim: two documents from one agent make one trip; an interrupted delivery still lands; two agents use different places at the desk", () => {
+  const sim = createSim(7);
+  applyDirective(sim, { kind: "deliver", actor: "quote", text: "a", proposalId: "A" }); run(sim, 3);
+  applyDirective(sim, { kind: "deliver", actor: "quote", text: "b", proposalId: "B" });
+  assert.deepEqual(carriedIds(sim).sort(), ["A", "B"]); run(sim, 30); assert.deepEqual([...sim.tray].sort(), ["A", "B"]);
+  const s2 = createSim(7); applyDirective(s2, { kind: "deliver", actor: "followup", text: "a", proposalId: "C" }); run(s2, 2);
+  applyDirective(s2, { kind: "say", actor: "followup", text: "interrupted" }); assert.deepEqual(s2.tray, ["C"]);
+  const s3 = createSim(7); applyDirective(s3, { kind: "deliver", actor: "quote", text: "a", proposalId: "D" }); applyDirective(s3, { kind: "deliver", actor: "leads", text: "b", proposalId: "E" });
+  const spots = ["quote", "leads"].map((id) => s3.actors[id].plan.find((s) => s.deliver)!.to); assert.notDeepEqual(spots[0], spots[1]);
+  for (const p of OWNER_SPOTS) assert.ok(walkable(p));
+  run(s3, 40); assert.deepEqual([...s3.tray].sort(), ["D", "E"]);
+  const s4 = createSim(7); s4.wander = false; run(s4, 120); for (const a of AGENTS) assert.ok(near(s4.actors[a.id], seatOf(a.id)), "no wandering during a replay");
+});
+
+test("office replay: the latest active local day is picked and squeezed into 30 seconds, in order", () => {
+  const beats = buildBeats(REC, { audit: true }), w = dayWindow(beats, 0)!;
+  assert.ok(w.beats.every((b) => b.t >= Date.parse("2026-01-05T00:00:00Z")), "yesterday's proposal is not in today's replay");
+  assert.ok(w.from < Date.parse(at(9)) && w.to > Date.parse(at(15)));
+  assert.deepEqual(trayAt(REC.proposals, w.from), ["PR-0"], "yesterday's pending document is already on the tray");
+  const plan = scheduleReplay(w.beats, w.from, w.to);
+  assert.equal(plan.length, w.beats.length);
+  for (let i = 0; i < plan.length; i++) { assert.ok(plan[i].at >= 0 && plan[i].at <= 28.001); if (i) assert.ok(plan[i].at - plan[i - 1].at >= 0.449, "beats keep a gap"); }
+  assert.ok(plan[plan.length - 1].at - plan[0].at > 20, "spread over the half minute like the day was");
+  // UTC+7: 2026-01-04T18:00Z is already 5 January there
+  assert.equal(dayWindow(buildBeats({ ...REC, proposals: [{ id: "L", agent: "Quote agent", type: "note", status: "pending", createdAt: "2026-01-04T18:00:00.000Z" }], events: [], audit: [] }), -420)!.beats.length, 1);
+  assert.equal(dayWindow([], 0), null);
+  const burst = Array.from({ length: 200 }, (_, i) => ({ key: `a:${i}`, t: Date.parse(at(10)) + i, kind: (i % 10 ? "audit" : "event") as "audit" | "event", label: "x", source: "x", directives: [] }));
+  const squeezed = scheduleReplay(burst, burst[0].t - 1000, burst[199].t + 1000);
+  assert.ok(squeezed.length <= 48 && squeezed.filter((x) => x.beat.kind === "event").length === 20 && squeezed[squeezed.length - 1].at <= 28.001, "a burst is thinned (events kept) and still fits");
+  const tiny = dayWindow(buildBeats({ proposals: [], audit: [], events: [REC.events[0]] }), 0)!; assert.equal(tiny.to - tiny.from, 600000);
+});
+
+test("office panel: tier, actions, counts and last recorded actions per agent; amounts are masked; the owner is the human", () => {
+  const q = agentPanel("quote", REC)!;
+  assert.equal(q.tier, "approval"); assert.deepEqual(q.counts, { pending: 0, approved: 1, rejected: 0 });
+  assert.ok(q.actions.some((x) => x.action === "send_quote" && x.tier === "approval"));
+  assert.ok(q.last.some((l) => l.text === "event quote.proposed")); assert.ok(Date.parse(q.last[0].t) >= Date.parse(q.last[q.last.length - 1].t), "newest first"); assert.ok(q.last.some((l) => l.text.includes("USD ···")) && !JSON.stringify(q).includes("1,234"));
+  const m = agentPanel("memory", REC)!; assert.equal(m.tier, "auto"); assert.ok(m.last.some((l) => l.text === "reacted to inquiry.received"));
+  const o = agentPanel("owner", REC)!; assert.equal(o.tier, "human"); assert.deepEqual(o.counts, { pending: 3, approved: 1, rejected: 0 }); assert.ok(o.last.some((l) => l.text.startsWith("proposal approved")));
+  assert.equal(agentPanel("nobody", REC), null); assert.equal(PANEL_IDS.length, 14);
+  for (const id of PANEL_IDS) assert.ok(agentPanel(id, REC));
+  assert.equal(maskAmounts("at USD 1,234.50/t and $900, Rp 17.500 or IDR17500"), "at USD ···/t and $ ···, Rp ··· or IDR ···");
 });

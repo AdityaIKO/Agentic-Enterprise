@@ -42,4 +42,10 @@ ul.tight { margin:4px 0 8px 18px; padding:0; }
 .office-clock { left:10px; top:10px; display:flex; gap:10px; align-items:center; } .office-clock b { font-size:22px; display:block; line-height:1.1; font-variant-numeric:tabular-nums; }
 .office-status { right:10px; top:10px; } .office-status b { font-size:20px; margin-right:4px; } .office-status b.hot { color:#d9480f; }
 .office-hud { left:10px; bottom:10px; display:flex; gap:8px; align-items:center; }
-.office-caption { right:10px; bottom:10px; max-width:440px; text-align:right; } .office-caption b { font-weight:600; }
+.office-caption { right:10px; bottom:10px; max-width:420px; text-align:right; } .office-caption b { font-weight:600; }
+.office-hud select { padding:5px 6px; }
+.office-panel { left:10px; top:74px; width:320px; max-height:520px; overflow:auto; } .office-panel h4 { margin:0; font-size:16px; } .office-panel h5 { margin:10px 0 2px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); }
+.office-panel p { margin:6px 0; } .office-panel ul { margin:4px 0; padding-left:16px; } .office-panel ul.log { padding-left:0; list-style:none; } .office-panel ul.log li { margin:3px 0; } .office-panel i { font-style:normal; color:var(--mute); font-size:12px; }
+.office-panel .tier { border:1px solid var(--line); border-radius:3px; padding:0 5px; font-size:12px; font-weight:600; } .office-panel .tier.approval { border-color:#d9480f; color:#d9480f; } .office-panel .tier.auto { border-color:#0f766e; color:#0f766e; } .office-panel .tier.hard_block { border-color:var(--bad); color:var(--bad); }
+.office-x { position:absolute; right:6px; top:4px; border:0; background:none; font-size:20px; cursor:pointer; line-height:1; }
+.office-bar { height:6px; background:var(--soft); border-radius:3px; margin:6px 0 4px; overflow:hidden; } .office-bar i { display:block; height:100%; background:#ff6b35; }

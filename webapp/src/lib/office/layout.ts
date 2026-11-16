@@ -62,6 +62,8 @@ export const OWNER_SEAT: Pt & { angle: number } = { x: 10.8, z: 5.85, angle: 0 }
 /** Where an agent stands to hand over a document, and the tray on the desk where pending documents wait. */
 export const OWNER_VISIT: Pt = { x: 8.4, z: 7.0 };
 export const APPROVAL_TRAY: Pt = { x: 9.6, z: 7.0 };
+/** Standing places in front of the approval desk, first one first, so two agents with documents do not stand on each other. */
+export const OWNER_SPOTS: Pt[] = [OWNER_VISIT, { x: 8.0, z: 8.3 }, { x: 8.0, z: 5.7 }];
 
 /** Desk footprint: 2.2 m wide, 1 m deep, long side across the way the agent faces. */
 export function deskRect(d: Pt & { dir: Dir }): Rect { const ns = d.dir === "N" || d.dir === "S", hx = ns ? 1.1 : 0.5, hz = ns ? 0.5 : 1.1; return { x0: d.x - hx, z0: d.z - hz, x1: d.x + hx, z1: d.z + hz }; }
