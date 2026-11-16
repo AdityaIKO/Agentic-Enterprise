@@ -274,3 +274,23 @@ test("right-to-left languages are mirrored and videos respect each platform's du
   }
   assert.deepEqual(storyboard(prod, "en", platformById("ig-feed")), []);
 });
+
+test("follow-up agent: quiet quoted buyer gets a draft proposal; limits, snooze and injection flag hold; nothing is sent", async () => {
+  const { followUpCandidates, runFollowUps } = await import("./followup");
+  const { allBuyers, onQuote, onDecision } = await import("./customer");
+  const { decide } = await import("../governance");
+  const st = seedStore(); st.buyers = {}; st.proposals = [];
+  const inq = { id: "INQ-T1", raw: "Hello, need 20 t coconut charcoal briquette to Dubai. Regards, Acme Trading", createdAt: "2026-01-01T09:00:00.000Z", status: "quoted" as const, parsed: parseRfq("Hello, need 20 t coconut charcoal briquette to Dubai FOB. Regards, Acme Trading") };
+  st.inquiries.unshift(inq as never); const { onInquiry } = await import("./customer"); const b = onInquiry(st, inq as never);
+  onQuote(st, inq.id, "2026-01-01T10:00:00.000Z"); onDecision(st, { type: "send_quote", decision: "approved", inquiryId: inq.id }, "2026-01-02T10:00:00.000Z");
+  st.today = "2026-01-03"; assert.equal(followUpCandidates(st).length, 0, "too early");
+  st.today = "2026-01-10"; const c = followUpCandidates(st); assert.equal(c.length, 1); assert.equal(c[0].kind, "quote_nudge");
+  assert.ok(!/\d{3,}\s*(usd|\$)|\$\s*\d/i.test(c[0].draft), "no price in draft");
+  const made = runFollowUps(st); assert.equal(made.length, 1); assert.equal(made[0].action.type, "follow_up"); assert.equal(made[0].status, "pending");
+  assert.equal(followUpCandidates(st).length, 0, "pending blocks a second draft");
+  decide(st, made[0].id, "rejected"); st.today = "2026-01-12"; assert.equal(followUpCandidates(st).length, 0, "snoozed after rejection");
+  const k = allBuyers(st)[0]; assert.ok(k.followups?.length === 1);
+  st.today = "2026-01-30"; assert.equal(followUpCandidates(st).length, 1, "after snooze it can come back");
+  k.flags.push("Possible prompt injection: x"); assert.equal(followUpCandidates(st).length, 0, "flagged buyer skipped");
+  void b;
+});

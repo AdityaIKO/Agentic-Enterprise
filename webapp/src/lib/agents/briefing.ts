@@ -5,6 +5,7 @@ import { procurementPlan } from "./procurement";
 import { marginTable } from "./quote";
 import { budgetPlan } from "./marketing";
 import { recentNotices } from "./bus";
+import { followUpCandidates } from "./followup";
 
 export interface BriefItem { agent: string; priority: 1 | 2 | 3; text: string; href: string }
 
@@ -41,6 +42,8 @@ export function briefing(s: Store): BriefItem[] {
   if (hot) out.push({ agent: "Lead finder", priority: 2, text: `${hot} tier-A lead(s) not contacted yet.`, href: "/leads" });
   const due = s.leads.filter((l) => l.nextAction && l.nextAction <= s.today && ["contacted"].includes(l.status)).length;
   if (due) out.push({ agent: "Lead finder", priority: 2, text: `${due} lead follow-up(s) due today or overdue.`, href: "/leads" });
+  const fu = followUpCandidates(s).length;
+  if (fu) out.push({ agent: "Follow-up agent", priority: 2, text: `${fu} buyer(s) went quiet and need a follow-up.`, href: "/followups" });
   const gap = cashGap(s);
   if (gap.totalGapUsd > 0) out.push({ agent: "Finance", priority: 2, text: `Producer payments for open orders exceed down payments received by about USD ${gap.totalGapUsd.toLocaleString("en-US")}.`, href: "/finance" });
   const plan = budgetPlan(s.channels, 500);

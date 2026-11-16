@@ -11,7 +11,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
   p.status = decision; p.decidedAt = new Date().toISOString();
   audit(s, actor, `proposal.${decision}`, `${p.id}: ${p.title}`);
   const pd = p.action.data as Record<string, any>;
-  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId }); return p; }
+  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId, kind: pd?.kind }); return p; }
   const a = p.action; const d = a.data as Record<string, any>;
   switch (a.type) {
     case "send_quote": {
@@ -42,12 +42,15 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
       audit(s, "system", "outreach.recorded", `${d.leadId} step ${d.step} approved. You send it (copy the text) or through an integration you connect.`);
       break;
     }
+    case "follow_up":
+      audit(s, "system", "follow_up.recorded", `${p.id} approved. You send the message yourself (copy the text) or through an integration you connect.`);
+      break;
     case "send_reminder": case "publish_content": case "note":
       audit(s, "system", `${a.type}.recorded`, `${p.id} approved. Sending is done by you (copy the text) or by an integration you connect.`);
       break;
     default: break;
   }
-  emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, orderId: d?.order?.id });
+  emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, orderId: d?.order?.id, kind: d?.kind });
   return p;
 }
 

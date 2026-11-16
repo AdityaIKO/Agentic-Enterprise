@@ -39,3 +39,12 @@ export function ExportButtons() {
     </p>
   );
 }
+
+export function FollowUpButton({ count }: { count: number }) {
+  const [msg, setMsg] = useState("");
+  return (
+    <p>
+      <button className="btn" disabled={!count} onClick={async () => { const r = await fetch("/api/followups", { method: "POST" }); const j = await r.json(); setMsg(`${j.proposals} draft(s) sent to Today for your approval.`); }}>Draft follow-ups for approval</button> <span className="mute">{msg}</span>
+    </p>
+  );
+}

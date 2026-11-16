@@ -18,7 +18,7 @@ export const HANDLERS: Handler[] = [
     const d = e.data as any;
     if (e.type === "inquiry.received") { const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (!inq) return; const b = onInquiry(s, inq); return b.intent.level === "hot" ? [`Hot buyer: ${b.name} (intent ${b.intent.score}). Reply soon.`] : []; }
     if (e.type === "quote.proposed") { onQuote(s, d.inquiryId, e.t); return; }
-    onDecision(s, { type: d.actionType, decision: d.decision, inquiryId: d.inquiryId, orderId: d.orderId }, e.t); } },
+    onDecision(s, { type: d.actionType, decision: d.decision, inquiryId: d.inquiryId, orderId: d.orderId, kind: d.kind }, e.t); } },
   { agent: "Logistics", on: ["freight.rate_added"], run: (s, e, emit) => {
     s.shipmentDecisions ??= {}; const notes: string[] = [];
     for (const sh of s.shipments) {

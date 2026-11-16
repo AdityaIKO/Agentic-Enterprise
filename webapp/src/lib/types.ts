@@ -177,6 +177,8 @@ export interface BuyerProfile {
   counts: { inquiries: number; quotes: number; orders: number; won: number; lost: number };
   flags: string[]; trust: number | null;
   timeline: { t: string; type: string; ref?: string; note: string }[];
+  followups?: { t: string; kind: string; decision: "approved" | "rejected"; inquiryId?: string }[];   // follow-up drafts the owner decided on
+  doNotContact?: boolean;       // owner stopped follow-ups for this buyer
 }
 
 export interface Store {

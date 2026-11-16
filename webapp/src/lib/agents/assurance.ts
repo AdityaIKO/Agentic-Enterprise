@@ -6,7 +6,7 @@ import { TIERS, tierOf } from "../tiers";
 
 /** Promotion gate: when could an action class be moved from "owner approves" (L2) to "owner handles exceptions" (L3)? Never automatic, never for commitments that move money or contracts.
  *  Evidence required: at least MIN_N decided proposals, approval rate at least MIN_RATE, zero policy violations, and a low-impact class. The result is an indicator for the owner, not a switch. */
-export const PROMOTION = { minN: 30, minRate: 0.95, lowImpact: new Set(["send_reminder", "note", "publish_content"]) };
+export const PROMOTION = { minN: 30, minRate: 0.95, lowImpact: new Set(["send_reminder", "note", "publish_content", "follow_up"]) };
 export function promotionTable(s: Store) {
   const viol = s.audit.filter((a) => a.event === "policy.violation").length;
   const by: Record<string, { n: number; ok: number }> = {};
