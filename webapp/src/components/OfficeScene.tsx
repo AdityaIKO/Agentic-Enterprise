@@ -235,8 +235,10 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     let selectedId: string | null = null;
 
     // recorded state: board, tray, and the queue of recorded beats (proposals and events) to act out
-    let cur = first.current, started = false, lastStart = -99, lastEnd = 0, replaying = false, trayN = -1, pendingIds = new Set<string>();
-    const seen = new Set<string>(), queue: Beat[] = []; let recent: Beat[] = [];
+    let cur = first.current, started = false, lastStart = -99, lastEnd = 0, trayN = -1, pendingIds = new Set<string>();
+    const seen = new Set<string>(); let recent: Beat[] = [];
+    /** Beats waiting to be acted out. `again` marks a repeat of something already shown; new records always go first. */
+    let queue: { beat: Beat; again: boolean }[] = [];
     const drawTray = () => {
       if (sim.tray.length === trayN) return; trayN = sim.tray.length;
       for (const c of [...tray.children]) { tray.remove(c); (c as THREE.Mesh).geometry.dispose(); }
@@ -247,25 +249,25 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
       cur = s; drawBoard(bc, s); btex.needsUpdate = true; pendingIds = new Set(s.proposals.filter((p) => p.status === "pending").map((p) => p.id));
       const beats = buildBeats(s); recent = beats.slice(-REPLAY_N);
       const fresh = beats.filter((b) => !seen.has(b.key)); fresh.forEach((b) => seen.add(b.key));
-      if (mode === "live") queue.push(...(started ? fresh : fresh.slice(-REPLAY_N)));       // first load: act out only the latest few
+      if (mode === "live" && fresh.length) queue = [...queue.filter((q) => !q.again), ...(started ? fresh : fresh.slice(-REPLAY_N)).map((beat) => ({ beat, again: false }))];       // first load: act out only the latest few; new records push repeats out of the queue
       started = true;
     };
     const docIds = (b: Beat) => b.directives.flatMap((d) => ((d.kind === "deliver" || d.kind === "tray") && d.proposalId ? [d.proposalId] : []));
     /** Live view: the tray holds exactly the pending proposals, except documents that are still being carried or are about to be. */
     const reconcileTray = () => {
-      const coming = new Set([...queue.flatMap(docIds), ...carriedIds(sim)]);
+      const coming = new Set([...queue.flatMap((q) => docIds(q.beat)), ...carriedIds(sim)]);
       sim.tray = sim.tray.filter((id) => pendingIds.has(id)); for (const id of pendingIds) if (!sim.tray.includes(id) && !coming.has(id)) sim.tray.push(id);
     };
     const when = (b: Beat) => { const iso = new Date(b.t).toISOString(); return `${dayMon(iso)} ${hhmm(iso)}`; };
-    const play = (b: Beat) => { b.directives.forEach((d) => applyDirective(sim, d)); lastStart = sim.t; ui.setCaption(`${replaying ? "Recorded earlier, shown again" : "Recorded"}: ${b.label}, ${when(b)}`); };
+    const play = ({ beat: b, again }: { beat: Beat; again: boolean }) => { b.directives.forEach((d) => applyDirective(sim, d)); lastStart = sim.t; ui.setCaption(`${again ? "Recorded earlier, shown again" : "Recorded"}: ${b.label}, ${when(b)}`); };
 
     // day replay: the latest active day from the proposals, the event log and the audit log, in 30 seconds
     const frac = () => Math.min(1, Math.max(0, (tau - 0.5) / (REPLAY_S - 2.5)));          // same mapping as scheduleReplay, so the clock and the scenes agree
     let mode: "live" | "replay" = "live", tau = 0, si = 0, lastProg = -1, plan: { at: number; beat: Beat }[] = [], win = { from: 0, to: 0 };
-    const endReplay = (text: string) => { mode = "live"; sim.wander = true; queue.length = 0; replaying = false; lastStart = sim.t; lastEnd = sim.t; ui.setReplay(null); ui.setCaption(text); };
+    const endReplay = (text: string) => { mode = "live"; sim.wander = true; queue = []; lastStart = sim.t; lastEnd = sim.t; ui.setReplay(null); ui.setCaption(text); };
     const startReplay = () => {
       const w = dayWindow(buildBeats(cur, { audit: true }), new Date().getTimezoneOffset()); if (!w) { ui.setCaption("Nothing recorded yet, so there is no day to replay."); return false; }
-      sim = createSim(7); sim.wander = false; sim.tray = trayAt(cur.proposals, w.from); clearBubbles(); snapPeople(); queue.length = 0; trayN = -1;
+      sim = createSim(7); sim.wander = false; sim.tray = trayAt(cur.proposals, w.from); clearBubbles(); snapPeople(); queue = []; trayN = -1;
       plan = scheduleReplay(w.beats, w.from, w.to, REPLAY_S); win = w; tau = 0; si = 0; lastProg = -1; mode = "replay";
       ui.setCaption(`Replay of ${dayMon(new Date(w.from).toISOString())}: ${w.beats.length} recorded items in ${REPLAY_S} seconds`); return true;
     };
@@ -277,7 +279,11 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true; controls.minZoom = 0.7; controls.maxZoom = 3.5; controls.minPolarAngle = Math.PI * 0.18; controls.maxPolarAngle = Math.PI * 0.4;
     controls.minAzimuthAngle = Math.PI * 0.05; controls.maxAzimuthAngle = Math.PI * 0.45; controls.screenSpacePanning = true;
-    const reset = () => { camera.position.copy(target).addScaledVector(CAM_DIR, 80); camera.zoom = 1; controls.target.copy(target); camera.updateProjectionMatrix(); controls.update(); };
+    const place = () => { camera.position.copy(target).addScaledVector(CAM_DIR, 80); camera.zoom = 1; controls.target.copy(target); camera.updateProjectionMatrix(); };
+    const reset = () => {
+      controls.enableDamping = false; controls.update();          // spend any leftover drag momentum first, or the view drifts after a reset
+      place(); controls.update(); controls.enableDamping = true;
+    };
     fit(); reset();
 
     // click a person (a click, not a drag) to open the details panel; click empty floor to close it
@@ -310,7 +316,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
           reconcileTray();
           const busy = anyBusy(sim); if (busy) lastEnd = sim.t;
           if (queue.length && sim.t > 1.5 && (!busy || sim.t - lastStart > 30) && sim.t - lastStart > 2.5) play(queue.shift()!);
-          else if (!queue.length && !busy && sim.t - lastEnd > 12 && recent.length) { replaying = true; queue.push(...recent); }
+          else if (!queue.length && !busy && sim.t - lastEnd > 12 && recent.length) queue = recent.map((beat) => ({ beat, again: true }));
           else if (!queue.length && !busy && sim.t - lastEnd > 3 && sim.t - lastEnd < 3.1) ui.setCaption("Agents wander until the next recorded item is acted out.");
         }
       }
@@ -337,6 +343,14 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     };
     loop();
     const ro = new ResizeObserver(fit); ro.observe(el);
+    /** Read-only debugging aid for automated checks: reports where things are. It cannot change anything. */
+    const debug = () => {
+      const px = (x: number, y: number, z: number) => { tmp.set(x, y, z).project(camera); const r = renderer.domElement.getBoundingClientRect(); return { x: r.left + ((tmp.x + 1) / 2) * r.width, y: r.top + ((1 - tmp.y) / 2) * r.height }; };
+      return { t: sim.t, mode, paused: isPaused, tray: [...sim.tray], queued: queue.length, carried: carriedIds(sim), bubbles: sim.bubbles.map((b) => ({ actor: b.actor, text: b.text })),
+        camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z, zoom: camera.zoom, polar: controls.getPolarAngle(), azimuth: controls.getAzimuthalAngle(), target: { x: controls.target.x, y: controls.target.y, z: controls.target.z }, upY: camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).y },
+        actors: Object.fromEntries(Object.values(sim.actors).map((a) => [a.id, { x: a.x, z: a.z, moving: a.moving, seated: a.seated, carrying: a.carrying, busy: a.busy, activity: a.activity, facing: a.facing, shown: { x: people.get(a.id)!.group.position.x, z: people.get(a.id)!.group.position.z }, screen: px(a.x, 1.2, a.z) }])) };
+    };
+    (window as unknown as { __officeDebug?: typeof debug; __officeReady?: boolean }).__officeDebug = debug;
     (window as unknown as { __officeReady?: boolean }).__officeReady = true;
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose(); api.current = null;
