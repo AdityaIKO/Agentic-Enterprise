@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AGENTS, ZONES, FLOOR, OBSTACLES, OWNER_VISIT, OWNER_SEAT, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, MEETING_SPOTS, COFFEE_SPOTS, LOUNGE_SPOTS, seatOf, visitSpot, deskRect, agentForActor, agentTier, actionTiers, actionLabel, type Pt } from "./layout";
 import { findPath, walkable, segmentClear } from "./path";
-import { createSim, step, applyDirective, directivesForEvent, initialFacing, wanderPlan, anyBusy, angleTo, clip, type OfficeEvent, type Sim } from "./sim";
+import { liftBubbles } from "./screen";
+import { createSim, taken, step, applyDirective, directivesForEvent, initialFacing, wanderPlan, anyBusy, angleTo, clip, type OfficeEvent, type Sim } from "./sim";
 
 const by = (id: string) => AGENTS.find((a) => a.id === id)!;
 const run = (sim: Sim, seconds: number, each?: () => void) => { for (let i = 0; i < seconds * 10; i++) { step(sim, 0.1); each?.(); } };
@@ -79,7 +80,7 @@ test("office sim: idle wander stays on the floor, clear of furniture, faces the 
       assert.ok(walkable(a, 0.2), `${a.id} at ${a.x.toFixed(2)},${a.z.toFixed(2)} t=${sim.t.toFixed(1)}`);
       seen.add(a.activity);
       const p = before[a.id], d = Math.hypot(a.x - p.x, a.z - p.z);
-      if (a.moving && d > 0.2 && a.path.length === legs[a.id]) { const diff = Math.abs(Math.atan2(Math.sin(a.facing - angleTo(p, a)), Math.cos(a.facing - angleTo(p, a)))); assert.ok(diff < 0.05, `${a.id} not facing its walking direction`); checked++; }
+      if (a.moving && !a.sidestep && d > 0.2 && a.path.length === legs[a.id]) { const diff = Math.abs(Math.atan2(Math.sin(a.facing - angleTo(p, a)), Math.cos(a.facing - angleTo(p, a)))); assert.ok(diff < 0.05, `${a.id} not facing its walking direction`); checked++; }
     }
   }
   for (const k of ["desk", "coffee", "meeting", "visiting", "lounge"]) assert.ok(seen.has(k), `nobody ever did: ${k}`);
@@ -131,4 +132,27 @@ test("office sim: other recorded events map to scenes; unknown sources stay sile
   assert.deepEqual(directivesForEvent(ev("something.new", "system")), []);
   assert.equal(directivesForEvent(ev("something.new", "Finance agent"))[0].kind, "say");
   assert.equal(clip("x".repeat(200)).length, 72);
+});
+
+test("office sim: two people never stand on one spot and walkers rarely overlap", () => {
+  const sim = createSim(7); let overlaps = 0, samples = 0;
+  for (let i = 0; i < 6000; i++) {
+    step(sim, 0.1); const all = Object.values(sim.actors);
+    for (let p = 0; p < all.length; p++) for (let q = p + 1; q < all.length; q++) {
+      const a = all[p], b = all[q], d = Math.hypot(a.x - b.x, a.z - b.z); samples++;
+      if (!a.moving && !b.moving) assert.ok(d > 0.6, `${a.id} and ${b.id} stand on one spot at t=${sim.t.toFixed(1)}`);
+      else if (d < 0.35) overlaps++;
+    }
+  }
+  assert.ok(overlaps / samples < 0.0002, `walkers overlapped in ${overlaps} of ${samples} samples`);
+  const s2 = createSim(7); assert.ok(taken(s2, seatOf("rfq"), "memory")); assert.ok(!taken(s2, seatOf("rfq"), "rfq"));
+});
+
+test("office screen: a bubble rises above another person's name tag and above an older bubble, and stays put when nothing is in the way", () => {
+  const tags = [{ owner: "rfq", x: 0, y: 0, w: 1, h: 0.5 }, { owner: "memory", x: 1.2, y: 0.9, w: 2.4, h: 0.5 }];
+  const lone = liftBubbles([{ id: 1, owner: "rfq", x: -5, y: 0.4, w: 3, h: 1 }], tags); assert.equal(lone[1], 0);
+  const own = liftBubbles([{ id: 1, owner: "memory", x: 1.2, y: 0.5, w: 1, h: 0.5 }], tags.slice(1)); assert.equal(own[1], 0, "its own tag is not an obstacle");
+  const l = liftBubbles([{ id: 2, owner: "memory", x: 1.2, y: 1.3, w: 3, h: 1 }, { id: 1, owner: "rfq", x: 0, y: 0.4, w: 3, h: 1 }], tags);
+  assert.ok(l[1] > 0, "rfq's bubble clears memory's tag"); assert.ok(0.4 + l[1] >= 0.9 + 0.25);
+  const top1 = 0.4 + l[1] + 1; assert.ok(1.3 + l[2] >= top1 || l[2] === 0 && 1.3 >= top1, "the newer bubble clears the older one");
 });

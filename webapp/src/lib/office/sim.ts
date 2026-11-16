@@ -2,7 +2,7 @@
  *  It turns RECORDED events into small scenes (who walks where, who turns to whom, what the bubble says) and fills quiet time with a seeded wander.
  *  This is an animation of recorded data. No agent runs here and nothing is approved, sent or changed. */
 import { AGENTS, OWNER, OWNER_SEAT, OWNER_VISIT, MEETING_SPOTS, MEETING_TABLE, COFFEE_SPOTS, COFFEE_COUNTER, LOUNGE_SPOTS, LOUNGE_TABLE, seatOf, visitSpot, agentForActor, actionLabel, type Pt, type Rect } from "./layout";
-import { findPath } from "./path";
+import { findPath, walkable } from "./path";
 
 export const SPEED = 2.4;                         // metres per second
 export type Activity = "desk" | "coffee" | "meeting" | "visiting" | "lounge" | "delivering" | "talking";
@@ -16,13 +16,13 @@ export const angleTo = (from: Pt, to: Pt) => Math.atan2(to.x - from.x, to.z - fr
 const mid = (r: Rect): Pt => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 });
 
 export interface Step { to: Pt; face?: Pt; angle?: number; hold: number; say?: string; carry?: boolean; activity: Activity }
-export interface Actor { id: string; x: number; z: number; facing: number; plan: Step[]; path: Pt[]; hold: number; moving: boolean; carrying: boolean; busy: boolean; activity: Activity }
+export interface Actor { id: string; x: number; z: number; facing: number; plan: Step[]; path: Pt[]; hold: number; moving: boolean; carrying: boolean; busy: boolean; activity: Activity; sidestep: boolean }
 export interface Bubble { id: number; actor: string; text: string; until: number }
 export interface Sim { t: number; seed: number; rand: () => number; actors: Record<string, Actor>; bubbles: Bubble[]; nextBubble: number }
 
 export function createSim(seed = 7): Sim {
   const rand = rng(seed), actors: Record<string, Actor> = {};
-  for (const id of [...AGENTS.map((a) => a.id), OWNER.id]) { const s = seatOf(id); actors[id] = { id, x: s.x, z: s.z, facing: initialFacing(id, seed), plan: [], path: [], hold: 1 + rand() * 6, moving: false, carrying: false, busy: false, activity: "desk" }; }
+  for (const id of [...AGENTS.map((a) => a.id), OWNER.id]) { const s = seatOf(id); actors[id] = { id, x: s.x, z: s.z, facing: initialFacing(id, seed), plan: [], path: [], hold: 1 + rand() * 6, moving: false, carrying: false, busy: false, activity: "desk", sidestep: false }; }
   return { t: 0, seed, rand, actors, bubbles: [], nextBubble: 1 };
 }
 
@@ -32,14 +32,31 @@ export const clip = (t: string, n = 72) => (t.length > n ? t.slice(0, n - 1).tri
 const deskStep = (id: string, hold: number): Step => { const s = seatOf(id); return { to: { x: s.x, z: s.z }, angle: s.angle, hold, activity: "desk" }; };
 const pick = <T,>(sim: Sim, a: T[]): T => a[Math.floor(sim.rand() * a.length)];
 
-/** What an idle agent does next: mostly its own desk, sometimes coffee, the meeting table, a colleague or the lounge, then back to the desk. */
+const close = (a: Pt, b: Pt, d: number) => Math.hypot(a.x - b.x, a.z - b.z) < d;
+/** True when someone else stands on a spot or is on the way to it, so two people never share one. */
+export function taken(sim: Sim, p: Pt, self: string) { return Object.values(sim.actors).some((b) => b.id !== self && ((!b.moving && close(b, p, 0.7)) || b.plan.some((s) => close(s.to, p, 0.7)))); }
+const freeSpot = (sim: Sim, spots: Pt[], self: string): Pt | null => { const f = spots.filter((p) => !taken(sim, p, self)); return f.length ? pick(sim, f) : null; };
+
+/** What an idle agent does next: mostly its own desk, sometimes coffee, the meeting table, a colleague or the lounge, then back to the desk. A full place means: stay at the desk. */
 export function wanderPlan(sim: Sim, id: string): Step[] {
-  const r = sim.rand(), back = deskStep(id, 7 + sim.rand() * 10);
+  const r = sim.rand(), back = deskStep(id, 7 + sim.rand() * 10), out = (to: Pt | null, face: Pt, hold: number, activity: Activity): Step[] => (to ? [{ to, face, hold, activity }, back] : [back]);
   if (r < 0.52) return [back];
-  if (r < 0.64) return [{ to: pick(sim, COFFEE_SPOTS), face: mid(COFFEE_COUNTER), hold: 3 + sim.rand() * 4, activity: "coffee" }, back];
-  if (r < 0.77) return [{ to: pick(sim, MEETING_SPOTS), face: mid(MEETING_TABLE), hold: 4 + sim.rand() * 5, activity: "meeting" }, back];
-  if (r < 0.9) { const other = pick(sim, AGENTS.filter((a) => a.id !== id)); return [{ to: visitSpot(other.id), face: seatOf(other.id), hold: 3 + sim.rand() * 4, activity: "visiting" }, back]; }
-  return [{ to: pick(sim, LOUNGE_SPOTS), face: mid(LOUNGE_TABLE), hold: 4 + sim.rand() * 5, activity: "lounge" }, back];
+  if (r < 0.64) return out(freeSpot(sim, COFFEE_SPOTS, id), mid(COFFEE_COUNTER), 3 + sim.rand() * 4, "coffee");
+  if (r < 0.77) return out(freeSpot(sim, MEETING_SPOTS, id), mid(MEETING_TABLE), 4 + sim.rand() * 5, "meeting");
+  if (r < 0.9) { const other = pick(sim, AGENTS.filter((a) => a.id !== id)); return out(taken(sim, visitSpot(other.id), id) ? null : visitSpot(other.id), seatOf(other.id), 3 + sim.rand() * 4, "visiting"); }
+  return out(freeSpot(sim, LOUNGE_SPOTS, id), mid(LOUNGE_TABLE), 4 + sim.rand() * 5, "lounge");
+}
+
+/** People do not walk through each other: a walker steps to the side of anyone close in front of it, then finds its way again. */
+function avoidOthers(sim: Sim, a: Actor) {
+  const goal = a.path[a.path.length - 1]; a.sidestep = false; if (!goal || close(a, goal, 0.9)) return;
+  const hx = Math.sin(a.facing), hz = Math.cos(a.facing), R = 0.85;
+  for (const b of Object.values(sim.actors)) {
+    if (b.id === a.id) continue; const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz); if (d >= R || dx * hx + dz * hz < 0) continue;
+    const rx = hz, rz = -hx, side = dx * rx + dz * rz > 0.02 ? -1 : 1, push = Math.min(0.12, (R - d) * 0.6), nx = a.x + rx * side * push, nz = a.z + rz * side * push;
+    if (!walkable({ x: nx, z: nz })) continue;
+    a.x = nx; a.z = nz; a.sidestep = true; a.path = findPath(a, goal); return;
+  }
 }
 
 function arrive(sim: Sim, a: Actor) {
@@ -66,7 +83,7 @@ export function step(sim: Sim, dt: number) {
         if (d > 1e-6) a.facing = Math.atan2(dx, dz);                                 // face the way you walk
         if (d <= left) { a.x = p.x; a.z = p.z; a.path.shift(); left -= d; } else { a.x += (dx / d) * left; a.z += (dz / d) * left; left = 0; }
       }
-      if (!a.path.length) arrive(sim, a);
+      if (!a.path.length) arrive(sim, a); else avoidOthers(sim, a);
       continue;
     }
     a.hold -= dt; if (a.hold > 0) continue;

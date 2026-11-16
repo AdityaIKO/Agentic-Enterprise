@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { AGENTS, ZONES, FLOOR, OWNER, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, APPROVAL_TRAY, MEETING_TABLE, COFFEE_COUNTER, SOFA, LOUNGE_TABLE, LOUNGE_RUG, BOARD, PLANTS, DIR_ANGLE, actionLabel, agentForActor, type Rect } from "@/lib/office/layout";
+import { liftBubbles } from "@/lib/office/screen";
 import { createSim, step, applyDirective, directivesForEvent, anyBusy, type OfficeEvent } from "@/lib/office/sim";
 
 export interface OfficeSnapshot {
@@ -92,7 +93,7 @@ function glassPane(w: number, h: number, d: number, x: number, z: number) {
   g.add(box(w, 0.07, d + 0.03, C.dark, x, h, z, false), box(w, 0.05, d + 0.03, C.grey, x, 0.03, z, false)); return g;
 }
 
-interface Person { group: THREE.Group; legs: THREE.Mesh[]; arms: THREE.Mesh[]; doc: THREE.Mesh }
+interface Person { group: THREE.Group; legs: THREE.Mesh[]; arms: THREE.Mesh[]; doc: THREE.Mesh; tagW: number; tagH: number }
 /** A small blocky person; the model looks towards +z. `i` only varies skin, hair and shirt. */
 function buildPerson(i: number, name: string, owner = false): Person {
   const g = new THREE.Group(), skin = SKIN[i % SKIN.length], hair = HAIR[(i * 3 + 1) % HAIR.length], shirt = owner ? "#22304a" : SHIRT[(i * 5 + 2) % SHIRT.length];
@@ -106,7 +107,7 @@ function buildPerson(i: number, name: string, owner = false): Person {
   if (owner) g.add(box(0.1, 0.34, 0.02, C.accent, 0, 1.12, 0.33, false));                    // tie
   const doc = box(0.34, 0.44, 0.03, "#fff", 0, 1.12, 0.42, false); (doc.material as THREE.MeshLambertMaterial).color.set("#fff"); doc.add(box(0.34, 0.09, 0.035, C.accent, 0, 0.175, 0, false)); doc.rotation.x = -0.5; doc.visible = false; g.add(doc);
   const tag = nameTag(name, owner); tag.position.y = 2.5; g.add(tag);
-  g.scale.setScalar(1.12); return { group: g, legs, arms, doc };
+  g.scale.setScalar(1.12); return { group: g, legs, arms, doc, tagW: tag.scale.x * 1.12, tagH: tag.scale.y * 1.12 };
 }
 
 /** Mission board: few lines, large type, so it reads from the default camera. Shows action types, never proposal titles (titles can contain prices). */
@@ -120,10 +121,10 @@ function drawBoard(c: HTMLCanvasElement, s: OfficeSnapshot) {
   g.font = `700 50px ${FONT}`; g.fillStyle = C.ink; g.fillText("waiting for", 86 + nw, 290); g.fillText("the owner", 86 + nw, 352);
   g.font = `500 44px ${FONT}`; g.fillStyle = C.dark; s.pending.slice(0, 2).forEach((p, i) => g.fillText(fit(`${actionLabel(p.type)}  ·  ${agentForActor(p.agent)?.name ?? p.agent}`, 700), 56, 468 + i * 58));
   if (!n) g.fillText("Nothing to decide right now", 56, 468);
-  g.font = `700 36px ${FONT}`; g.fillStyle = C.label; g.fillText("LATEST RECORDED EVENTS", 850, 196);
-  const ev = s.events.slice(-4).reverse(); g.font = `600 56px ${FONT}`;
-  ev.forEach((e, i) => { g.fillStyle = C.label; g.fillText(hhmm(e.t), 850, 280 + i * 76); g.fillStyle = C.ink; g.fillText(fit(`${e.type.replace(/[._]/g, " ")}  (${e.source})`, Wd - 1090), 1030, 280 + i * 76); });
-  if (!ev.length) { g.fillStyle = C.ink; g.fillText("No events recorded yet", 850, 280); }
+  g.font = `700 40px ${FONT}`; g.fillStyle = C.label; g.fillText("LATEST RECORDED EVENTS", 850, 200);
+  const ev = s.events.slice(-3).reverse(); g.font = `700 74px ${FONT}`;          // three large rows read from the default camera; more would not
+  ev.forEach((e, i) => { g.fillStyle = C.label; g.fillText(hhmm(e.t), 850, 300 + i * 96); g.fillStyle = C.ink; g.fillText(fit(e.type.replace(/[._]/g, " "), Wd - 1150), 1080, 300 + i * 96); });
+  if (!ev.length) { g.fillStyle = C.ink; g.fillText("No events recorded yet", 850, 300); }
   g.font = `500 36px ${FONT}`; g.fillStyle = C.label; g.textAlign = "right"; g.fillText(`${s.eventsTotal} events  ·  ${s.auditTotal} audit entries  ·  ${s.decided} proposals decided`, Wd - 56, H - 30); g.textAlign = "left";
 }
 const hhmm = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? "--:--" : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); };
@@ -217,7 +218,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     AGENTS.forEach((a, i) => { const p = buildPerson(i, a.name); people.set(a.id, p); scene.add(p.group); });
     const own = buildPerson(2, OWNER.name, true); people.set(OWNER.id, own); scene.add(own.group);
     for (const [id, p] of people) { const a = sim.actors[id]; p.group.position.set(a.x, 0, a.z); p.group.rotation.y = a.facing; }
-    const bubbles = new Map<number, THREE.Sprite>();
+    const bubbles = new Map<number, THREE.Sprite>(), tmp = new THREE.Vector3(), camUp = new THREE.Vector3();
 
     // recorded state: board, tray, and the queue of recorded events to act out
     let cur = first.current, started = false, lastStart = -99, lastEnd = 0, replaying = false; const seen = new Set<string>(), queue: OfficeEvent[] = [];
@@ -263,7 +264,13 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
       }
       const live = new Set(sim.bubbles.map((b) => b.id));
       for (const [id, s] of bubbles) if (!live.has(id)) { scene.remove(s); s.material.map?.dispose(); s.material.dispose(); bubbles.delete(id); }
-      for (const b of sim.bubbles) { let s = bubbles.get(b.id); if (!s) { s = bubbleSprite(b.text); bubbles.set(b.id, s); scene.add(s); } const a = sim.actors[b.actor]; s.position.set(a.x, 3.2, a.z); }
+      for (const b of sim.bubbles) if (!bubbles.has(b.id)) { const s = bubbleSprite(b.text); bubbles.set(b.id, s); scene.add(s); }
+      // keep bubbles off other people's name tags and off each other (screen space; the rule itself is pure, in screen.ts)
+      const hw = camera.right / camera.zoom, hh2 = camera.top / camera.zoom, scr = (x: number, y: number, z: number) => { tmp.set(x, y, z).project(camera); return { x: tmp.x * hw, y: tmp.y * hh2 }; };
+      const tagBoxes = [...people].map(([id, p]) => ({ owner: id, ...scr(sim.actors[id].x, 2.8, sim.actors[id].z), w: p.tagW, h: p.tagH }));
+      const lifts = liftBubbles(sim.bubbles.map((b) => { const a = sim.actors[b.actor], s = bubbles.get(b.id)!; return { id: b.id, owner: b.actor, ...scr(a.x, 3.2, a.z), w: s.scale.x, h: s.scale.y }; }), tagBoxes);
+      camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      for (const b of sim.bubbles) { const a = sim.actors[b.actor]; bubbles.get(b.id)!.position.set(a.x, 3.2, a.z).addScaledVector(camUp, lifts[b.id] ?? 0); }
       const d = new Date(), hr = d.getHours() % 12, mn = d.getMinutes(), sc = d.getSeconds();
       hHand.rotation.x = -((hr + mn / 60) / 12) * Math.PI * 2; mHand.rotation.x = -((mn + sc / 60) / 60) * Math.PI * 2; sHand.rotation.x = -(sc / 60) * Math.PI * 2;
       controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop);
