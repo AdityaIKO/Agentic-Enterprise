@@ -82,21 +82,28 @@ export function visitSpot(agentId: string): Pt {
 // Shared places
 export const MEETING_TABLE: Rect = { x0: -3.5, z0: -7.0, x1: 0.5, z1: -5.4 };
 export const MEETING_SPOTS: Pt[] = [{ x: -2.8, z: -7.5 }, { x: -0.2, z: -7.5 }, { x: -2.8, z: -4.9 }, { x: -0.2, z: -4.9 }, { x: -4.05, z: -6.2 }, { x: 1.05, z: -6.2 }];
-export const COFFEE_COUNTER: Rect = { x0: 10.3, z0: -9.7, x1: 13.3, z1: -8.8 };
-export const COFFEE_SPOTS: Pt[] = [{ x: 10.9, z: -8.2 }, { x: 11.9, z: -8.2 }, { x: 12.9, z: -8.2 }];
+// Coffee bar in the back right corner: a back counter on the wall (espresso machine, shelf) and a bar counter with stools on the office side.
+export const COFFEE_BACK: Rect = { x0: 10.6, z0: -9.7, x1: 14.4, z1: -9.0 };
+export const COFFEE_BAR: Rect = { x0: 10.8, z0: -7.6, x1: 14.2, z1: -6.9 };
+/** Bar stools. `seat` is where a person sits (facing the bar); `approach` is the free spot in front of the stool they step from and back to. */
+export const COFFEE_STOOLS: { seat: Pt; approach: Pt }[] = [11.4, 12.5, 13.6].map((x) => ({ seat: { x, z: -6.5 }, approach: { x, z: -5.75 } }));
+/** The stools stand in a strip along the bar that counts as furniture, so nobody walks through them and they never narrow a walkway. */
+export const COFFEE_STOOL_STRIP: Rect = { x0: COFFEE_BAR.x0, z0: COFFEE_BAR.z1, x1: COFFEE_BAR.x1, z1: -6.2 };
+/** Standing places at the end of the bar. */
+export const COFFEE_SPOTS: Pt[] = [{ x: 10.25, z: -7.3 }, { x: 10.25, z: -6.4 }];
 export const SOFA: Rect = { x0: -14.6, z0: 6.0, x1: -13.6, z1: 9.0 };
 export const LOUNGE_TABLE: Rect = { x0: -12.8, z0: 6.9, x1: -12.0, z1: 8.1 };
 export const LOUNGE_SPOTS: Pt[] = [{ x: -11.3, z: 6.8 }, { x: -11.3, z: 8.2 }, { x: -12.4, z: 9.0 }];
 export const LOUNGE_RUG: Rect = { x0: -14.7, z0: 5.3, x1: -10.6, z1: 9.6 };
 /** The mission board hangs on the back wall, in the middle. */
 export const BOARD = { x0: -7.8, x1: 4.2, y0: 0.75, y1: 4.05 };
-export const PLANTS: Pt[] = [{ x: -14.2, z: -9.2 }, { x: -8.7, z: -9.3 }, { x: 5.0, z: -9.3 }, { x: 14.2, z: -9.2 }, { x: -14.2, z: 3.9 }, { x: 0.2, z: 9.2 }, { x: 14.2, z: 3.2 }, { x: 5.6, z: -3.2 }];
+export const PLANTS: Pt[] = [{ x: -14.2, z: -9.2 }, { x: -8.7, z: -9.3 }, { x: 5.0, z: -9.3 }, { x: 9.95, z: -9.3 }, { x: -14.2, z: 3.9 }, { x: 0.2, z: 9.2 }, { x: 14.2, z: 3.2 }, { x: 5.6, z: -3.2 }];
 
 const sq = (p: Pt, h = 0.35): Rect => ({ x0: p.x - h, z0: p.z - h, x1: p.x + h, z1: p.z + h });
 const W = 0.1;                                                          // half thickness of a glass wall
 /** Everything people must walk around. */
 export const OBSTACLES: Rect[] = [
-  ...AGENTS.map((a) => deskRect(a.desk)), MEETING_TABLE, COFFEE_COUNTER, SOFA, LOUNGE_TABLE, APPROVAL_DESK, ...PLANTS.map((p) => sq(p)),
+  ...AGENTS.map((a) => deskRect(a.desk)), MEETING_TABLE, COFFEE_BACK, { ...COFFEE_BAR, z1: COFFEE_STOOL_STRIP.z1 }, SOFA, LOUNGE_TABLE, APPROVAL_DESK, ...PLANTS.map((p) => sq(p)),
   { x0: OWNER_ROOM.x0 - W, z0: OWNER_ROOM.z0, x1: OWNER_ROOM.x0 + W, z1: OWNER_ROOM.z1 },                 // left glass wall
   { x0: OWNER_ROOM.x0, z0: OWNER_ROOM.z0 - W, x1: OWNER_DOOR.x0, z1: OWNER_ROOM.z0 + W },                 // back glass wall, left of the door
   { x0: OWNER_DOOR.x1, z0: OWNER_ROOM.z0 - W, x1: OWNER_ROOM.x1, z1: OWNER_ROOM.z0 + W },                 // back glass wall, right of the door

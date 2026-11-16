@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { AGENTS, ZONES, FLOOR, OWNER, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, APPROVAL_TRAY, MEETING_TABLE, COFFEE_COUNTER, SOFA, LOUNGE_TABLE, LOUNGE_RUG, BOARD, PLANTS, DIR_ANGLE, actionLabel, agentForActor, type Rect } from "@/lib/office/layout";
+import { AGENTS, ZONES, FLOOR, OWNER, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, APPROVAL_TRAY, MEETING_TABLE, COFFEE_BACK, COFFEE_BAR, COFFEE_STOOLS, SOFA, LOUNGE_TABLE, LOUNGE_RUG, BOARD, PLANTS, DIR_ANGLE, actionLabel, agentForActor, type Rect } from "@/lib/office/layout";
 import { liftBubbles } from "@/lib/office/screen";
 import { createSim, step, applyDirective, anyBusy, carriedIds, type Activity } from "@/lib/office/sim";
 import { buildBeats, dayWindow, scheduleReplay, trayAt, agentPanel, PANEL_IDS, type Beat, type Records } from "@/lib/office/timeline";
@@ -21,7 +21,7 @@ const SHIRT = ["#3d5a80", "#f4f1ea", "#6b705c", "#b08968", "#495057", "#84a59d",
 const CAM_DIR = new THREE.Vector3(1, 0.82, 1).normalize();     // isometric-style corner view
 const REPLAY_N = 6;                                            // how many recent recorded beats are acted out when nothing new arrives
 const REPLAY_S = 30, REPLAY_SPEED = 3;                         // the day replay: 30 seconds, people move three times as fast
-const ACTIVITY: Record<Activity, string> = { desk: "at its desk", coffee: "at the coffee point", meeting: "at the meeting table", visiting: "with a colleague", lounge: "in the lounge", delivering: "taking a document to the owner", talking: "talking" };
+const ACTIVITY: Record<Activity, string> = { desk: "at its desk", coffee: "at the coffee bar", meeting: "at the meeting table", visiting: "with a colleague", lounge: "in the lounge", delivering: "taking a document to the owner", talking: "talking" };
 const FONT = 'ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif';
 
 const mat = (color: THREE.ColorRepresentation) => new THREE.MeshLambertMaterial({ color });
@@ -181,12 +181,19 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     scene.add(rectBox(mt, 0.09, C.wood, 0.98), box(0.12, 0.94, 0.12, C.white, mt.x0 + 0.5, 0.47, mz), box(0.12, 0.94, 0.12, C.white, mt.x1 - 0.5, 0.47, mz), box(0.5, 0.03, 0.36, C.grey, mx - 0.8, 1.04, mz + 0.1, false), box(0.3, 0.02, 0.42, C.white, mx + 0.7, 1.035, mz - 0.1, false));
     scene.add(cyl(0.16, 0.12, 0.22, C.pot, mx, 1.13, mz, 14));          // no pendant lights here: they would hang in front of the mission board
 
-    // coffee point
-    const cc = COFFEE_COUNTER, cx = (cc.x0 + cc.x1) / 2, cz = (cc.z0 + cc.z1) / 2;
-    scene.add(rectBox(cc, 0.9, C.white, 0.45), rectBox({ ...cc, x0: cc.x0 - 0.05, x1: cc.x1 + 0.05, z1: cc.z1 + 0.05 }, 0.07, C.wood, 0.935), box(0.55, 0.62, 0.45, C.dark, cx - 0.8, 1.28, cz - 0.05), box(0.2, 0.06, 0.2, C.accent, cx - 0.8, 1.2, cz + 0.2, false));
-    for (let k = 0; k < 4; k++) scene.add(cyl(0.07, 0.06, 0.13, k % 2 ? C.white : C.accent2, cx + 0.2 + k * 0.28, 1.04, cz + 0.1, 12));
-    scene.add(box(2.6, 0.06, 0.32, C.wood, cx, 2.25, FLOOR.z0 + 0.17, false), buildPendant(cx, cz + 0.6, 3.3)); for (let k = 0; k < 5; k++) scene.add(box(0.22, 0.3, 0.2, k % 2 ? C.grey : C.pot, cx - 1 + k * 0.5, 2.43, FLOOR.z0 + 0.17, false));
-    const cl = floorLabel("COFFEE", 0.4, C.label); cl.position.set(cx, 0.03, cc.z1 + 1.5); scene.add(cl);
+    // coffee bar: back counter on the wall with the espresso machine and a shelf, bar counter with stools, pendant lights
+    const cb = COFFEE_BACK, bar = COFFEE_BAR, cx = (cb.x0 + cb.x1) / 2, cz = (cb.z0 + cb.z1) / 2, bx0 = (bar.x0 + bar.x1) / 2, bz0 = (bar.z0 + bar.z1) / 2;
+    scene.add(rectBox(cb, 0.9, C.white, 0.45), rectBox({ ...cb, x0: cb.x0 - 0.04, x1: cb.x1 + 0.04, z1: cb.z1 + 0.04 }, 0.06, C.wood, 0.93));
+    scene.add(box(0.8, 0.55, 0.5, C.dark, cx - 0.9, 1.24, cz), box(0.7, 0.08, 0.52, C.grey, cx - 0.9, 1.55, cz, false), box(0.12, 0.2, 0.1, C.grey, cx - 1.1, 1.1, cz + 0.28, false), box(0.12, 0.2, 0.1, C.grey, cx - 0.7, 1.1, cz + 0.28, false), box(0.3, 0.4, 0.3, C.dark, cx + 0.1, 1.16, cz), cyl(0.1, 0.14, 0.2, C.grey, cx + 0.1, 1.46, cz, 12));
+    for (let k = 0; k < 5; k++) scene.add(cyl(0.065, 0.055, 0.12, k % 2 ? C.white : C.accent2, cx + 0.7 + k * 0.22, 1.02, cz + 0.05, 12));
+    scene.add(box(3.4, 0.06, 0.3, C.wood, cx, 2.3, FLOOR.z0 + 0.16, false), box(3.4, 0.06, 0.3, C.wood, cx, 2.95, FLOOR.z0 + 0.16, false));
+    for (let k = 0; k < 7; k++) scene.add(box(0.2, 0.3, 0.18, [C.grey, C.pot, C.walnut][k % 3], cx - 1.4 + k * 0.46, 2.48, FLOOR.z0 + 0.16, false), cyl(0.07, 0.07, 0.24, [C.accent2, C.white, C.dark][k % 3], cx - 1.3 + k * 0.44, 3.1, FLOOR.z0 + 0.16, 10));
+    scene.add(rectBox({ ...bar, x0: bar.x0 + 0.08, x1: bar.x1 - 0.08, z0: bar.z0 + 0.08, z1: bar.z1 - 0.12 }, 1.05, C.white, 0.525), rectBox({ ...bar, z1: bar.z1 + 0.12 }, 0.07, C.wood, 1.085), box(bar.x1 - bar.x0 - 0.3, 0.05, 0.05, C.grey, bx0, 0.28, bar.z1 + 0.02, false));
+    scene.add(box(0.3, 0.02, 0.4, C.white, bx0 - 0.9, 1.13, bz0, false), cyl(0.07, 0.06, 0.13, C.white, bx0 + 0.3, 1.18, bz0, 12));
+    const barPlant = buildPlant(false); barPlant.scale.setScalar(0.5); barPlant.position.set(bar.x1 - 0.35, 1.12, bz0); scene.add(barPlant);
+    for (const s of COFFEE_STOOLS) scene.add(cyl(0.24, 0.24, 0.07, C.wood, s.seat.x, 0.8, s.seat.z, 20), cyl(0.035, 0.035, 0.78, C.dark, s.seat.x, 0.39, s.seat.z, 8), cyl(0.2, 0.2, 0.03, C.dark, s.seat.x, 0.02, s.seat.z, 16), cyl(0.17, 0.17, 0.025, C.grey, s.seat.x, 0.3, s.seat.z, 16));
+    for (const dx of [-1.1, 0, 1.1]) scene.add(buildPendant(bx0 + dx, bz0, 3.1));
+    const cl = floorLabel("COFFEE BAR", 0.4, C.label); cl.position.set(bx0, 0.03, -5.1); scene.add(cl);
 
     // lounge corner
     scene.add(rectBox(LOUNGE_RUG, 0.03, C.rugB, 0.02, false), rectBox(SOFA, 0.45, "#aab2bd", 0.3), box(0.26, 0.75, SOFA.z1 - SOFA.z0, "#9aa3af", SOFA.x0 + 0.13, 0.7, (SOFA.z0 + SOFA.z1) / 2));
@@ -310,9 +317,9 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
       drawTray();
       for (const [id, p] of people) {
         const a = sim.actors[id], g = p.group, swing = a.moving ? Math.sin(sim.t * 11 + id.length) * 0.6 : 0;
-        g.position.set(a.x, a.moving ? Math.abs(Math.sin(sim.t * 11 + id.length)) * 0.05 : 0, a.z);
+        g.position.set(a.x, a.seated ? 0.16 : a.moving ? Math.abs(Math.sin(sim.t * 11 + id.length)) * 0.05 : 0, a.z);
         const diff = Math.atan2(Math.sin(a.facing - g.rotation.y), Math.cos(a.facing - g.rotation.y)); g.rotation.y += diff * Math.min(1, dt * 10);
-        p.legs[0].rotation.x = swing; p.legs[1].rotation.x = -swing; p.arms[0].rotation.x = a.carrying ? -1.1 : -swing * 0.8; p.arms[1].rotation.x = a.carrying ? -1.1 : swing * 0.8; p.doc.visible = a.carrying;
+        p.legs[0].rotation.x = a.seated ? -1.25 : swing; p.legs[1].rotation.x = a.seated ? -1.25 : -swing; p.arms[0].rotation.x = a.carrying ? -1.1 : -swing * 0.8; p.arms[1].rotation.x = a.carrying ? -1.1 : swing * 0.8; p.doc.visible = a.carrying;
       }
       const sel = selectedId ? sim.actors[selectedId] : null; ring.visible = !!sel; if (sel) ring.position.set(sel.x, 0.08, sel.z);
       const live = new Set(sim.bubbles.map((b) => b.id));

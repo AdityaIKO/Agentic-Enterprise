@@ -1,7 +1,7 @@
 /** Movement logic for the office, pure and deterministic (seeded), separate from the three.js drawing.
  *  It turns RECORDED events into small scenes (who walks where, who turns to whom, what the bubble says) and fills quiet time with a seeded wander.
  *  This is an animation of recorded data. No agent runs here and nothing is approved, sent or changed. */
-import { AGENTS, OWNER, OWNER_SEAT, OWNER_VISIT, OWNER_SPOTS, MEETING_SPOTS, MEETING_TABLE, COFFEE_SPOTS, COFFEE_COUNTER, LOUNGE_SPOTS, LOUNGE_TABLE, seatOf, visitSpot, agentForActor, actionLabel, type Pt, type Rect } from "./layout";
+import { AGENTS, OWNER, OWNER_SEAT, OWNER_VISIT, OWNER_SPOTS, MEETING_SPOTS, MEETING_TABLE, COFFEE_SPOTS, COFFEE_BAR, COFFEE_STOOLS, LOUNGE_SPOTS, LOUNGE_TABLE, seatOf, visitSpot, agentForActor, actionLabel, type Pt, type Rect } from "./layout";
 import { findPath, walkable } from "./path";
 
 export const SPEED = 2.4;                         // metres per second
@@ -15,8 +15,10 @@ export function initialFacing(id: string, seed: number) { return (Math.floor(rng
 export const angleTo = (from: Pt, to: Pt) => Math.atan2(to.x - from.x, to.z - from.z);
 const mid = (r: Rect): Pt => ({ x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2 });
 
-export interface Step { to: Pt; face?: Pt; angle?: number; hold: number; say?: string; carry?: boolean; deliver?: string[]; activity: Activity }
-export interface Actor { id: string; x: number; z: number; facing: number; plan: Step[]; path: Pt[]; hold: number; moving: boolean; carrying: boolean; busy: boolean; activity: Activity; sidestep: boolean }
+export interface Step { to: Pt; face?: Pt; angle?: number; hold: number; say?: string; carry?: boolean; deliver?: string[]; activity: Activity;
+  /** direct: walk straight to `to` without path-finding (the short hop onto a bar stool and back). sit: sit down there. */
+  direct?: boolean; sit?: boolean }
+export interface Actor { id: string; x: number; z: number; facing: number; plan: Step[]; path: Pt[]; hold: number; moving: boolean; carrying: boolean; busy: boolean; activity: Activity; sidestep: boolean; seated: boolean; direct: boolean }
 export interface Bubble { id: number; actor: string; text: string; until: number }
 export interface Sim { t: number; seed: number; rand: () => number; actors: Record<string, Actor>; bubbles: Bubble[]; nextBubble: number;
   /** Proposal ids lying on the owner's tray: put there when a document is handed over, removed when the recorded decision is shown. */
@@ -26,7 +28,7 @@ export interface Sim { t: number; seed: number; rand: () => number; actors: Reco
 
 export function createSim(seed = 7): Sim {
   const rand = rng(seed), actors: Record<string, Actor> = {};
-  for (const id of [...AGENTS.map((a) => a.id), OWNER.id]) { const s = seatOf(id); actors[id] = { id, x: s.x, z: s.z, facing: initialFacing(id, seed), plan: [], path: [], hold: 1 + rand() * 6, moving: false, carrying: false, busy: false, activity: "desk", sidestep: false }; }
+  for (const id of [...AGENTS.map((a) => a.id), OWNER.id]) { const s = seatOf(id); actors[id] = { id, x: s.x, z: s.z, facing: initialFacing(id, seed), plan: [], path: [], hold: 1 + rand() * 6, moving: false, carrying: false, busy: false, activity: "desk", sidestep: false, seated: false, direct: false }; }
   return { t: 0, seed, rand, actors, bubbles: [], nextBubble: 1, tray: [], wander: true };
 }
 
@@ -45,7 +47,13 @@ const freeSpot = (sim: Sim, spots: Pt[], self: string): Pt | null => { const f =
 export function wanderPlan(sim: Sim, id: string): Step[] {
   const r = sim.rand(), back = deskStep(id, 7 + sim.rand() * 10), out = (to: Pt | null, face: Pt, hold: number, activity: Activity): Step[] => (to ? [{ to, face, hold, activity }, back] : [back]);
   if (r < 0.52) return [back];
-  if (r < 0.64) return out(freeSpot(sim, COFFEE_SPOTS, id), mid(COFFEE_COUNTER), 3 + sim.rand() * 4, "coffee");
+  if (r < 0.64) {                                                             // coffee: sit on a free stool, or stand at the end of the bar
+    const stools = COFFEE_STOOLS.filter((s) => !taken(sim, s.seat, id) && !taken(sim, s.approach, id)), stand = COFFEE_SPOTS.filter((p) => !taken(sim, p, id)), n = stools.length + stand.length;
+    if (!n) return [back]; const k = Math.floor(sim.rand() * n);
+    if (k >= stools.length) return [{ to: stand[k - stools.length], face: mid(COFFEE_BAR), hold: 4 + sim.rand() * 5, activity: "coffee" }, back];
+    const s = stools[k];
+    return [{ to: s.approach, face: s.seat, hold: 0.05, activity: "coffee" }, { to: s.seat, direct: true, sit: true, angle: Math.PI, hold: 5 + sim.rand() * 6, activity: "coffee" }, { to: s.approach, direct: true, hold: 0.05, activity: "coffee" }, back];
+  }
   if (r < 0.77) return out(freeSpot(sim, MEETING_SPOTS, id), mid(MEETING_TABLE), 4 + sim.rand() * 5, "meeting");
   if (r < 0.9) { const other = pick(sim, AGENTS.filter((a) => a.id !== id)); return out(taken(sim, visitSpot(other.id), id) ? null : visitSpot(other.id), seatOf(other.id), 3 + sim.rand() * 4, "visiting"); }
   return out(freeSpot(sim, LOUNGE_SPOTS, id), mid(LOUNGE_TABLE), 4 + sim.rand() * 5, "lounge");
@@ -53,7 +61,7 @@ export function wanderPlan(sim: Sim, id: string): Step[] {
 
 /** People do not walk through each other: a walker steps to the side of anyone close in front of it, then finds its way again. */
 function avoidOthers(sim: Sim, a: Actor) {
-  const goal = a.path[a.path.length - 1]; a.sidestep = false; if (!goal || close(a, goal, 0.9)) return;
+  const goal = a.path[a.path.length - 1]; a.sidestep = false; if (!goal || a.direct || close(a, goal, 0.9)) return;
   const hx = Math.sin(a.facing), hz = Math.cos(a.facing), R = 0.85;
   for (const b of Object.values(sim.actors)) {
     if (b.id === a.id) continue; const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz); if (d >= R || dx * hx + dz * hz < 0) continue;
@@ -64,7 +72,8 @@ function avoidOthers(sim: Sim, a: Actor) {
 }
 
 function arrive(sim: Sim, a: Actor) {
-  const s = a.plan[0]; a.moving = false; a.path = []; if (!s) return;
+  const s = a.plan[0]; a.moving = false; a.path = []; a.direct = false; if (!s) return;
+  a.seated = !!s.sit;
   if (s.face) a.facing = angleTo(a, s.face); else if (s.angle !== undefined) a.facing = s.angle;
   a.hold = Math.max(0.01, s.hold); a.activity = s.activity; if (!s.carry) a.carrying = false;
   if (s.say) say(sim, a.id, s.say, Math.max(3.5, Math.min(s.hold, 6)));
@@ -75,7 +84,7 @@ const putOnTray = (sim: Sim, ids: string[]) => { for (const id of ids) if (!sim.
 export const carriedIds = (sim: Sim) => Object.values(sim.actors).flatMap((a) => a.plan.flatMap((s) => s.deliver ?? []));
 function begin(sim: Sim, a: Actor) {
   const s = a.plan[0]; if (!s) return;
-  a.carrying = !!s.carry; a.path = findPath(a, s.to); a.hold = 0;
+  a.carrying = !!s.carry; a.seated = false; a.direct = !!s.direct; a.path = s.direct ? [s.to] : findPath(a, s.to); a.hold = 0;
   if (a.path.length) { a.moving = true; a.activity = s.activity; } else arrive(sim, a);
 }
 function setPlan(sim: Sim, id: string, plan: Step[], busy = true) {

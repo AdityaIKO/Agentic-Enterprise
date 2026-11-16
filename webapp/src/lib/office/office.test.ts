@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENTS, ZONES, FLOOR, OBSTACLES, OWNER_VISIT, OWNER_SEAT, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, MEETING_SPOTS, COFFEE_SPOTS, LOUNGE_SPOTS, seatOf, visitSpot, deskRect, agentForActor, agentTier, actionTiers, actionLabel, type Pt } from "./layout";
+import { AGENTS, ZONES, FLOOR, OBSTACLES, OWNER_VISIT, OWNER_SEAT, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, MEETING_SPOTS, COFFEE_SPOTS, COFFEE_STOOLS, COFFEE_STOOL_STRIP, COFFEE_BAR, COFFEE_BACK, LOUNGE_SPOTS, seatOf, visitSpot, deskRect, agentForActor, agentTier, actionTiers, actionLabel, type Pt } from "./layout";
 import { findPath, walkable, segmentClear } from "./path";
 import { liftBubbles } from "./screen";
 import { createSim, taken, step, applyDirective, directivesForEvent, initialFacing, wanderPlan, anyBusy, angleTo, clip, type OfficeEvent, type Sim } from "./sim";
@@ -8,6 +8,8 @@ import { createSim, taken, step, applyDirective, directivesForEvent, initialFaci
 const by = (id: string) => AGENTS.find((a) => a.id === id)!;
 const run = (sim: Sim, seconds: number, each?: () => void) => { for (let i = 0; i < seconds * 10; i++) { step(sim, 0.1); each?.(); } };
 const near = (a: Pt, b: Pt, d = 0.3) => Math.hypot(a.x - b.x, a.z - b.z) < d;
+/** On or stepping to or from a bar stool: the one place where a person is allowed inside a furniture zone. */
+const atBar = (p: Pt) => p.x > COFFEE_STOOL_STRIP.x0 - 0.4 && p.x < COFFEE_STOOL_STRIP.x1 + 0.4 && p.z > COFFEE_STOOL_STRIP.z0 - 0.1 && p.z < COFFEE_STOOL_STRIP.z1 + 0.6;
 const ev = (type: string, source: string, o: Partial<OfficeEvent> = {}): OfficeEvent => ({ id: "EV-1", t: "2026-01-01T03:00:00.000Z", type, source, handledBy: [], notices: [], data: {}, ...o });
 
 test("office: 13 agents with unique ids, each in a known division", () => {
@@ -77,7 +79,7 @@ test("office sim: idle wander stays on the floor, clear of furniture, faces the 
     for (const a of Object.values(sim.actors)) { before[a.id] = { x: a.x, z: a.z }; legs[a.id] = a.moving ? a.path.length : -1; }
     step(sim, 0.1);
     for (const a of Object.values(sim.actors)) {
-      assert.ok(walkable(a, 0.2), `${a.id} at ${a.x.toFixed(2)},${a.z.toFixed(2)} t=${sim.t.toFixed(1)}`);
+      if (!atBar(a)) assert.ok(walkable(a, 0.2), `${a.id} at ${a.x.toFixed(2)},${a.z.toFixed(2)} t=${sim.t.toFixed(1)}`);
       seen.add(a.activity);
       const p = before[a.id], d = Math.hypot(a.x - p.x, a.z - p.z);
       if (a.moving && !a.sidestep && d > 0.2 && a.path.length === legs[a.id]) { const diff = Math.abs(Math.atan2(Math.sin(a.facing - angleTo(p, a)), Math.cos(a.facing - angleTo(p, a)))); assert.ok(diff < 0.05, `${a.id} not facing its walking direction`); checked++; }
@@ -250,4 +252,35 @@ test("office panel: tier, actions, counts and last recorded actions per agent; a
   assert.equal(agentPanel("nobody", REC), null); assert.equal(PANEL_IDS.length, 14);
   for (const id of PANEL_IDS) assert.ok(agentPanel(id, REC));
   assert.equal(maskAmounts("at USD 1,234.50/t and $900, Rp 17.500 or IDR17500"), "at USD ···/t and $ ···, Rp ··· or IDR ···");
+});
+
+test("office coffee bar: every stool and standing place can be reached from every desk, clear of furniture, and the stools block no walkway", () => {
+  for (const s of COFFEE_STOOLS) {
+    assert.ok(walkable(s.approach), "the spot in front of a stool is free"); assert.ok(!walkable(s.seat), "a stool is furniture: nobody walks through it");
+    assert.ok(s.seat.x > COFFEE_STOOL_STRIP.x0 && s.seat.x < COFFEE_STOOL_STRIP.x1 && s.seat.z > COFFEE_STOOL_STRIP.z0 && s.seat.z < COFFEE_STOOL_STRIP.z1, "stools stay inside their strip");
+    assert.ok(Math.hypot(s.seat.x - s.approach.x, s.seat.z - s.approach.z) < 0.9, "one short step onto the stool");
+  }
+  for (const a of AGENTS) for (const goal of [...COFFEE_STOOLS.map((s) => s.approach), ...COFFEE_SPOTS]) {
+    const path = findPath(seatOf(a.id), goal); let at: Pt = seatOf(a.id);
+    for (const p of path) { assert.ok(segmentClear(at, p), `${a.id} to the coffee bar walks through something`); at = p; }
+    assert.ok(near(at, goal, 0.01), `${a.id} cannot reach ${JSON.stringify(goal)}`);
+  }
+  // walkways next to the bar stay open: along its front, and between the bar and the Sales desks
+  assert.ok(segmentClear({ x: 10.2, z: -5.6 }, { x: 14.4, z: -5.6 })); assert.ok(segmentClear({ x: 9.9, z: -8.4 }, { x: 9.9, z: -3.0 }));
+  assert.ok(COFFEE_BACK.z1 < COFFEE_BAR.z0, "room behind the bar");
+});
+
+test("office sim: idle agents get coffee, some sit on a stool for a while, nobody shares a stool, and they return to their desks", () => {
+  const sim = createSim(7); let sat = 0, stood = 0, longest = 0; const sitting: Record<string, number> = {};
+  for (let i = 0; i < 9000; i++) {
+    step(sim, 0.1); const seated = Object.values(sim.actors).filter((a) => a.seated);
+    for (const a of Object.values(sim.actors)) { if (a.seated) { sitting[a.id] = (sitting[a.id] ?? 0) + 0.1; longest = Math.max(longest, sitting[a.id]); assert.ok(COFFEE_STOOLS.some((s) => near(a, s.seat, 0.01)), "sitting happens only on a stool"); assert.equal(a.facing, Math.PI, "facing the bar"); } else { if (sitting[a.id]) sat++; sitting[a.id] = 0; }
+      if (!a.seated && !a.moving && a.activity === "coffee" && COFFEE_SPOTS.some((p) => near(a, p, 0.01))) stood++; }
+    for (let p = 0; p < seated.length; p++) for (let q = p + 1; q < seated.length; q++) assert.ok(!near(seated[p], seated[q], 0.5), "two people on one stool");
+  }
+  assert.ok(sat >= 5, `only ${sat} coffee sittings in 15 minutes`); assert.ok(stood > 0, "nobody ever stood at the bar"); assert.ok(longest >= 5, "they stay for a while");
+  const s2 = createSim(7); s2.wander = false; s2.actors.rfq.plan = [{ to: COFFEE_STOOLS[0].approach, hold: 0.05, activity: "coffee" }, { to: COFFEE_STOOLS[0].seat, direct: true, sit: true, angle: Math.PI, hold: 3, activity: "coffee" }, { to: COFFEE_STOOLS[0].approach, direct: true, hold: 0.05, activity: "coffee" }];
+  s2.actors.rfq.hold = 0.01; s2.actors.rfq.plan.unshift({ to: seatOf("rfq"), hold: 0.01, activity: "desk" });
+  let wasSeated = false; run(s2, 40, () => { if (s2.actors.rfq.seated) wasSeated = true; });
+  assert.ok(wasSeated && near(s2.actors.rfq, seatOf("rfq")) && !s2.actors.rfq.seated, "sat down, then went back to the desk");
 });
