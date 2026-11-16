@@ -135,7 +135,7 @@ interface ReplayState { p: number; clock: number; from: number; to: number }
 export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
   const host = useRef<HTMLDivElement>(null), api = useRef<SceneApi | null>(null), first = useRef(snap), router = useRouter();
   const [now, setNow] = useState<Date | null>(null), [caption, setCaption] = useState("Agents wander until a recorded event is acted out."), [paused, setPaused] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null), [replay, setReplay] = useState<ReplayState | null>(null);
+  const [selected, setSelected] = useState<string | null>(null), [collapsed, setCollapsed] = useState(false), [replay, setReplay] = useState<ReplayState | null>(null);
   const hooks = useRef({ setCaption, setSelected, setReplay });
 
   useEffect(() => { setNow(new Date()); const a = setInterval(() => setNow(new Date()), 1000), b = setInterval(() => router.refresh(), 8000); return () => { clearInterval(a); clearInterval(b); }; }, [router]);
@@ -357,17 +357,24 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
         <span>Decide on Today. This page is read-only.</span>
       </div>
       {panel && (
-        <div className="office-card office-panel">
-          <button className="office-x" aria-label="Close" onClick={() => setSelected(null)}>×</button>
-          <h4>{panel.name}</h4>
-          <span>{panel.division === "Owner's room" ? panel.division : `${panel.division[0].toUpperCase()}${panel.division.slice(1)} division`}</span>
-          <p>{panel.role}</p>
-          {panel.tier !== "human" && <p><b className={`tier ${panel.tier}`}>{panel.tier}</b> {panel.tier === "approval" ? "Anything that commits the business becomes a proposal for the owner." : "Reads, drafts and scores without asking. Always logged."}</p>}
-          {panel.actions.length > 0 && <ul>{panel.actions.map((x) => <li key={x.action}>{x.action.replace(/_/g, " ")} <i className={`tier ${x.tier}`}>{x.tier === "hard_block" ? "hard block: never done by an agent" : x.tier}</i></li>)}</ul>}
-          <p className="counts">Proposals: <b>{panel.counts.pending}</b> pending, <b>{panel.counts.approved}</b> approved, <b>{panel.counts.rejected}</b> rejected</p>
-          <h5>Last recorded actions</h5>
-          {panel.last.length ? <ul className="log">{panel.last.map((l, i) => <li key={i}><i>{new Date(l.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</i> {l.text}</li>)}</ul> : <span>Nothing recorded yet.</span>}
-          <span>In the picture now: {api.current?.activity(panel.id) || "at its desk"}. The picture is an animation, not a live status.</span>
+        <div className={`office-card office-panel${collapsed ? " shut" : ""}`}>
+          <div className="office-panel-head">
+            <h4>{panel.name}</h4>
+            {panel.tier !== "human" ? <b className={`tier ${panel.tier}`}>{panel.tier}</b> : <b className="tier">human</b>}
+            <button className="office-x" aria-label={collapsed ? "Expand details" : "Collapse details"} aria-expanded={!collapsed} onClick={() => setCollapsed((c) => !c)}>{collapsed ? "▴" : "▾"}</button>
+            <button className="office-x" aria-label="Close details" onClick={() => setSelected(null)}>×</button>
+          </div>
+          {!collapsed && (
+            <div className="office-panel-body">
+              <span>{panel.division === "Owner's room" ? panel.division : `${panel.division[0].toUpperCase()}${panel.division.slice(1)} division`}. {panel.role}</span>
+              {panel.tier !== "human" && <span>{panel.tier === "approval" ? "Anything that commits the business becomes a proposal for the owner." : "Reads, drafts and scores without asking. Always logged."}</span>}
+              {panel.actions.length > 0 && <p className="acts">{panel.actions.map((x) => <i key={x.action} className={`tier ${x.tier}`} title={x.tier === "hard_block" ? "hard block: never done by an agent" : x.tier}>{x.action.replace(/_/g, " ")}: {x.tier === "hard_block" ? "hard block" : x.tier}</i>)}</p>}
+              <p className="counts">Proposals: <b>{panel.counts.pending}</b> pending, <b>{panel.counts.approved}</b> approved, <b>{panel.counts.rejected}</b> rejected</p>
+              <h5>Last recorded actions</h5>
+              {panel.last.length ? <ul className="log">{panel.last.map((l, i) => <li key={i}><i>{new Date(l.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</i> {l.text}</li>)}</ul> : <span>Nothing recorded yet.</span>}
+              <span>In the picture now: {api.current?.activity(panel.id) || "at its desk"} (animation, not a live status).</span>
+            </div>
+          )}
         </div>
       )}
       <div className="office-card office-hud">
