@@ -42,6 +42,11 @@ export function save(s: Store, opts: { force?: boolean } = {}) {
   }
 }
 
+/** A fresh copy read from disk that leaves the in-memory copy alone, for readers that only watch (the Office live feed). Falls back to the in-memory copy when there is no file. */
+export function peek(): Store { try { return JSON.parse(fs.readFileSync(FILE, "utf8")) as Store; } catch { return load(); } }
+/** Cheap "did the data change?" check: changes whenever the file is rewritten. */
+export function fileStamp(): string { try { const st = fs.statSync(FILE); return `${st.mtimeMs}:${st.size}`; } catch { return `mem:${cache?.rev ?? 0}`; } }
+
 /** Re-read from disk (drops the in-memory copy). */
 export function refresh(): Store { cache = null; return load(); }
 

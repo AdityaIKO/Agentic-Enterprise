@@ -6,7 +6,7 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "test": "tsx --test src/lib/agents/agents.test.ts src/lib/ai/ai.test.ts src/lib/office/office.test.ts"
+    "test": "tsx --test src/lib/agents/agents.test.ts src/lib/ai/ai.test.ts src/lib/office/office.test.ts src/lib/office/feed.test.ts"
   },
   "dependencies": {
     "next": "^15.5.0",

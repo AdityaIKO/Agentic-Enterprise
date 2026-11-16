@@ -8,10 +8,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { AGENTS, ZONES, FLOOR, OWNER, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, APPROVAL_TRAY, MEETING_TABLE, COFFEE_BACK, COFFEE_BAR, COFFEE_STOOLS, SOFA, LOUNGE_TABLE, LOUNGE_RUG, BOARD, PLANTS, DIR_ANGLE, actionLabel, agentForActor, type Rect } from "@/lib/office/layout";
 import { liftBubbles } from "@/lib/office/screen";
 import { createSim, step, applyDirective, anyBusy, carriedIds, type Activity } from "@/lib/office/sim";
-import { buildBeats, dayWindow, scheduleReplay, trayAt, agentPanel, PANEL_IDS, type Beat, type Records } from "@/lib/office/timeline";
+import { mergeDelta, type OfficeView, type Delta } from "@/lib/office/feed";
+import { buildBeats, dayWindow, scheduleReplay, trayAt, agentPanel, PANEL_IDS, type Beat } from "@/lib/office/timeline";
 
-/** What the page reads from the store: recorded proposals, events and audit entries (amounts already masked on the server), plus totals. */
-export interface OfficeSnapshot extends Records { today: string; eventsTotal: number; auditTotal: number }
+/** What the page shows: the masked view of the store (see lib/office/feed.ts). It arrives with the page and is then kept current by the live feed. */
+export type OfficeSnapshot = OfficeView;
 
 // Neutral base with two accents: orange for things waiting for the owner, teal for speech.
 const C = { floor: "#efe6d6", slab: "#d9cfbf", wall: "#faf8f4", trim: "#e7e0d4", wood: "#d8b98f", walnut: "#8b5e3c", white: "#ffffff", grey: "#c7cbd1", dark: "#4a5059", rugA: "#e2ddd4", rugB: "#d9dee4", glass: "#b9d9e8", sky: "#d9edf8", plant: "#5fa777", pot: "#f1ede6", accent: "#ff6b35", accent2: "#14b8a6", ink: "#1f2430", label: "#8a8f98" };
@@ -138,13 +139,31 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
   const [selected, setSelected] = useState<string | null>(null), [collapsed, setCollapsed] = useState(false), [replay, setReplay] = useState<ReplayState | null>(null);
   const hooks = useRef({ setCaption, setSelected, setReplay });
 
-  useEffect(() => { setNow(new Date()); const a = setInterval(() => setNow(new Date()), 1000), b = setInterval(() => router.refresh(), 8000); return () => { clearInterval(a); clearInterval(b); }; }, [router]);
-  useEffect(() => { api.current?.setSnap(snap); }, [snap]);
+  // The view starts as what the page was rendered with and is then kept current by the live feed (server-sent events).
+  const [view, setView] = useState<OfficeView>(snap), [conn, setConn] = useState<"connecting" | "live" | "reconnecting">("connecting");
+  const feed = useRef({ cursor: snap.cursor, status: "connecting" as string, deltas: 0, view: snap });
+  feed.current.view = view; feed.current.status = conn;
+  useEffect(() => { setNow(new Date()); const a = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(a); }, []);
+  // Fallback: while the feed is not live, re-read the whole page data every 8 seconds, as before.
+  useEffect(() => { if (conn === "live") return; const b = setInterval(() => router.refresh(), 8000); return () => clearInterval(b); }, [conn, router]);
+  useEffect(() => { setView((v) => (snap.rev > v.rev || snap.auditTotal < v.auditTotal ? snap : v)); }, [snap]);                   // a re-read wins only when it is newer (or the data was reset)
+  useEffect(() => {
+    let es: EventSource | null = null, retry: ReturnType<typeof setTimeout> | undefined, gone = false;
+    const open = () => {
+      es = new EventSource(`/api/office/stream?since=${encodeURIComponent(feed.current.view.cursor)}`);
+      es.onopen = () => setConn("live");
+      es.addEventListener("delta", (m) => { const d = JSON.parse((m as MessageEvent).data) as Delta; feed.current.deltas++; setView((v) => mergeDelta(v, d)); });
+      es.onerror = () => { setConn("reconnecting"); if (es && es.readyState === EventSource.CLOSED && !gone) { es.close(); retry = setTimeout(open, 3000); } };   // otherwise the browser reconnects by itself and sends Last-Event-ID
+    };
+    open();
+    return () => { gone = true; clearTimeout(retry); es?.close(); };
+  }, []);
+  useEffect(() => { api.current?.setSnap(view); }, [view]);
   useEffect(() => { api.current?.setPaused(paused); }, [paused]);
   useEffect(() => { api.current?.select(selected); }, [selected]);
 
   useEffect(() => {
-    const ui = hooks.current;
+    const ui = hooks.current, feedRef = feed, playedKeys: string[] = [];
     const el = host.current!; const Wd = () => el.clientWidth, Hh = () => el.clientHeight;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); renderer.setSize(Wd(), Hh()); renderer.setClearColor(0x000000, 0);
@@ -259,7 +278,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
       sim.tray = sim.tray.filter((id) => pendingIds.has(id)); for (const id of pendingIds) if (!sim.tray.includes(id) && !coming.has(id)) sim.tray.push(id);
     };
     const when = (b: Beat) => { const iso = new Date(b.t).toISOString(); return `${dayMon(iso)} ${hhmm(iso)}`; };
-    const play = ({ beat: b, again }: { beat: Beat; again: boolean }) => { b.directives.forEach((d) => applyDirective(sim, d)); lastStart = sim.t; ui.setCaption(`${again ? "Recorded earlier, shown again" : "Recorded"}: ${b.label}, ${when(b)}`); };
+    const play = ({ beat: b, again }: { beat: Beat; again: boolean }) => { if (!again) playedKeys.push(b.key); b.directives.forEach((d) => applyDirective(sim, d)); lastStart = sim.t; ui.setCaption(`${again ? "Recorded earlier, shown again" : "Recorded"}: ${b.label}, ${when(b)}`); };
 
     // day replay: the latest active day from the proposals, the event log and the audit log, in 30 seconds
     const frac = () => Math.min(1, Math.max(0, (tau - 0.5) / (REPLAY_S - 2.5)));          // same mapping as scheduleReplay, so the clock and the scenes agree
@@ -346,7 +365,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
     /** Read-only debugging aid for automated checks: reports where things are. It cannot change anything. */
     const debug = () => {
       const px = (x: number, y: number, z: number) => { tmp.set(x, y, z).project(camera); const r = renderer.domElement.getBoundingClientRect(); return { x: r.left + ((tmp.x + 1) / 2) * r.width, y: r.top + ((1 - tmp.y) / 2) * r.height }; };
-      return { t: sim.t, mode, paused: isPaused, tray: [...sim.tray], queued: queue.length, carried: carriedIds(sim), bubbles: sim.bubbles.map((b) => ({ actor: b.actor, text: b.text })),
+      return { feed: { status: feedRef.current.status, deltas: feedRef.current.deltas, cursor: feedRef.current.view.cursor, eventIds: feedRef.current.view.events.map((e) => e.id), proposals: feedRef.current.view.proposals.length, audit: feedRef.current.view.auditTotal }, played: playedKeys.slice(-200), t: sim.t, mode, paused: isPaused, tray: [...sim.tray], queued: queue.length, carried: carriedIds(sim), bubbles: sim.bubbles.map((b) => ({ actor: b.actor, text: b.text })),
         camera: { x: camera.position.x, y: camera.position.y, z: camera.position.z, zoom: camera.zoom, polar: controls.getPolarAngle(), azimuth: controls.getAzimuthalAngle(), target: { x: controls.target.x, y: controls.target.y, z: controls.target.z }, upY: camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).y },
         actors: Object.fromEntries(Object.values(sim.actors).map((a) => [a.id, { x: a.x, z: a.z, moving: a.moving, seated: a.seated, carrying: a.carrying, busy: a.busy, activity: a.activity, facing: a.facing, shown: { x: people.get(a.id)!.group.position.x, z: people.get(a.id)!.group.position.z }, screen: px(a.x, 1.2, a.z) }])) };
     };
@@ -362,7 +381,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
 
   const shown = replay ? new Date(replay.clock) : now, hh = shown ? shown.getHours() : 0, mm = shown ? shown.getMinutes() : 0, ss = shown && !replay ? shown.getSeconds() : 0, rot = (deg: number) => `rotate(${deg} 24 24)`;
   const time = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-  const pendingN = snap.proposals.filter((p) => p.status === "pending").length, panel = selected ? agentPanel(selected, snap) : null;
+  const pendingN = view.proposals.filter((p) => p.status === "pending").length, panel = selected ? agentPanel(selected, view) : null;
   return (
     <div className="office">
       <div ref={host} className="office-canvas" />
@@ -375,7 +394,8 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
       </div>
       <div className="office-card office-status">
         <div><b className={pendingN ? "hot" : ""}>{pendingN}</b> waiting for the owner</div>
-        <span>Decide on Today. This page is read-only.</span>
+        <span>Decide on Today. This page cannot approve.</span>
+        <span className={`office-live ${conn}`} role="status"><i />{conn === "live" ? "Live" : conn === "reconnecting" ? "Reconnecting, re-reading every 8 s" : "Connecting"}</span>
       </div>
       {panel && (
         <div className={`office-card office-panel${collapsed ? " shut" : ""}`}>

@@ -1,19 +1,13 @@
 import { load } from "@/lib/store";
-import OfficeScene, { type OfficeSnapshot } from "@/components/OfficeScene";
+import OfficeScene from "@/components/OfficeScene";
 import { AGENTS } from "@/lib/office/layout";
-import { maskAmounts } from "@/lib/office/timeline";
+import { officeView } from "@/lib/office/feed";
 
 export const dynamic = "force-dynamic";
 
 /** Read-only: this page only reads the store. It has no action that approves, rejects, sends or edits anything. */
 export default function Office() {
-  const s = load();
-  const snap: OfficeSnapshot = {
-    today: s.today, eventsTotal: (s.events ?? []).length, auditTotal: s.audit.length,
-    proposals: s.proposals.slice(0, 200).map((p) => ({ id: p.id, agent: p.agent, type: p.action.type, status: p.status, createdAt: p.createdAt, decidedAt: p.decidedAt })),
-    events: (s.events ?? []).slice(-200).map((e) => { const d = e.data as Record<string, unknown>; return { id: e.id, t: e.t, type: e.type, source: e.source, handledBy: e.handledBy, notices: e.notices.map((n) => maskAmounts(n).slice(0, 140)), data: { proposalId: d.proposalId, decision: d.decision, actionType: d.actionType } }; }),
-    audit: s.audit.slice(-300).map((a) => ({ t: a.t, actor: a.actor, event: a.event, detail: maskAmounts(a.detail).slice(0, 160) })),     // amounts are masked before they leave the server
-  };
+  const snap = officeView(load());          // amounts are masked and proposal titles left out before anything leaves the server
   return (
     <div>
       <h2>Office</h2>
