@@ -287,7 +287,7 @@ test("customer memory: transparent intent, languages, stage from decisions, CSV 
   assert.deepEqual(detectLanguages("مرحبا"), ["Arabic"]);
   decide(st, propose(st, { agent: "Quote agent", title: "q", summary: "s", action: { type: "send_quote", data: { inquiryId: i1.id, priceUsdT: 1000 } }, level: 2 }).id, "approved");
   assert.equal(allBuyers(st).find((x) => x.name.includes("Sakura"))!.timeline.some((t) => t.type === "quote-decision"), true);
-  const c = csv(st); assert.ok(c.split("\n")[0].startsWith("id,name,stage")); assert.ok(c.includes("Sakura"));
+  const c = csv(st); assert.ok(c.split("\n")[0].startsWith("id,code,name,stage")); assert.ok(c.includes("Sakura"));
   assert.ok(dossier(b).includes("## Buyer-level intent") && dossier(b).includes("## Timeline"));
   const low = scoreIntent({ ...b, flags: ["possible injection"], counts: { ...b.counts, orders: 0, inquiries: 1 } }); assert.ok(low.reasons.some((r) => r.includes("flagged")));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cust-")); const { writeFiles } = await import("../agents/customer"); const w = await writeFiles(st, dir);

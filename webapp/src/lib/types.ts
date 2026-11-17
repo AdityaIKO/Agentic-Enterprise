@@ -171,7 +171,7 @@ export interface Lead {
 export interface AgentEvent { id: string; t: string; type: string; source: string; data: Record<string, unknown>; handledBy: string[]; notices: string[] }
 
 export interface BuyerProfile {
-  id: string; name: string; channels: string[]; contact?: string; languages: string[]; firstSeen: string; lastSeen: string;
+  id: string; code?: string; hotNoticedOn?: string; name: string; channels: string[]; contact?: string; languages: string[]; firstSeen: string; lastSeen: string;
   stage: "new" | "engaged" | "quoted" | "won" | "lost" | "repeat";
   intent: { level: "hot" | "warm" | "cold"; score: number; reasons: string[] };
   interests: { categories: Record<string, number>; products: Record<string, number>; qtyT: number[]; destinations: Record<string, number>; incoterms: Record<string, number>; packaging: Record<string, number>; targetVsListPct: number[] };

@@ -294,3 +294,19 @@ test("follow-up agent: quiet quoted buyer gets a draft proposal; limits, snooze 
   k.flags.push("Possible prompt injection: x"); assert.equal(followUpCandidates(st).length, 0, "flagged buyer skipped");
   void b;
 });
+
+test("every buyer gets a code; unnamed buyers are told apart; one hot-buyer notice per buyer per day", async () => {
+  const { onInquiry, allBuyers, csv } = await import("./customer");
+  const { emit } = await import("./bus");
+  const st = seedStore(); st.buyers = {}; st.events = [];
+  const mk = (id: string, raw: string) => ({ id, raw, createdAt: "2026-01-01T09:00:00.000Z", status: "new" as const, parsed: parseRfq(raw) }) as never;
+  const a = mk("INQ-A1", "need 20 t coconut charcoal briquette to Dubai FOB"), b = mk("INQ-B1", "want 40 t hardwood charcoal to Hamburg CIF, 25 kg bags");
+  st.inquiries.unshift(a, b); onInquiry(st, a); onInquiry(st, b);
+  const list = allBuyers(st); const codes = list.map((x) => x.code); assert.equal(new Set(codes).size, list.length); assert.ok(codes.every((c) => /^B-\d{3}$/.test(c ?? "")));
+  assert.ok(list.every((x) => x.name !== "Unidentified buyer")); assert.match(csv(st).split("\n")[0], /,code,/);
+  const named = mk("INQ-C1", "Hello, 20 t coconut charcoal briquette to Dubai FOB. Regards, Acme Trading"); st.inquiries.unshift(named); onInquiry(st, named);
+  assert.ok(allBuyers(st).some((x) => x.name === "Acme Trading" && x.code));
+  for (let i = 0; i < 3; i++) emit(st, "inquiry.received", "RFQ agent", { inquiryId: "INQ-A1" });
+  const hot = st.events.flatMap((e) => e.notices).filter((n) => n.startsWith("Hot buyer"));
+  assert.ok(hot.length <= 1, `hot notices: ${hot.length}`);
+});

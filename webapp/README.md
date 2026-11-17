@@ -50,7 +50,7 @@ A 3D picture (three.js, runs in the browser, no paid service) of the 13 agents a
 | End-of-day report | Orchestrator | 17:30 | Notice with the day's events and the pending and decided proposals |
 
 * A routine only reads, raises a notice or files a proposal. None can send, pay, approve or decide; a test checks that no routine creates a proposal of an auto or hard-blocked tier.
-* Times and on/off are on the Settings page and are stored in the store. Times are the **server's local time** (set `TZ` for the process, for example `TZ=Asia/Jakarta`).
+* Times and on/off are on the Settings page and are stored in the store. Times are in **Jakarta time (Asia/Jakarta)**: the server sets this itself at start-up. Set `APP_TZ` to use another time zone.
 * Each routine runs once per local day (the last run is recorded in the store) through `transact()`, and logs a `routine.run` audit entry. A server that starts late catches up once for today; days missed entirely are not made up. A failing routine is logged as `routine.failed` and never blocks the others.
 * The scheduler is an in-process timer started once when the Node server starts (`src/instrumentation.ts`). It needs a long-running Node server and does **not** work on serverless hosting. Set `ROUTINES=off` to disable it.
 * "Run routines now" runs all four at once. "Compressed demo clock" runs one demo run of each within about half a minute; demo runs are marked `[Demo run]` in the notice, `(demo run)` in the audit log and `demo: true` on the event, and they do not use up the day's real run. Both buttons are on Settings and under the Office scene.

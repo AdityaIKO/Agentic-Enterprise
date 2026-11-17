@@ -16,7 +16,7 @@ export interface Handler { agent: string; on: EventType[]; run: (s: Store, e: Ag
 export const HANDLERS: Handler[] = [
   { agent: "Customer memory", on: ["inquiry.received", "quote.proposed", "proposal.decided"], run: (s, e) => {
     const d = e.data as any;
-    if (e.type === "inquiry.received") { const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (!inq) return; const b = onInquiry(s, inq); return b.intent.level === "hot" ? [`Hot buyer: ${b.name} (intent ${b.intent.score}). Reply soon.`] : []; }
+    if (e.type === "inquiry.received") { const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (!inq) return; const b = onInquiry(s, inq); if (b.intent.level !== "hot" || b.hotNoticedOn === s.today) return []; b.hotNoticedOn = s.today; return [`Hot buyer ${b.code ?? ""}: ${b.name} (intent ${b.intent.score}). Reply soon.`.replace("  ", " ")]; }   // one hot-buyer notice per buyer per day
     if (e.type === "quote.proposed") { onQuote(s, d.inquiryId, e.t); return; }
     onDecision(s, { type: d.actionType, decision: d.decision, inquiryId: d.inquiryId, orderId: d.orderId, kind: d.kind }, e.t); } },
   { agent: "Logistics", on: ["freight.rate_added"], run: (s, e, emit) => {

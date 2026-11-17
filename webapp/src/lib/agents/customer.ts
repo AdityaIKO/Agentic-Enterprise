@@ -35,7 +35,15 @@ function blank(id: string, name: string, t: string): BuyerProfile {
   return { id, name, channels: [], languages: [], firstSeen: t, lastSeen: t, stage: "new", intent: { level: "cold", score: 0, reasons: [] },
     interests: { categories: {}, products: {}, qtyT: [], destinations: {}, incoterms: {}, packaging: {}, targetVsListPct: [] }, counts: { inquiries: 0, quotes: 0, orders: 0, won: 0, lost: 0 }, flags: [], trust: null, timeline: [] };
 }
-export const buyers = (s: Store) => (s.buyers ??= {});
+/** Every buyer gets a short readable code (B-001, B-002, ...) in order of first contact, so unnamed buyers can still be told apart in lists, notices and exports. */
+export function buyers(s: Store) {
+  const B = (s.buyers ??= {}); const all = Object.values(B);
+  if (all.some((b) => !b.code)) {
+    let n = Math.max(0, ...all.map((b) => parseInt((b.code ?? "").replace("B-", ""), 10) || 0));
+    for (const b of all.filter((x) => !x.code).sort((a, c) => a.firstSeen.localeCompare(c.firstSeen))) { b.code = `B-${String(++n).padStart(3, "0")}`; if (b.name === "Unidentified buyer") b.name = `Buyer ${b.code}`; }
+  }
+  return B;
+}
 const note = (b: BuyerProfile, t: string, type: string, text: string, ref?: string) => { b.timeline.push({ t, type, ref, note: text }); if (b.timeline.length > 100) b.timeline.shift(); b.lastSeen = t; };
 
 /** Buyer-level intent: a transparent score. >= 8 hot, 4 to 7 warm, below 4 cold. */
@@ -62,8 +70,8 @@ export function scoreIntent(b: BuyerProfile, inq?: Inquiry) {
 
 /** Event handler: a new inquiry. Creates or updates the buyer and re-scores intent. */
 export function onInquiry(s: Store, inq: Inquiry) {
-  const { id, name } = buyerKey(inq); const B = buyers(s); const b = (B[id] ??= blank(id, name, inq.createdAt));
-  if (b.name === "Unidentified buyer" && name !== b.name) b.name = name;
+  const { id, name } = buyerKey(inq); const B = buyers(s); const b = (B[id] ??= blank(id, name, inq.createdAt)); buyers(s);
+  if ((b.name === "Unidentified buyer" || /^Buyer B-\d+$/.test(b.name)) && name !== "Unidentified buyer" && name !== b.name) b.name = name;
   b.counts.inquiries++; if (inq.source?.channel && !b.channels.includes(inq.source.channel)) b.channels.push(inq.source.channel);
   if (inq.source?.from) b.contact = inq.source.from;
   for (const l of detectLanguages(inq.raw)) if (!b.languages.includes(l)) b.languages.push(l);
@@ -118,12 +126,12 @@ export function summaryLines(b: BuyerProfile) {
 }
 export function csv(s: Store) {
   const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
-  const head = ["id", "name", "stage", "intent", "score", "product_intent", "volume", "destinations", "terms", "price_signal", "languages", "channels", "inquiries", "quotes", "orders", "trust", "flags", "first_seen", "last_seen"];
-  return [head.join(","), ...allBuyers(s).map((b) => { const m = summaryLines(b); return [b.id, b.name, b.stage, b.intent.level, b.intent.score, m.productIntent, m.volume, m.destinations, m.terms, m.price, b.languages.join("; "), b.channels.join("; "), b.counts.inquiries, b.counts.quotes, b.counts.orders, b.trust ?? "", b.flags.join(" | "), b.firstSeen, b.lastSeen].map(esc).join(","); })].join("\n");
+  const head = ["id", "code", "name", "stage", "intent", "score", "product_intent", "volume", "destinations", "terms", "price_signal", "languages", "channels", "inquiries", "quotes", "orders", "trust", "flags", "first_seen", "last_seen"];
+  return [head.join(","), ...allBuyers(s).map((b) => { const m = summaryLines(b); return [b.id, b.code ?? "", b.name, b.stage, b.intent.level, b.intent.score, m.productIntent, m.volume, m.destinations, m.terms, m.price, b.languages.join("; "), b.channels.join("; "), b.counts.inquiries, b.counts.quotes, b.counts.orders, b.trust ?? "", b.flags.join(" | "), b.firstSeen, b.lastSeen].map(esc).join(","); })].join("\n");
 }
 export function dossier(b: BuyerProfile, summary?: string) {
   const m = summaryLines(b);
-  return [`# ${b.name}`, `Buyer id: ${b.id}${b.contact ? `  |  contact: ${b.contact}` : ""}`, "", `**Stage:** ${b.stage}   **Intent:** ${b.intent.level} (score ${b.intent.score})   **Trust:** ${b.trust ?? "n/a"}`, "",
+  return [`# ${b.name}`, `Buyer id: ${b.code ? b.code + " / " : ""}${b.id}${b.contact ? `  |  contact: ${b.contact}` : ""}`, "", `**Stage:** ${b.stage}   **Intent:** ${b.intent.level} (score ${b.intent.score})   **Trust:** ${b.trust ?? "n/a"}`, "",
     ...(summary ? ["## Summary", summary, ""] : []), "## Buyer-level intent", ...b.intent.reasons.map((r) => `- ${r}`), "", "## Product intent", `- Products and grades asked about: ${m.productIntent}`, `- Typical volume: ${m.volume}`, `- Destinations: ${m.destinations}`, `- Terms: ${m.terms}`, `- Price expectation: ${m.price}`,
     `- Languages seen: ${b.languages.join(", ") || "n/a"}   Channels: ${b.channels.join(", ") || "n/a"}`, "", "## History", `Inquiries ${b.counts.inquiries}, quotes ${b.counts.quotes}, orders ${b.counts.orders}, lost ${b.counts.lost}`, "", ...(b.flags.length ? ["## Flags", ...b.flags.map((f) => `- ${f}`), ""] : []),
     "## Timeline", ...b.timeline.map((e) => `- ${e.t.slice(0, 16).replace("T", " ")}  ${e.type}: ${e.note}${e.ref ? ` [${e.ref}]` : ""}`), ""].join("\n");
