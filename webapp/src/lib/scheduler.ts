@@ -6,7 +6,7 @@ import { dueRoutines, routineConfig, runRoutine, runSafely, ROUTINE_IDS, type Ro
 interface State { timer?: ReturnType<typeof setInterval>; demo?: ReturnType<typeof setTimeout>[]; demoUntil?: number; started?: number }
 const g = globalThis as unknown as { __routineScheduler?: State };
 const state = (): State => (g.__routineScheduler ??= {});
-export const TICK_MS = 30000, DEMO_STEP_MS = 7000;
+export const TICK_MS = 30000, DEMO_STEP_MS = 9000;
 
 function runOne(id: RoutineId, o: { force?: boolean; demo?: boolean }): RoutineResult { return transact((s) => runRoutine(s, id, o)); }
 function report(rows: ReturnType<typeof runSafely<RoutineResult>>) {

@@ -133,7 +133,7 @@ test("office sim: other recorded events map to scenes; unknown sources stay sile
   const s3 = createSim(7); applyDirective(s3, v); run(s3, 5); assert.ok(near(s3.actors.procurement, visitSpot("logistics"), 0.6), "procurement walks over to logistics");
   assert.deepEqual(directivesForEvent(ev("something.new", "system")), []);
   assert.equal(directivesForEvent(ev("something.new", "Finance agent"))[0].kind, "say");
-  assert.equal(clip("x".repeat(200)).length, 72);
+  assert.equal(clip("x".repeat(200)).length, 110); assert.equal(clip("short"), "short");
 });
 
 test("office sim: two people never stand on one spot and walkers rarely overlap", () => {

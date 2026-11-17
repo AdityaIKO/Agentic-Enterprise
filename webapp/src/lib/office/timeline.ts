@@ -24,7 +24,7 @@ export function buildBeats(rec: Records, o: { audit?: boolean } = {}): Beat[] {
     out.push({ key: `p:${p.id}`, t: ms(p.createdAt), kind: "proposal", label: `${what} proposed by ${a?.name ?? p.agent}`, source: p.agent,
       directives: [a ? { kind: "deliver", actor: a.id, text: `${what} drafted. Taking it to the owner.`, proposalId: p.id } : { kind: "tray", proposalId: p.id }] });
   }
-  for (const e of rec.events) out.push({ key: `e:${e.id}`, t: ms(e.t), kind: "event", label: e.type, source: e.source, directives: directivesForEvent(e, rec.proposals) });
+  for (const e of rec.events) out.push({ key: `e:${e.id}`, t: ms(e.t), kind: "event", label: e.type === "routine.completed" ? `${String(e.data.routine ?? "daily")} routine${e.data.demo ? " (demo run)" : ""}` : e.type, source: e.source, directives: directivesForEvent(e, rec.proposals) });
   if (o.audit) rec.audit.forEach((a, i) => {
     const who = agentForActor(a.actor); if (!who || a.event.startsWith("proposal.")) return;          // proposals and decisions already have their own beats
     out.push({ key: `a:${i}:${a.t}`, t: ms(a.t), kind: "audit", label: a.event, source: a.actor, directives: [{ kind: "say", actor: who.id, text: words(a.event) }] });

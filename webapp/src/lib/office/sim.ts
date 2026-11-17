@@ -33,7 +33,7 @@ export function createSim(seed = 7): Sim {
 }
 
 export function say(sim: Sim, actor: string, text: string, seconds = 4) { sim.bubbles = sim.bubbles.filter((b) => b.actor !== actor); sim.bubbles.push({ id: sim.nextBubble++, actor, text: clip(text), until: sim.t + seconds }); }
-export const clip = (t: string, n = 72) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+export const clip = (t: string, n = 110) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
 
 const deskStep = (id: string, hold: number): Step => { const s = seatOf(id); return { to: { x: s.x, z: s.z }, angle: s.angle, hold, activity: "desk" }; };
 const pick = <T,>(sim: Sim, a: T[]): T => a[Math.floor(sim.rand() * a.length)];
