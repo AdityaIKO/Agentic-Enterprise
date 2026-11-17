@@ -149,15 +149,18 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
   useEffect(() => { if (conn === "live") return; const b = setInterval(() => router.refresh(), 8000); return () => clearInterval(b); }, [conn, router]);
   useEffect(() => { setView((v) => (snap.rev > v.rev || snap.auditTotal < v.auditTotal ? snap : v)); }, [snap]);                   // a re-read wins only when it is newer (or the data was reset)
   useEffect(() => {
-    let es: EventSource | null = null, retry: ReturnType<typeof setTimeout> | undefined, gone = false;
+    let es: EventSource | null = null, retry: ReturnType<typeof setTimeout> | undefined, gone = false, last = Date.now();
     const open = () => {
-      es = new EventSource(`/api/office/stream?since=${encodeURIComponent(feed.current.view.cursor)}`);
-      es.onopen = () => setConn("live");
-      es.addEventListener("delta", (m) => { const d = JSON.parse((m as MessageEvent).data) as Delta; feed.current.deltas++; setView((v) => mergeDelta(v, d)); });
-      es.onerror = () => { setConn("reconnecting"); if (es && es.readyState === EventSource.CLOSED && !gone) { es.close(); retry = setTimeout(open, 3000); } };   // otherwise the browser reconnects by itself and sends Last-Event-ID
+      last = Date.now(); es = new EventSource(`/api/office/stream?since=${encodeURIComponent(feed.current.view.cursor)}`);
+      es.onopen = () => { last = Date.now(); setConn("live"); };
+      es.addEventListener("ping", () => { last = Date.now(); });
+      es.addEventListener("delta", (m) => { last = Date.now(); const d = JSON.parse((m as MessageEvent).data) as Delta; feed.current.deltas++; setView((v) => mergeDelta(v, d)); });
+      es.onerror = () => { setConn("reconnecting"); if (es && es.readyState === EventSource.CLOSED && !gone) { es.close(); clearTimeout(retry); retry = setTimeout(open, 3000); } };   // otherwise the browser reconnects by itself and sends Last-Event-ID
     };
     open();
-    return () => { gone = true; clearTimeout(retry); es?.close(); };
+    // A stream can go silent without closing (a proxy, a sleeping laptop, a server that vanished). The server pings every 5 s; 12 s of silence counts as dropped.
+    const watchdog = setInterval(() => { if (Date.now() - last > 12000 && !gone) { setConn("reconnecting"); es?.close(); open(); } }, 2000);
+    return () => { gone = true; clearTimeout(retry); clearInterval(watchdog); es?.close(); };
   }, []);
   useEffect(() => { api.current?.setSnap(view); }, [view]);
   useEffect(() => { api.current?.setPaused(paused); }, [paused]);
