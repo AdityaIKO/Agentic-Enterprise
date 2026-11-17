@@ -1,0 +1,34 @@
+/** In-process timer for the daily routines. One per server process (guarded, so dev hot reload does not start a second one). Needs a long-running Node server:
+ *  on serverless hosts there is no process to keep a timer in. Writes go through transact(); a failing routine is logged and never blocks the others. */
+import { load, transact, audit } from "./store";
+import { dueRoutines, routineConfig, runRoutine, runSafely, ROUTINE_IDS, type RoutineId, type RoutineResult } from "./routines";
+
+interface State { timer?: ReturnType<typeof setInterval>; demo?: ReturnType<typeof setTimeout>[]; demoUntil?: number; started?: number }
+const g = globalThis as unknown as { __routineScheduler?: State };
+const state = (): State => (g.__routineScheduler ??= {});
+export const TICK_MS = 30000, DEMO_STEP_MS = 7000;
+
+function runOne(id: RoutineId, o: { force?: boolean; demo?: boolean }): RoutineResult { return transact((s) => runRoutine(s, id, o)); }
+function report(rows: ReturnType<typeof runSafely<RoutineResult>>) {
+  for (const r of rows) if (!r.ok) { try { transact((s) => audit(s, "system", "routine.failed", `${r.id}: ${r.error}`)); } catch { /* the log itself failed: nothing more to do */ } }
+  return rows;
+}
+/** One scheduler pass: run whatever is due right now. */
+export function tick() { const s = load(); return report(runSafely(dueRoutines(routineConfig(s), s.routineRuns, Date.now(), new Date().getTimezoneOffset()), (id) => runOne(id, {}))); }
+/** Owner pressed "Run routines now": all four, regardless of the clock. */
+export function runAllNow() { return report(runSafely(ROUTINE_IDS, (id) => runOne(id, { force: true }))); }
+/** Compressed demo clock: one marked demo run of each routine, a few seconds apart, about half a minute in total. Only one demo at a time. */
+export function startDemo(): { started: boolean; seconds: number } {
+  const st = state(), seconds = Math.round((DEMO_STEP_MS * (ROUTINE_IDS.length - 1) + 1000) / 1000);
+  if (st.demoUntil && st.demoUntil > Date.now()) return { started: false, seconds };
+  st.demoUntil = Date.now() + DEMO_STEP_MS * ROUTINE_IDS.length;
+  st.demo = ROUTINE_IDS.map((id, i) => { const t = setTimeout(() => report(runSafely([id], (x) => runOne(x, { demo: true }))), 1000 + i * DEMO_STEP_MS); t.unref?.(); return t; });
+  return { started: true, seconds };
+}
+export function startScheduler() {
+  const st = state(); if (st.timer) return false;
+  st.started = Date.now(); st.timer = setInterval(() => { try { tick(); } catch { /* next tick tries again */ } }, TICK_MS); st.timer.unref?.();
+  const first = setTimeout(() => { try { tick(); } catch { /* next tick tries again */ } }, 3000); first.unref?.();
+  return true;
+}
+export const schedulerState = () => { const st = state(); return { running: !!st.timer, startedAt: st.started ?? null, demoRunning: !!st.demoUntil && st.demoUntil > Date.now() }; };

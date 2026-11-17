@@ -10,7 +10,7 @@ import { shipmentRisk } from "./logistics";
 import { estimateFreight } from "./freight";
 import { buildGraph, ordersAffectedBySupplier } from "../ai/kg";
 
-export type EventType = "inquiry.received" | "quote.proposed" | "proposal.decided" | "freight.rate_added" | "supplier.changed" | "shipment.decision_changed" | "orders.at_risk";
+export type EventType = "inquiry.received" | "quote.proposed" | "proposal.decided" | "freight.rate_added" | "supplier.changed" | "shipment.decision_changed" | "orders.at_risk" | "routine.completed";
 export interface Handler { agent: string; on: EventType[]; run: (s: Store, e: AgentEvent, emit: (t: EventType, d: Record<string, unknown>) => void) => string[] | void }
 
 export const HANDLERS: Handler[] = [

@@ -53,3 +53,4 @@ ul.tight { margin:4px 0 8px 18px; padding:0; }
 .office-x { border:1px solid var(--line); background:#fff; border-radius:4px; width:22px; height:22px; font-size:14px; cursor:pointer; line-height:1; padding:0; }
 .office-bar { height:6px; background:var(--soft); border-radius:3px; margin:6px 0 4px; overflow:hidden; } .office-bar i { display:block; height:100%; background:#ff6b35; }
 .office-live { display:flex !important; align-items:center; gap:5px; margin-top:3px; } .office-live i { width:8px; height:8px; border-radius:50%; background:#f59f00; display:inline-block; } .office-live.live i { background:#2f9e44; } .office-live.live { color:#2b8a3e; }
+.office-demo { margin-top:10px; } .office-demo .row { margin:0; } .office-demo p { margin:6px 0 0; max-width:900px; }

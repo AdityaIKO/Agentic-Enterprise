@@ -117,6 +117,7 @@ export interface Settings {
   idrPerUsd: number;           // used for supplier quotes given in IDR
   priorityMarkets: string[];
   verifiedClaims: string[];
+  routines?: Partial<Record<string, { on: boolean; time: string }>>;   // daily routine schedule (see lib/routines.ts); missing entries use the defaults
 }
 
 export interface Proposal {
@@ -188,6 +189,7 @@ export interface Store {
   buyers?: Record<string, BuyerProfile>;        // customer memory (see agents/customer.ts)
   shipmentDecisions?: Record<string, string>;   // last recommended roll-over action per shipment
   rev?: number;                // revision for optimistic locking (see store.ts)
+  routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
   leads: Lead[];
   suppliers: Supplier[];
   products: Product[];
