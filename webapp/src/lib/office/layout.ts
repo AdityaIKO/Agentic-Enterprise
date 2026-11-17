@@ -125,3 +125,13 @@ export function agentTier(a: OfficeAgent): Tier { return actionTiers(a).some((t)
 export const ACTION_LABEL: Record<string, string> = { send_quote: "Quote reply", create_order: "Order", send_po: "Purchase order", send_outreach: "Outreach message", follow_up: "Follow-up message",
   send_reminder: "Payment reminder", publish_content: "Content pack", note: "Note", price_exception: "Price exception", reply_to_buyer: "Reply to buyer" };
 export const actionLabel = (type: string) => ACTION_LABEL[type] ?? type.replace(/_/g, " ");
+
+/** Agents that take a request from the Office details card, and what the box says. The request itself is handled on the server (lib/office/ask.ts). */
+export const ASK_MAX = 1200;
+export const ASK_ENTRIES: Record<string, { title: string; placeholder: string; button: string; needsText: boolean }> = {
+  orchestrator: { title: "Ask the Orchestrator who should handle something", placeholder: "e.g. the buyer wants a lower price, what do we do?", button: "Route it", needsText: true },
+  rfq: { title: "Paste a buyer's inquiry", placeholder: "Paste the buyer's message here", button: "Read it", needsText: true },
+  followup: { title: "Scan for quiet buyers now", placeholder: "", button: "Scan now", needsText: false },
+  memory: { title: "Summarise a buyer", placeholder: "Buyer name", button: "Summarise", needsText: true },
+  logistics: { title: "Explain a shipment's roll-over decision", placeholder: "Shipment id, e.g. SH-01 (empty = first open shipment)", button: "Explain", needsText: false },
+};

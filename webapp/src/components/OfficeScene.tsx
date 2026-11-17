@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { AGENTS, ZONES, FLOOR, OWNER, OWNER_ROOM, OWNER_DOOR, APPROVAL_DESK, APPROVAL_TRAY, MEETING_TABLE, COFFEE_BACK, COFFEE_BAR, COFFEE_STOOLS, SOFA, LOUNGE_TABLE, LOUNGE_RUG, BOARD, PLANTS, DIR_ANGLE, actionLabel, agentForActor, type Rect } from "@/lib/office/layout";
 import { liftBubbles } from "@/lib/office/screen";
+import { AskBox } from "@/components/OfficeControls";
 import { createSim, step, applyDirective, anyBusy, carriedIds, type Activity } from "@/lib/office/sim";
 import { mergeDelta, type OfficeView, type Delta } from "@/lib/office/feed";
 import { buildBeats, dayWindow, scheduleReplay, trayAt, agentPanel, PANEL_IDS, type Beat } from "@/lib/office/timeline";
@@ -413,6 +414,7 @@ export default function OfficeScene({ snap }: { snap: OfficeSnapshot }) {
               <p className="counts">Proposals: <b>{panel.counts.pending}</b> pending, <b>{panel.counts.approved}</b> approved, <b>{panel.counts.rejected}</b> rejected</p>
               <h5>Last recorded actions</h5>
               {panel.last.length ? <ul className="log">{panel.last.map((l, i) => <li key={i}><i>{new Date(l.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</i> {l.text}</li>)}</ul> : <span>Nothing recorded yet.</span>}
+              <AskBox key={panel.id} agentId={panel.id} />
               <span>In the picture now: {api.current?.activity(panel.id) || "at its desk"} (animation, not a live status).</span>
             </div>
           )}

@@ -2,6 +2,7 @@
 /** Owner-triggered controls around the daily routines. They start routines, which only read, raise notices or file proposals. Nothing here approves or sends anything. */
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ASK_ENTRIES, ASK_MAX } from "@/lib/office/layout";
 
 type Row = { id: string; name: string; agent: string; what: string };
 type Cfg = Record<string, { on: boolean; time: string }>;
@@ -24,7 +25,7 @@ export function OfficeDemoBar({ children }: { children?: React.ReactNode }) {
   const [msg, setMsg] = useState("");
   return (
     <div className="office-demo">
-      <div className="row"><b>Demo controls</b>{children}<RoutineButtons onMessage={setMsg} /></div>
+      <div className="row"><b>Demo controls</b>{children}<SimulateButton onMessage={setMsg} /><RoutineButtons onMessage={setMsg} /></div>
       <p className="mute" role="status">{msg || "These start routines or post a sample inquiry. They can raise notices and file proposals; approving stays on Today. The app has no user login, so use them on a local or trusted deployment."}</p>
     </div>
   );
@@ -49,6 +50,36 @@ export function RoutinesForm({ routines, config, lastRun }: { routines: Row[]; c
         <RoutineButtons onMessage={setMsg} />
       </div>
       <p className="ok" role="status">{msg}</p>
+    </div>
+  );
+}
+
+/** Posts one built-in SAMPLE inquiry to the RFQ intake: the demo path when no WhatsApp is connected. */
+export function SimulateButton({ onMessage }: { onMessage: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return <button className="btn" disabled={busy} title="Posts a built-in sample inquiry, marked SAMPLE, to the RFQ intake" onClick={async () => { setBusy(true); const { json } = await post("/api/office/simulate", {}); setBusy(false); onMessage(json.error ?? json.message ?? "Done"); }}>Simulate an inquiry (sample)</button>;
+}
+
+interface Answer { status: "done" | "flagged" | "blocked" | "invalid"; text: string; proposals: string[]; needsApproval: boolean; link?: { href: string; label: string } }
+/** The "Ask" box in the details card. The request goes to /api/office/ask, which uses the app's existing functions and guards. The Office cannot approve: a result that commits something is a proposal on Today. */
+export function AskBox({ agentId }: { agentId: string }) {
+  const e = ASK_ENTRIES[agentId], [text, setText] = useState(""), [busy, setBusy] = useState(false), [a, setA] = useState<Answer | null>(null);
+  if (!e) return null;
+  const send = async () => { setBusy(true); const { json } = await post("/api/office/ask", { agent: agentId, text }); setBusy(false); setA(json as Answer); };
+  return (
+    <div className="office-ask">
+      <h5>Ask</h5>
+      <span>{e.title}</span>
+      {(e.needsText || e.placeholder) && (agentId === "rfq"
+        ? <textarea aria-label={e.title} rows={3} maxLength={ASK_MAX} value={text} placeholder={e.placeholder} onChange={(x) => setText(x.target.value)} />
+        : <input aria-label={e.title} maxLength={ASK_MAX} value={text} placeholder={e.placeholder} onChange={(x) => setText(x.target.value)} onKeyDown={(k) => { if (k.key === "Enter" && !busy) send(); }} />)}
+      <button className="btn" disabled={busy || (e.needsText && !text.trim())} onClick={send}>{busy ? "Working" : e.button}</button>
+      {a && (
+        <div className={`office-answer ${a.status}`} role="status">
+          <b>{a.status === "flagged" ? "Flagged" : a.status === "blocked" ? "Refused" : a.status === "invalid" ? "Not sent" : a.needsApproval ? "Proposal filed" : "Answer"}</b> {a.text}
+          {a.link && <a href={a.link.href}>{a.link.label}</a>}
+        </div>
+      )}
     </div>
   );
 }
