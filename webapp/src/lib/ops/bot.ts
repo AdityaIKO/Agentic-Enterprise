@@ -1,0 +1,198 @@
+/** Bot Operasi: the third Telegram bot, for running the business day to day (own token TELEGRAM_OPS_BOT_TOKEN, own pairing on the Settings page).
+ *  The content bot handles posts, the Leads bot handles buyer conversations; this one carries everything the owner decides or watches:
+ *  By itself:
+ *   08:30  the morning briefing (what is urgent today)
+ *   17:30  the day report (what happened, what is still open)
+ *   at once  an approval card for every new proposal, with Approve and Reject; a large order (3 or more 40ft) asks a second time
+ *   at once  Division 7 warnings and critical findings with the diagnosis (critical ones also while muted); a repair card when one fits,
+ *            and a minute after an approved repair, whether it worked
+ *  On request: /today /approvals /orders /order SO-.. /cash /suppliers /rate /rates <port> /health /mute <hours> /help
+ *  Approving here is the owner's decision, the same as on the Today page (governance.decide). The bot never approves anything itself,
+ *  and nothing here sends a message to a buyer or a supplier. Only the paired chat is answered. */
+import { load, transact, audit } from "../store";
+import { decide } from "../governance";
+import { briefing } from "../agents/briefing";
+import { receivables, cashGap } from "../agents/finance";
+import { shipmentRisk } from "../agents/logistics";
+import { aiLog, aiUsage, routingTable, setModelPause } from "../ai/gateway";
+import { localClock } from "../routines";
+import { UNITS, summary, type Finding, type Verified } from "../agents/reliability";
+import { FIXES, type Diagnosis } from "./fixes";
+import { checkReliability } from "./runtime";
+import { storeRates, ratesFor, RATE_HELP } from "./rates";
+import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
+import type { Proposal, Store } from "../types";
+
+export interface OpsSlot extends BotSlot { mutedUntil?: string; notified?: string[]; lastBrief?: string; lastReport?: string }
+export const BRIEF_AT = "08:30", REPORT_AT = "17:30";
+type Btn = { text: string; callback_data: string };
+const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
+const usd = (n: number) => `USD ${Math.round(n).toLocaleString("en-US")}`;
+export const slot = (s: Store): OpsSlot => s.settings.opsBot ?? {};
+const muted = (s: Store, now = Date.now()) => { const m = slot(s).mutedUntil; return !!m && Date.parse(m) > now; };
+const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+const LEVEL: Record<string, string> = { critical: "CRITICAL", warn: "Warning", info: "Note", ok: "OK" };
+
+// ---- texts (pure, tested)
+export function briefText(s: Store): string {
+  const items = briefing(s).filter((b) => b.priority <= 2).slice(0, 10);
+  const pend = s.proposals.filter((p) => p.status === "pending").length;
+  const rel = s.reliability?.findings ? summary(s.reliability.findings) : null;
+  return [`Good morning. ${s.today}`, pend ? `${pend} proposal(s) wait for you: /approvals` : "Nothing waits for your approval.",
+    "", ...(items.length ? items.map((b) => `${b.priority === 1 ? "!" : "-"} ${b.agent}: ${b.text}`) : ["Nothing urgent today."]),
+    ...(rel && (rel.critical || rel.warn) ? ["", `System: ${rel.critical} critical, ${rel.warn} warning(s). /health`] : [])].join("\n");
+}
+export function reportText(s: Store, now = Date.now()): string {
+  const day = new Date(now).toISOString().slice(0, 10), today = s.audit.filter((a) => a.t.slice(0, 10) === day);
+  const n = (ev: string | RegExp) => today.filter((a) => (typeof ev === "string" ? a.event === ev : ev.test(a.event))).length;
+  const u = aiUsage(aiLog().filter((c) => c.t.slice(0, 10) === day));
+  const pend = s.proposals.filter((p) => p.status === "pending");
+  return [`Day report ${day}`,
+    `Inquiries read: ${n("inquiry.parsed")}${n("inquiry.needs_clarification") ? ` (${n("inquiry.needs_clarification")} need clarification)` : ""}`,
+    `Buyer messages logged: ${n("buyer.reply") + n("inquiry.parsed")}, your replies logged: ${n("buyer.sent")}`,
+    `Decisions: ${n("proposal.approved")} approved, ${n("proposal.rejected")} rejected`,
+    `Orders created: ${n("order.created")}`,
+    `Freight quotes stored: ${n("freight.added")} message(s)`,
+    u.calls ? `Model calls: ${u.calls} (${u.failures} failed), about USD ${u.costUsd.toFixed(2)}` : "Model calls: none",
+    `System alerts: ${n("reliability.alert")}`,
+    "", pend.length ? `Still open for you: ${pend.length} proposal(s). /approvals` : "Nothing left open for you."].join("\n");
+}
+export function approvalCard(p: Proposal): { text: string; markup: unknown } {
+  const text = [`Approval needed · ${p.agent}`, p.title, "", p.summary, ...(p.detail ? ["", p.detail.slice(0, 1500)] : []), ...(p.large ? ["", "Large order: you will be asked to confirm twice."] : [])].join("\n");
+  return { text, markup: kb([[{ text: "Approve", callback_data: `ap:${p.id}` }, { text: "Reject", callback_data: `rj:${p.id}` }]]) };
+}
+export function alertText(f: Finding, d?: Diagnosis, p?: Proposal): string {
+  const fix = p?.action.type === "system_fix" ? FIXES.find((x) => x.id === (p.action.data as { fixId?: string }).fixId) : undefined;
+  return [`${LEVEL[f.level]} · Division 7, ${f.unit} ${UNITS[f.unit]}`, f.title, d?.byModel ? d.explanation : f.detail, ...(d?.byModel ? [`Likely cause: ${d.cause}`] : []),
+    fix ? `Proposed repair: ${fix.title}. The approval card follows; nothing runs until you approve.` : f.suggest ? `Suggested: ${f.suggest}` : ""].filter(Boolean).join("\n");
+}
+export const verifiedText = (v: Verified) => { const fix = FIXES.find((x) => x.id === v.fixId); return v.ok ? `Fixed · Division 7\n${fix?.title ?? v.fixId} worked: the check is clear now.` : `Not fixed · Division 7\n${fix?.title ?? v.fixId} did not clear it: ${v.title}. It needs you or a developer; /health shows the details.`; };
+export function ordersText(s: Store): string {
+  const open = s.orders.filter((o) => o.status !== "closed");
+  if (!open.length) return "No open orders.";
+  return [`Open orders (${open.length}):`, ...open.slice(0, 15).map((o) => `- ${o.id} ${o.buyer}: ${o.qtyT} t ${o.container}, ${o.status}, PO ${o.poStatus}, ship by ${o.deadline}`), "", "Details: /order SO-..."].join("\n");
+}
+export function orderText(s: Store, id: string): string {
+  const o = s.orders.find((x) => x.id.toLowerCase() === id.trim().toLowerCase()); if (!o) return `No order ${id || "given"}. Send /orders for the list.`;
+  const p = s.products.find((x) => x.id === o.productId), sh = s.shipments.find((x) => x.orderId === o.id), inv = s.invoices.filter((i) => i.orderId === o.id);
+  const risk = sh ? shipmentRisk(sh, o, s.today) : null;
+  return [`${o.id} · ${o.buyer} (${o.country})`, `${p?.name ?? o.productId}, ${o.qtyT} t, ${o.container}, ${o.incoterm} ${o.destination}`, `Status ${o.status}; purchase order ${o.poStatus}; ship by ${o.deadline}`,
+    ...(risk ? [`Shipment ${sh!.id}: risk ${risk.level}${risk.reasons[0] ? `, ${risk.reasons[0]}` : ""}`] : ["No shipment booked yet."]),
+    ...(inv.length ? ["Invoices:", ...inv.map((i) => `- ${i.id} ${i.kind} ${usd(i.amountUsd)} due ${i.due}${i.paid ? " (paid)" : ""}`)] : [])].join("\n");
+}
+export function cashText(s: Store): string {
+  const r = receivables(s).filter((x) => x.status !== "later"), g = cashGap(s);
+  return [r.length ? "Money to collect soon:" : "No invoice overdue or due within 7 days.", ...r.map((x) => `- ${x.invoice.id} ${usd(x.invoice.amountUsd)} ${x.status === "overdue" ? `${-x.daysToDue} days overdue` : `due in ${x.daysToDue} days`}${x.order ? ` (${x.order.buyer})` : ""}`),
+    "", g.totalGapUsd > 0 ? `Supplier payments for open orders exceed down payments received by about ${usd(g.totalGapUsd)}.` : "Down payments received cover the supplier payments for open orders."].join("\n");
+}
+export function suppliersText(s: Store): string {
+  return ["Suppliers:", ...s.suppliers.map((x) => `- ${x.name}${x.active ? "" : " (inactive)"}: ${x.categories.join(", ")}, ${x.capacityTPerMonth} t/month, on time ${Math.round(x.reliability * 100)}%, lead ${x.leadDays20ft}/${x.leadDays40ft} days (20ft/40ft)`)].join("\n");
+}
+export function healthText(s: Store): string {
+  const fs_ = s.reliability?.findings ?? [], sm = summary(fs_), shown = fs_.filter((f) => f.level !== "ok");
+  const route = routingTable();
+  return [`System check ${s.reliability?.lastRun ? s.reliability.lastRun.slice(0, 16).replace("T", " ") : "not run yet"}: ${sm.critical} critical, ${sm.warn} warning(s), ${sm.info} note(s), ${sm.ok} ok`,
+    ...shown.slice(0, 10).map((f) => `- ${LEVEL[f.level]} (${f.unit}): ${f.title}`),
+    "", "Models by role:", ...route.map((r) => `- ${r.role}: ${r.model ?? "none (rules only)"}${r.provider ? ` at ${r.provider}` : ""}`)].join("\n");
+}
+export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "",
+  "System problems come with a diagnosis and, where one exists, a repair card. A repair runs only when you approve it; a minute later you hear whether it worked.", "", `By itself: briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, an approval card for each new proposal, and system alerts.`];
+
+export function createOpsBot(api: Api) {
+  let wrongPairs = 0; const denied = new Set<number>(), confirm = new Set<string>(); let rate = false;
+  const send = (chat: number, text: string, markup?: unknown) => api.call("sendMessage", { chat_id: chat, text: text.slice(0, 4000), ...(markup ? { reply_markup: markup } : {}), disable_web_page_preview: true });
+  const owner = () => slot(load()).chatId;
+
+  function decideFromChat(chat: number, id: string, d: "approved" | "rejected", second = false) {
+    const p = load().proposals.find((x) => x.id === id);
+    if (!p) return send(chat, "That proposal is gone.");
+    if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
+    if (d === "approved" && p.large && !second) { confirm.add(id); return send(chat, `${p.title}\n\nLarge order. Did you check the buyer's credit, the supplier's capacity and the down payment?`, kb([[{ text: "Yes, approve", callback_data: `ap2:${id}` }, { text: "Not yet", callback_data: `no:${id}` }]])); }
+    try { transact((s) => decide(s, id, d, "owner (Bot Operasi)", { confirmLarge: second })); confirm.delete(id); return send(chat, `${d === "approved" ? "Approved" : "Rejected"}: ${p.title}${d === "approved" && p.action.type === "system_fix" ? "\nRepair started. Division 7 checks again in about a minute and tells you whether it worked." : d === "approved" && /send|publish|follow|reminder/.test(p.action.type) ? "\nNothing was sent: you send it yourself, as on the Today page." : ""}`); }
+    catch (e) { return send(chat, `Could not record it: ${(e as Error).message}`); }
+  }
+
+  async function handle(u: any) {
+    const msg = u.message, cb = u.callback_query, chat: number | undefined = msg?.chat?.id ?? cb?.message?.chat?.id; if (!chat) return;
+    const text: string = (msg?.text ?? "").trim();
+    if (/^\/pair\b/.test(text)) {
+      const code = text.split(/\s+/)[1] ?? "", want = slot(load()).pairCode;
+      if (want && code === want && wrongPairs < 5) {
+        const waiting = transact((s) => { const pend = s.proposals.filter((p) => p.status === "pending").map((p) => p.id); s.settings.opsBot = { chatId: chat, pairedAt: new Date().toISOString(), notified: pend.slice(0, 300) }; audit(s, "owner", "opsbot.paired", `chat ${chat}`); return pend.length; });
+        wrongPairs = 0; return send(chat, `Paired. Briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, a card for each new proposal, and system alerts.${waiting ? ` ${waiting} older proposal(s) already wait: /approvals.` : ""} /help lists the commands.`);
+      }
+      wrongPairs++; transact((s) => { audit(s, "ops bot", "bot.pair_failed", `wrong code from chat ${chat}`); if (wrongPairs >= 5) s.settings.opsBot = { ...slot(s), pairCode: undefined }; });
+      return send(chat, "That code is wrong or expired. Make a new one on the Settings page.");
+    }
+    if (chat !== owner()) { if (!denied.has(chat)) { denied.add(chat); await send(chat, "This is a private bot."); } return; }
+    if (cb) {
+      await api.call("answerCallbackQuery", { callback_query_id: cb.id }).catch(() => undefined);
+      const data: string = cb.data ?? "", id = data.slice(data.indexOf(":") + 1);
+      if (data.startsWith("ap:")) return decideFromChat(chat, id, "approved");
+      if (data.startsWith("ap2:")) return confirm.has(id) ? decideFromChat(chat, id, "approved", true) : send(chat, "Tap Approve on the card again.");
+      if (data.startsWith("rj:")) return decideFromChat(chat, id, "rejected");
+      if (data.startsWith("no:")) { confirm.delete(id); return send(chat, "Left pending. It stays on Today and in /approvals."); }
+      return;
+    }
+    if (text && !text.startsWith("/")) { if (rate) { rate = false; return send(chat, await storeRates(text, "Bot Operasi")); } return send(chat, "Send a command. /help lists them."); }
+    const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim(); rate = false;
+    const s = load();
+    if (cmd === "/today") return send(chat, briefText(s));
+    if (cmd === "/approvals") {
+      const pend = s.proposals.filter((p) => p.status === "pending"); if (!pend.length) return send(chat, "Nothing waits for your approval.");
+      await send(chat, `${pend.length} proposal(s) wait for you${pend.length > 5 ? "; the 5 oldest follow, the rest are on Today" : ""}.`);
+      for (const p of [...pend].reverse().slice(0, 5)) { const c = approvalCard(p); await send(chat, c.text, c.markup); }
+      return;
+    }
+    if (cmd === "/orders") return send(chat, ordersText(s));
+    if (cmd === "/order") return send(chat, orderText(s, arg));
+    if (cmd === "/cash") return send(chat, cashText(s));
+    if (cmd === "/suppliers") return send(chat, suppliersText(s));
+    if (cmd === "/rate") { if (arg) return send(chat, await storeRates(arg, "Bot Operasi")); rate = true; return send(chat, RATE_HELP); }
+    if (cmd === "/rates") return send(chat, ratesFor(arg));
+    if (cmd === "/health") { await checkReliability({ force: true }); return send(chat, healthText(load())); }
+    if (cmd === "/model") {
+      if (arg.toLowerCase() !== "on") return send(chat, load().settings.aiPausedUntil ? `The model is paused until ${load().settings.aiPausedUntil!.slice(0, 16).replace("T", " ")} UTC. /model on turns it back on.` : "The model is not paused.");
+      transact((x) => { x.settings.aiPausedUntil = undefined; audit(x, "owner (Bot Operasi)", "model.resumed", "model pause lifted"); }); setModelPause(null);
+      return send(chat, "Model on again.");
+    }
+    if (cmd === "/mute") {
+      const h = arg ? Number(arg) : 2; if (!(h >= 0 && h <= 24)) return send(chat, "Between 0 and 24 hours, for example /mute 3.");
+      transact((x) => { x.settings.opsBot = { ...slot(x), mutedUntil: h ? new Date(Date.now() + h * 3600000).toISOString() : undefined }; });
+      return send(chat, h ? `Quiet for ${h} hour(s). Critical alerts still come. Approval cards arrive when the quiet time ends.` : "Not muted.");
+    }
+    return send(chat, HELP.join("\n"));
+  }
+
+  /** Runs every scheduler tick (30 s): Division 7 checks, then whatever is due to be sent. */
+  async function tick(now = Date.now()) {
+    const r = await checkReliability({ now });
+    const s = load(), chat = slot(s).chatId; if (!chat) return;
+    const quiet = muted(s, now), c = localClock(now, new Date(now).getTimezoneOffset());
+    const cardsNow = r.fresh.filter((x) => x.proposal && (x.f.level === "critical" || !quiet)).map((x) => x.proposal!.id);
+    if (cardsNow.length) transact((x) => { x.settings.opsBot = { ...slot(x), notified: [...(slot(x).notified ?? []), ...cardsNow].slice(-300) }; });
+    for (const x of r.fresh) if (x.f.level === "critical" || !quiet) {
+      await send(chat, alertText(x.f, x.d, x.proposal)).catch(() => undefined);
+      if (x.proposal) { const card = approvalCard(x.proposal); await send(chat, card.text, card.markup).catch(() => undefined); }   // the repair card right under its alert, also while muted for critical ones
+    }
+    for (const v of r.verified) await send(chat, verifiedText(v)).catch(() => undefined);
+    if (quiet) return;
+    if (c.minutes >= mins(BRIEF_AT) && c.minutes < mins(REPORT_AT) && slot(s).lastBrief !== c.date) { transact((x) => { x.settings.opsBot = { ...slot(x), lastBrief: c.date }; }); await send(chat, briefText(load())).catch(() => undefined); }
+    if (c.minutes >= mins(REPORT_AT) && slot(s).lastReport !== c.date) { transact((x) => { x.settings.opsBot = { ...slot(x), lastReport: c.date }; }); await send(chat, reportText(load(), now)).catch(() => undefined); }
+    const seen = new Set(slot(load()).notified ?? []), fresh2 = load().proposals.filter((p) => p.status === "pending" && !seen.has(p.id)).reverse();
+    if (!fresh2.length) return;
+    transact((x) => { const all = [...(slot(x).notified ?? []), ...fresh2.map((p) => p.id)]; x.settings.opsBot = { ...slot(x), notified: all.slice(-300) }; });
+    for (const p of fresh2.slice(0, 5)) { const card = approvalCard(p); await send(chat, card.text, card.markup).catch(() => undefined); }
+    if (fresh2.length > 5) await send(chat, `${fresh2.length - 5} more proposal(s) are on Today. /approvals shows the oldest five.`).catch(() => undefined);
+  }
+  return { handle, tick };
+}
+
+const g = globalThis as unknown as { __opsBot?: ReturnType<typeof createOpsBot> };
+/** Starts Bot Operasi once per server process (only when TELEGRAM_OPS_BOT_TOKEN is set). */
+export function startOpsBot() {
+  const api = makeApi(process.env.TELEGRAM_OPS_BOT_TOKEN!), bot = (g.__opsBot ??= createOpsBot(api));
+  return runPolling("ops", api, bot.handle, () => slot(load()).offset, (offset) => transact((s) => { if (s.settings.opsBot?.chatId) s.settings.opsBot = { ...s.settings.opsBot, offset }; }));
+}
+/** Called by the scheduler: always runs the Division 7 checks; sends only when Bot Operasi is running and paired. */
+export async function opsTick(now = Date.now()) { if (g.__opsBot) return g.__opsBot.tick(now); await checkReliability({ now }); }

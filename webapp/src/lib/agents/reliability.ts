@@ -1,0 +1,139 @@
+/** Division 7, Reliability and Security: watches the system itself, not the business.
+ *  Five checks, each a pure function over the store, the AI call log and the process. They report and propose. They never repair, restart
+ *  or change settings on their own, and never touch business data: a repair runs only after the owner approves it (ops/fixes.ts).
+ *  The one thing this division writes unasked, besides its own report, is a daily backup copy of the data file.
+ *   7.1 Health monitor        the data file loads, the scheduler and bots run, routines did not fail
+ *   7.2 Security sentinel     prompt-injection attempts, failed bot pairings, policy violations, missing keys
+ *   7.3 Integrity auditor     the audit hash chain, broken links between records, backups and their age
+ *   7.4 Release guard         result of the last test, build and dependency audit run (npm run guard writes it)
+ *   7.5 Model and cost watcher model failure rate, latency, spend against AI_DAILY_BUDGET_USD, reviewer = writer
+ *  Warnings and critical findings go to the owner through Bot Operasi (once each per day) and onto the Assurance page.
+ *  Repairs: the thinker model (ops/fixes.ts) explains a finding and picks a repair from a fixed list; the repair is a proposal ("system_fix")
+ *  and runs only when the owner approves it. About a minute later the next check says whether it worked. A critical finding without a repair
+ *  becomes a "note" proposal, so it sits on Today until the owner has seen it. */
+import fs from "node:fs";
+import path from "node:path";
+import type { Store } from "../types";
+import { audit, auditIntact, dataFile } from "../store";
+import { aiConfig, aiLog, aiUsage, endpointFor, modelPausedUntil, type AiCall } from "../ai/gateway";
+
+export type Level = "ok" | "info" | "warn" | "critical";
+export type Unit = "7.1" | "7.2" | "7.3" | "7.4" | "7.5";
+export const UNITS: Record<Unit, string> = { "7.1": "Health monitor", "7.2": "Security sentinel", "7.3": "Integrity auditor", "7.4": "Release guard", "7.5": "Model and cost watcher" };
+export interface Finding { key: string; unit: Unit; level: Level; title: string; detail: string; suggest?: string }
+export interface ReliabilityState { lastRun?: string; findings: Finding[]; reported: Record<string, string>; lastBackup?: string; verify?: Record<string, { fixId: string; at: string }> }
+export interface Verified { key: string; fixId: string; ok: boolean; title: string }
+export const VERIFY_AFTER_MS = 60000;
+export interface Runtime { scheduler: boolean; bots: Record<string, boolean>; env: Record<string, string | undefined>; now: number; guardFile?: string; backupDir?: string }
+
+const DAY = 86400000;
+const since = (s: Store, ms: number, now: number) => s.audit.filter((a) => now - Date.parse(a.t) < ms);
+const f = (unit: Unit, key: string, level: Level, title: string, detail: string, suggest?: string): Finding => ({ key: `${unit}:${key}`, unit, level, title, detail, ...(suggest ? { suggest } : {}) });
+
+/** 7.1 */
+export function healthChecks(s: Store, rt: Runtime): Finding[] {
+  const out: Finding[] = [];
+  out.push(rt.scheduler ? f("7.1", "scheduler", "ok", "Scheduler running", "Daily routines and these checks run on time.")
+    : f("7.1", "scheduler", rt.env.ROUTINES === "off" ? "info" : "warn", "Scheduler not running", "Daily routines, the 08:30 briefing and these checks do not run by themselves.", "Restart the app with npm run dev or npm start. ROUTINES=off in .env turns it off on purpose."));
+  const failed = since(s, DAY, rt.now).filter((a) => a.event === "routine.failed");
+  if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
+  for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
+    if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
+  const pend = s.proposals.filter((p) => p.status === "pending" && rt.now - Date.parse(p.createdAt) > 7 * DAY).length;
+  if (pend) out.push(f("7.1", "stale-proposals", "info", `${pend} proposal(s) waiting more than 7 days`, "Old proposals may no longer match the facts.", "Approve or reject them on Today."));
+  return out;
+}
+
+/** 7.2 */
+export function securityChecks(s: Store, rt: Runtime): Finding[] {
+  const out: Finding[] = [], recent = since(s, DAY, rt.now);
+  const inj = recent.filter((a) => a.event === "ai.flag" && /prompt injection/i.test(a.detail)).length;
+  if (inj) out.push(f("7.2", "injection", inj >= 3 ? "critical" : "warn", `${inj} message(s) with signs of prompt injection in 24 h`, "They were kept away from the language model and read by the rules only.", "Check the inquiries marked with a flag. Several from one sender: stop answering that sender."));
+  const pairs = recent.filter((a) => a.event === "bot.pair_failed").length;
+  if (pairs) out.push(f("7.2", "pairing", pairs >= 5 ? "critical" : "warn", `${pairs} wrong pairing code(s) sent to a bot in 24 h`, "Someone other than you may have found a bot's name. The bots answer only the paired chat.", "If you did not send them, make a new pairing code and keep the bot names private."));
+  const viol = recent.filter((a) => a.event === "policy.violation").length;
+  if (viol) out.push(f("7.2", "policy", "critical", `${viol} blocked action(s) in 24 h`, "An agent tried an action that is hard-blocked (moving money, signing, disabling the floor).", "Read the entries on the Audit page."));
+  if (!rt.env.CONTACT_KEY) out.push(f("7.2", "contact-key", "info", "Buyer numbers are sealed with a key stored next to the data", "CONTACT_KEY is not set, so a key file was made beside the data file. Losing that file means the sealed numbers cannot be read.", "Set CONTACT_KEY in .env and keep a copy of it somewhere safe."));
+  if (!rt.env.APP_PASSWORD) out.push(f("7.2", "app-password", "info", "No app password", "Fine on your own laptop. Anyone who can reach the server can open the app.", "Set APP_PASSWORD before running it anywhere other than localhost."));
+  return out;
+}
+
+/** 7.3 */
+export function integrityChecks(s: Store, rt: Runtime, st: ReliabilityState): Finding[] {
+  const out: Finding[] = [];
+  out.push(auditIntact(s) ? f("7.3", "audit-chain", "ok", "Audit trail intact", `${s.audit.length} entries, hash chain verified.`)
+    : f("7.3", "audit-chain", "critical", "Audit trail broken", "An audit entry was changed or removed after it was written.", "Do not edit data/store.json by hand. Compare with the latest backup to find the change."));
+  const prod = new Set(s.products.map((p) => p.id)), ord = new Set(s.orders.map((o) => o.id));
+  const bad = [...s.orders.filter((o) => !prod.has(o.productId)).map((o) => `${o.id} has no product ${o.productId}`), ...s.invoices.filter((i) => !ord.has(i.orderId)).map((i) => `${i.id} has no order ${i.orderId}`), ...s.shipments.filter((x) => !ord.has(x.orderId)).map((x) => `${x.id} has no order ${x.orderId}`)];
+  if (bad.length) out.push(f("7.3", "links", "warn", `${bad.length} record(s) point to something that does not exist`, bad.slice(0, 5).join("; "), "Fix the record on its page, or restore from a backup."));
+  const age = st.lastBackup ? (rt.now - Date.parse(st.lastBackup)) / DAY : Infinity;
+  if (age > 2) out.push(f("7.3", "backup", "warn", age === Infinity ? "No backup yet" : `Last backup ${Math.floor(age)} days ago`, "The data file is copied once a day to data/backups (7 days kept) while the app runs.", "Keep the app running, or copy data/store.json somewhere safe yourself."));
+  return out;
+}
+
+/** 7.4: reads the file written by `npm run guard` (tests, build, dependency audit). */
+export interface GuardResult { t: string; commit?: string; tests: { ok: boolean; pass?: number; fail?: number }; build: { ok: boolean }; audit: { ok: boolean; high?: number; critical?: number } }
+export function releaseChecks(rt: Runtime): Finding[] {
+  let g: GuardResult | null = null;
+  try { g = JSON.parse(fs.readFileSync(rt.guardFile ?? path.join(path.dirname(dataFile()), "release-guard.json"), "utf8")) as GuardResult; } catch { /* never run */ }
+  if (!g) return [f("7.4", "never", "info", "Release guard has not run on this copy", "Tests, build and the dependency audit have no recorded result here.", "Run npm run guard before a demo or a deployment.")];
+  const age = (rt.now - Date.parse(g.t)) / DAY, out: Finding[] = [];
+  const parts = [`tests ${g.tests.ok ? "passed" : "FAILED"}${g.tests.pass !== undefined ? ` (${g.tests.pass} pass, ${g.tests.fail ?? 0} fail)` : ""}`, `build ${g.build.ok ? "ok" : "FAILED"}`, `dependencies ${g.audit.ok ? "no high or critical advisories" : `${g.audit.critical ?? 0} critical, ${g.audit.high ?? 0} high`}`];
+  const lvl: Level = !g.tests.ok || !g.build.ok ? "critical" : !g.audit.ok ? "warn" : age > 14 ? "info" : "ok";
+  out.push(f("7.4", "last-run", lvl, `Last guard run ${g.t.slice(0, 10)}${g.commit ? ` (${g.commit.slice(0, 7)})` : ""}`, parts.join("; "), lvl === "ok" ? undefined : lvl === "info" ? "Run npm run guard again; the last result is old." : "Do not deploy this version. Fix what failed, then run npm run guard again."));
+  return out;
+}
+
+/** 7.5 */
+export function modelChecks(rt: Runtime, log: AiCall[] = aiLog()): Finding[] {
+  const cfg = aiConfig(rt.env), out: Finding[] = [];
+  if (!cfg) return [f("7.5", "offline", "info", "No language model connected", "Everything runs on rules. Translation, Arabic reading and reply drafts are off.", "Add AI_BASE_URL, AI_MODEL and AI_API_KEY to .env to turn them on.")];
+  const paused = modelPausedUntil(rt.now);
+  if (paused) return [f("7.5", "paused", "info", `Model paused until ${paused.slice(0, 16).replace("T", " ")} UTC`, "You approved a pause. Every model call falls back to rules until then.", "Send /model on to Bot Operasi to turn it back on earlier.")];
+  const day = log.filter((c) => rt.now - Date.parse(c.t) < DAY), u = aiUsage(day);
+  if (u.calls >= 5 && u.failureRate > 0.2) out.push(f("7.5", "failures", u.failureRate > 0.5 ? "critical" : "warn", `${Math.round(u.failureRate * 100)}% of model calls failed in 24 h`, `${u.failures} of ${u.calls}. The app fell back to rules each time. Last error: ${day.filter((c) => !c.ok).at(-1)?.error ?? "unknown"}.`, "Check the API key, the model name and the provider's status page."));
+  if (u.calls >= 5 && u.p95ms > 20000) out.push(f("7.5", "latency", "warn", `Slow model: 95% of calls under ${Math.round(u.p95ms / 1000)} s`, "Buyer cards on Telegram arrive late.", "Use a faster model for the reader role (AI_MODEL_READER)."));
+  const budget = Number(rt.env.AI_DAILY_BUDGET_USD || 0);
+  if (budget > 0 && u.costUsd >= 0.8 * budget) out.push(f("7.5", "budget", u.costUsd >= budget ? "critical" : "warn", `Model spend USD ${u.costUsd.toFixed(2)} of USD ${budget} today`, "Estimated from token counts and the prices in .env.", "Move the reader and writer roles to cheaper models, or raise AI_DAILY_BUDGET_USD."));
+  const w = endpointFor(cfg, "writer"), r = endpointFor(cfg, "reviewer");
+  if (w.model === r.model && w.baseUrl === r.baseUrl) out.push(f("7.5", "same-reviewer", "info", "The reviewer is the same model as the writer", "A model tends to miss its own mistakes.", "Set AI_MODEL_REVIEWER (and AI_BASE_URL_REVIEWER) to a model from another family."));
+  if (!out.length) out.push(f("7.5", "ok", "ok", "Model calls healthy", u.calls ? `${u.calls} call(s) in 24 h, ${u.failures} failed, USD ${u.costUsd.toFixed(2)}.` : "No calls in the last 24 h."));
+  return out;
+}
+
+const RANK: Record<Level, number> = { critical: 0, warn: 1, info: 2, ok: 3 };
+/** One full check. Returns the findings and the ones that are new today at warn or critical (to report once). Writes the report into the store. */
+export function runReliability(s: Store, rt: Runtime): { findings: Finding[]; fresh: Finding[]; verified: Verified[] } {
+  const st: ReliabilityState = (s.reliability ??= { findings: [], reported: {} });
+  if (rt.backupDir !== "") backup(st, rt);
+  const findings = [...healthChecks(s, rt), ...securityChecks(s, rt), ...integrityChecks(s, rt, st), ...releaseChecks(rt), ...modelChecks(rt)].sort((a, b) => RANK[a.level] - RANK[b.level]);
+  const today = new Date(rt.now).toISOString().slice(0, 10);
+  const fresh = findings.filter((x) => (x.level === "warn" || x.level === "critical") && st.reported[x.key] !== today);
+  for (const x of fresh) { st.reported[x.key] = today; audit(s, `Division 7 (${UNITS[x.unit]})`, "reliability.alert", `${x.level}: ${x.title}`); }
+  const verified: Verified[] = [];
+  for (const [key, v] of Object.entries(st.verify ?? {})) {
+    if (rt.now - Date.parse(v.at) < VERIFY_AFTER_MS) continue;
+    const still = findings.find((x) => x.key === key && (x.level === "warn" || x.level === "critical"));
+    verified.push({ key, fixId: v.fixId, ok: !still, title: still?.title ?? key });
+    audit(s, "Division 7", still ? "reliability.fix_failed" : "reliability.fixed", `${key} after ${v.fixId}${still ? `: still ${still.level}, ${still.title}` : ""}`);
+    delete st.verify![key];
+  }
+  for (const k of Object.keys(st.reported)) if (st.reported[k] < new Date(rt.now - 7 * DAY).toISOString().slice(0, 10)) delete st.reported[k];
+  st.findings = findings; st.lastRun = new Date(rt.now).toISOString();
+  return { findings, fresh, verified };
+}
+
+/** Daily copy of the data file, 7 kept. Copying is the only file this division writes. force: an approved "back up now" repair. */
+export function backup(st: ReliabilityState, rt: Pick<Runtime, "now" | "backupDir">, force = false) {
+  const today = new Date(rt.now).toISOString().slice(0, 10);
+  if (!force && st.lastBackup?.slice(0, 10) === today) return;
+  try {
+    const src = dataFile(); if (!fs.existsSync(src)) return;
+    const dir = rt.backupDir ?? path.join(path.dirname(src), "backups"); fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(src, path.join(dir, `store-${today}.json`));
+    for (const old of fs.readdirSync(dir).filter((n) => /^store-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort().slice(0, -7)) fs.rmSync(path.join(dir, old));
+    st.lastBackup = new Date(rt.now).toISOString();
+  } catch { /* read-only disk: the integrity check reports the missing backup */ }
+}
+
+export const summary = (fs_: Finding[]) => ({ critical: fs_.filter((x) => x.level === "critical").length, warn: fs_.filter((x) => x.level === "warn").length, info: fs_.filter((x) => x.level === "info").length, ok: fs_.filter((x) => x.level === "ok").length });

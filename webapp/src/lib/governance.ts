@@ -1,6 +1,7 @@
 import type { Order, Store } from "./types";
 import { audit, uid } from "./store";
 import { emit } from "./agents/bus";
+import { applyFix } from "./ops/fixes";
 
 /** Executes an approved proposal. Agents never call this themselves: only a human decision does. */
 export function decide(s: Store, id: string, decision: "approved" | "rejected", actor = "owner", opts: { confirmLarge?: boolean } = {}) {
@@ -44,6 +45,9 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     }
     case "follow_up":
       audit(s, "system", "follow_up.recorded", `${p.id} approved. You send the message yourself (copy the text) or through an integration you connect.`);
+      break;
+    case "system_fix":                                       // a Division 7 repair: runs now, checked again at the next reliability run
+      audit(s, "system", "system_fix.recorded", `${p.id}: ${applyFix(s, d.key, d.fixId)}`);
       break;
     case "send_reminder": case "publish_content": case "note":
       audit(s, "system", `${a.type}.recorded`, `${p.id} approved. Sending is done by you (copy the text) or by an integration you connect.`);
