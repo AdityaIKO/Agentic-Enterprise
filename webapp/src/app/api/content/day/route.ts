@@ -1,0 +1,35 @@
+import { NextResponse } from "next/server";
+import { load, transact } from "@/lib/store";
+import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, jobRunning } from "@/lib/content/day";
+import { limited, clientKey } from "@/lib/office/limit";
+import { isLine } from "@/lib/content/lines";
+import { angleById } from "@/lib/content/plan";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  const date = new URL(req.url).searchParams.get("date") ?? localDate(); const s = load();
+  return NextResponse.json({ day: dayFor(s, date) ?? null, job: jobRunning() });
+}
+
+/** Owner actions on a content day: new brief, edit now, OK, changes, skip. OK and skip use the same governance as the Today page; nothing is posted by the app. */
+export async function POST(req: Request) {
+  const lim = limited(`content:${clientKey(req)}`, 20); if (!lim.ok) return NextResponse.json({ error: `Too many requests. Try again in ${Math.ceil(lim.retryInMs / 1000)} s.` }, { status: 429 });
+  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string };
+  const date = b.date ?? localDate(), id = `CD-${date}`;
+  try {
+    switch (b.action) {
+      case "brief": { const d = transact((s) => ensureBrief(s, date, { force: true, line: isLine(b.line) ? b.line : undefined, angle: angleById(b.angle ?? "")?.id })); return NextResponse.json({ ok: true, day: d }); }
+      case "edit": { const d = transact((s) => ensureBrief(s, date)); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running; it will continue after it." }); void runEdit(d.id); return NextResponse.json({ ok: true, message: "Editing started. It takes a few minutes." }); }
+      case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. A ready-to-post package goes out at each posting time." });
+      case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Skipped. Nothing will be posted today." });
+      case "changes": {
+        const text = (b.text ?? "").trim().slice(0, 500); if (text.length < 3) return NextResponse.json({ error: "Say what should change" }, { status: 400 });
+        const f = transact((s) => requestChanges(s, id, text)); void runEdit(id);
+        return NextResponse.json({ ok: true, message: f.understood.length ? `Re-editing with: ${f.understood.join(", ")}.` : "Re-editing with a different opening shot. If you meant something else, upload the footage you want in the library." });
+      }
+      default: return NextResponse.json({ error: "unknown action" }, { status: 400 });
+    }
+  } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }
+}

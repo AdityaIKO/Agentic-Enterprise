@@ -1,0 +1,59 @@
+/** Data kept for the content studio. Media files live next to the data file (see media.ts); the store keeps only their names and facts. */
+import type { LangId, PlatformId } from "../agents/content";
+import type { LineId } from "./lines";
+
+export type ShotType = "product" | "ember" | "burn-test" | "process" | "packing" | "loading" | "lab" | "team" | "other";
+export const SHOT_TYPES: { id: ShotType; name: string; hint: string }[] = [
+  { id: "product", name: "Product close-up", hint: "The charcoal itself: cubes, fingers, lumps, in hand or on a surface" },
+  { id: "ember", name: "Ember / glow", hint: "Charcoal burning, ember glow, smoke-free heat" },
+  { id: "burn-test", name: "Burn or ash test", hint: "In a hookah bowl or grill, ash colour, timer" },
+  { id: "process", name: "Production", hint: "Pressing, drying, sorting, the factory floor" },
+  { id: "packing", name: "Packing", hint: "Inner boxes, master boxes, bags, labels" },
+  { id: "loading", name: "Container loading", hint: "Pallets or cartons going into the container, sealed container" },
+  { id: "lab", name: "Quality check", hint: "Weighing, moisture or ash test, lab report on the table" },
+  { id: "team", name: "People at work", hint: "Your team; only people who agreed to be filmed" },
+  { id: "other", name: "Other", hint: "Anything else" },
+];
+export const isShot = (x: unknown): x is ShotType => SHOT_TYPES.some((s) => s.id === x);
+
+export interface ContentAsset {
+  id: string; kind: "image" | "video" | "music"; file: string; thumb?: string; original: string; bytes: number; sha256: string;
+  dhash?: string;                                   // 64-bit difference hash (hex) of the picture or the middle frame, for "looks like" duplicates
+  w?: number; h?: number; duration?: number; hasAudio?: boolean;
+  line: LineId | "all"; shot: ShotType; note: string; rights: boolean;
+  uploadedAt: string; source: "upload" | "telegram" | "test";
+  quality: { sharpness?: number; brightness?: number; flags: string[]; level: "good" | "warn" | "bad" };
+  archived?: boolean;
+  used: { date: string; platform: PlatformId }[];
+}
+
+export type AngleId = "close-up" | "burn" | "process" | "packing" | "quality" | "question";
+export type DayStatus = "brief" | "editing" | "in-review" | "awaiting-owner" | "approved" | "changes" | "skipped" | "done" | "failed";
+
+export interface EditSlot { role: "hook" | "body" | "proof" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean }
+export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams }
+export interface EditParams { pace: number; brightness: number; textScale: number; music: boolean; maxSlots?: number; hookSkip?: number; avoid?: string[] }
+export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean }
+export interface Render { platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string }
+
+export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Supervisor";
+export interface Check { id: string; ok: boolean; level: "fail" | "warn"; note: string }
+export interface Review { role: Role; variant: "A" | "B"; score: number; pass: boolean; checks: Check[]; notes: string[] }
+export interface Version { id: string; variant: "A" | "B"; round: number; renders: Render[]; reviews: Review[]; score: number; createdAt: string }
+
+export interface ContentDay {
+  id: string; date: string; line: LineId; angle: AngleId; title: string; why: string[];
+  platforms: { platform: PlatformId; time: string }[]; langs: LangId[]; screenLang: LangId; seconds: number;
+  needs: { shot: ShotType; min: number; have: number }[];
+  status: DayStatus; createdAt: string; log: { t: string; who: string; text: string }[];
+  versions: Version[]; chosen?: string; proposalId?: string; feedback: string[]; params: EditParams;
+  packaged: Partial<Record<PlatformId, string>>;      // platform -> time the ready-to-post package went out
+  test?: boolean;                                      // made from test footage, not real assets
+}
+
+export interface ContentSettings {
+  on: boolean; briefTime: string; editTime: string; seconds: number; screenLang: LangId;
+  platforms: PlatformId[]; postTimes: Partial<Record<PlatformId, string>>; lineLangs: Record<LineId, LangId[]>;
+  seasons: { name: string; lines: LineId[]; from: string; to: string }[];
+  telegram?: { chatId?: number; pairCode?: string; pairedAt?: string; offset?: number };
+}

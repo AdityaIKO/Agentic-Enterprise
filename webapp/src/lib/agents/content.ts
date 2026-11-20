@@ -62,14 +62,15 @@ export const PACKS_FOR_REVIEW = PACKS;
 export const SITE = "krakacoal.com";
 
 /** Localised one-line spec from the stored product spec text (numbers are language-neutral). */
-export function specLine(p: Product, lang: LangId): string {
+export function specLine(p: Product, lang: LangId): string { const s = specLineRaw(p, lang); return /^[a-z]/.test(s) ? s[0].toUpperCase() + s.slice(1) : s; }
+function specLineRaw(p: Product, lang: LangId): string {
   const k = PACKS[lang];
-  let m = p.spec.match(/Ash\s*([\d.]+\s*[-–]\s*[\d.]+|[\d.]+)\s*%.*?burn\s*([\d.]+)\s*h/i);
-  if (m) return `${k.ash} ${m[1].replace(/\s/g, "")}% · ${k.burn} ${m[2]} h`;
+  let m = p.spec.match(/Ash\s*([\d.]+\s*[-–]\s*[\d.]+|[\d.]+)\s*%.*?burn\s*([\d.]+(?:\s*[-–]\s*[\d.]+)?)\s*h/i);
+  if (m) return `${k.ash} ${m[1].replace(/\s/g, "")}% · ${k.burn} ${m[2].replace(/\s/g, "")} h`;
   m = p.spec.match(/(\d+)\s*[-–]\s*(\d+)\s*cm.*?([\d,]+)\s*[-–]\s*([\d,]+)\s*kcal\/kg.*?(\d+)\s*[-–]\s*(\d+)\s*h/i);
   if (m) return `${m[1]}-${m[2]} cm · ${m[3]}-${m[4]} kcal/kg · ${k.burn} ${m[5]}-${m[6]} h`;
   m = p.spec.match(/Up to\s*(\d+)\s*cm/i);
-  if (m) return `${k.upTo} ${m[1]} cm · ${k.grade} ${p.name.split("Grade ").pop()}`;
+  if (m) return p.name.includes("Grade ") ? `${k.upTo} ${m[1]} cm · ${k.grade} ${p.name.split("Grade ").pop()}` : `${k.upTo} ${m[1]} cm`;
   m = p.spec.match(/(\d+)\s*cm\s*pieces.*?([\d,]+)\s*[-–]\s*([\d,]+)\s*kcal\/kg.*?(\d+)\s*[-–]\s*(\d+)\s*h/i);
   if (m) return `${m[1]} cm · ${m[2]}-${m[3]} kcal/kg · ${k.burn} ${m[4]}-${m[5]} h`;
   return p.spec;
@@ -77,7 +78,7 @@ export function specLine(p: Product, lang: LangId): string {
 
 export function headline(p: Product, lang: LangId): string {
   const k = PACKS[lang]; const t = k.type[p.category];
-  return `${t} ${k.tail}`;
+  return `${t}${p.variety ? ` (${p.variety})` : ""} ${k.tail}`;
 }
 
 /** Caption for one platform and language. Built only from verified-claim templates; trimmed to the platform's limit. */

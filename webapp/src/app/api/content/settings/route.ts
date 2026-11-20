@@ -1,0 +1,32 @@
+import { NextResponse } from "next/server";
+import { transact } from "@/lib/store";
+import { contentSettings } from "@/lib/content/plan";
+import { validTime } from "@/lib/routines";
+import { PLATFORMS, LANGS, type LangId, type PlatformId } from "@/lib/agents/content";
+import { LINE_IDS, isLine, type LineId } from "@/lib/content/lines";
+import type { ContentSettings } from "@/lib/content/types";
+import crypto from "node:crypto";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const plat = (x: unknown): x is PlatformId => PLATFORMS.some((p) => p.id === x), lang = (x: unknown): x is LangId => LANGS.some((l) => l.id === x);
+/** Content schedule and choices. Every field is checked; unknown values are ignored. "pair": a new Telegram pairing code. */
+export async function PATCH(req: Request) {
+  const b = (await req.json().catch(() => ({}))) as Partial<ContentSettings> & { pair?: boolean; unpair?: boolean };
+  const out = transact((s) => {
+    const c = contentSettings(s);
+    if (typeof b.on === "boolean") c.on = b.on;
+    if (validTime(b.briefTime)) c.briefTime = b.briefTime; if (validTime(b.editTime)) c.editTime = b.editTime;
+    if (typeof b.seconds === "number") c.seconds = Math.min(60, Math.max(8, Math.round(b.seconds)));
+    if (lang(b.screenLang)) c.screenLang = b.screenLang;
+    if (Array.isArray(b.platforms)) c.platforms = b.platforms.filter(plat);
+    if (b.postTimes && typeof b.postTimes === "object") for (const [k, v] of Object.entries(b.postTimes)) if (plat(k) && validTime(v)) c.postTimes[k] = v;
+    if (b.lineLangs && typeof b.lineLangs === "object") for (const [k, v] of Object.entries(b.lineLangs)) if (isLine(k) && Array.isArray(v)) c.lineLangs[k] = v.filter(lang).length ? v.filter(lang) : ["en"];
+    if (Array.isArray(b.seasons)) c.seasons = b.seasons.filter((x) => x && typeof x.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.from) && /^\d{4}-\d{2}-\d{2}$/.test(x.to)).slice(0, 20).map((x) => ({ name: x.name.slice(0, 80), lines: (x.lines ?? []).filter((l): l is LineId => LINE_IDS.includes(l as LineId)), from: x.from, to: x.to }));
+    if (b.pair) c.telegram = { ...c.telegram, pairCode: String(crypto.randomInt(100000, 999999)) };
+    if (b.unpair) c.telegram = {};
+    s.settings.content = c; return c;
+  });
+  return NextResponse.json({ settings: { ...out, telegram: { paired: !!out.telegram?.chatId, pairCode: out.telegram?.pairCode } } });
+}

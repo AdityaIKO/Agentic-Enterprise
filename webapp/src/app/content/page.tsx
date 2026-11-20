@@ -1,18 +1,30 @@
+import Link from "next/link";
 import { load } from "@/lib/store";
 import { ContentStudio } from "@/components/ContentStudio";
-import { ProposalCard } from "@/components/Actions";
+import { ContentDayView } from "@/components/ContentDayView";
+import { ContentLibrary } from "@/components/ContentLibrary";
+import { ContentSchedule } from "@/components/ContentSchedule";
+import { lineProducts, lineProduct } from "@/lib/content/lines";
+import { contentSettings } from "@/lib/content/plan";
+import { dayFor, localDate, jobRunning } from "@/lib/content/day";
+import { caption, platformById, LANGS } from "@/lib/agents/content";
 
 export const dynamic = "force-dynamic";
+const TABS = [["today", "Today's content"], ["library", "Library"], ["schedule", "Schedule"], ["quick", "Quick creatives"]] as const;
 
-export default function Content() {
-  const s = load();
-  const props = s.proposals.filter((p) => p.status === "pending" && p.agent === "Content studio agent");
+export default async function Content({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const tab = (await searchParams).tab ?? "today", s = load(), day = dayFor(s, localDate()) ?? null, cfg = contentSettings(s);
+  const captions: Record<string, { lang: string; text: string }[]> = {};
+  if (day) for (const p of day.platforms) captions[p.platform] = day.langs.map((l) => ({ lang: LANGS.find((x) => x.id === l)?.name ?? l, text: caption(lineProduct(day.line, s.products), l, platformById(p.platform)) })).filter((c) => c.text);
   return (
     <div>
-      <h2>Content studio agent</h2>
-      <p className="lead">Makes marketing pictures and short videos for Instagram, Facebook, YouTube, LinkedIn, TikTok, X and WhatsApp status, with captions in several languages. Each picture and video is laid out for the platform's size and safe zones (story bars, reel buttons). It only uses your verified claims and never posts: you approve, then you publish.</p>
-      <ContentStudio products={s.products} verified={s.settings.verifiedClaims} />
-      {props.map((p) => <ProposalCard key={p.id} p={p} />)}
+      <h2>Content studio</h2>
+      <p className="lead">Every day the team picks one idea, edits your own photos and clips for each platform, reviews the result and sends you the final version. You decide: OK, change, or skip. Nothing is posted by the app; at each posting time you get the file and its captions to post yourself. Text uses only your verified claims and never shows prices.</p>
+      <div className="row" style={{ margin: "8px 0 4px" }}>{TABS.map(([id, name]) => <Link key={id} href={`/content?tab=${id}`} className={"btn" + (tab === id ? "" : " alt")}>{name}</Link>)}</div>
+      {tab === "today" && <ContentDayView day={day} captions={captions} job={!!jobRunning()} />}
+      {tab === "library" && <ContentLibrary assets={s.contentAssets ?? []} />}
+      {tab === "schedule" && <ContentSchedule settings={{ ...cfg, telegram: undefined }} tokenSet={!!process.env.TELEGRAM_BOT_TOKEN} paired={!!cfg.telegram?.chatId} pairCode={cfg.telegram?.pairCode} />}
+      {tab === "quick" && <ContentStudio products={lineProducts(s.products)} verified={s.settings.verifiedClaims} />}
     </div>
   );
 }

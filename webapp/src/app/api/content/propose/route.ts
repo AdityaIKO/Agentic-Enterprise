@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { load, save, propose, audit } from "@/lib/store";
 import { PLATFORMS, LANGS, caption, captionCheck, type LangId, type PlatformId } from "@/lib/agents/content";
 import { reviewCaption } from "@/lib/agents/linguist";
+import { lineProducts } from "@/lib/content/lines";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const { productId, langs, platforms } = (await req.json().catch(() => ({}))) as { productId?: string; langs?: LangId[]; platforms?: PlatformId[] };
   const s = load();
-  const p = s.products.find((x) => x.id === productId);
+  const p = s.products.find((x) => x.id === productId) ?? lineProducts(s.products).find((x) => x.id === productId);       // a product line (line-coconut, ...) or a single grade
   const L = (langs ?? []).filter((l) => LANGS.some((x) => x.id === l)); const PL = PLATFORMS.filter((x) => (platforms ?? []).includes(x.id));
   if (!p || !L.length || !PL.length) return NextResponse.json({ error: "choose a product, at least one language and one platform" }, { status: 400 });
   const flags = new Set<string>(); const lines: string[] = []; const review: string[] = []; let human = 0, fix = 0, scoreSum = 0, n = 0, llmUsed = false;

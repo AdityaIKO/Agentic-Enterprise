@@ -42,7 +42,7 @@ async function renderVideo(p: Product, lang: LangId, plat: Platform, secs: numbe
 }
 
 export function ContentStudio({ products, verified }: { products: Product[]; verified: string[] }) {
-  const [pid, setPid] = useState(products.find((p) => p.id === "coco-premium")?.id ?? products[0].id);
+  const [pid, setPid] = useState(products.find((p) => p.id === "line-coconut")?.id ?? products[0].id);
   const [langs, setLangs] = useState<LangId[]>(["en", "ar", "id"]);
   const [plats, setPlats] = useState<PlatformId[]>(["ig-feed", "ig-story", "ig-reel", "fb-feed", "yt-thumb", "linkedin"]);
   const [view, setView] = useState<LangId>("en");
@@ -59,7 +59,7 @@ export function ContentStudio({ products, verified }: { products: Product[]; ver
   return (
     <div>
       <div className="card">
-        <div className="row"><b>Product</b>
+        <div className="row"><b>Product line</b>
           <select value={pid} onChange={(e) => setPid(e.target.value)}>{products.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
         <div className="row" style={{ marginTop: 6 }}><b>Languages</b>{LANGS.map((l) => <label key={l.id}><input type="checkbox" checked={langs.includes(l.id)} onChange={() => tog(langs, l.id, setLangs)} /> {l.name}</label>)}</div>
         <div className="row" style={{ marginTop: 6 }}><b>Platforms</b>{PLATFORMS.map((x) => <label key={x.id}><input type="checkbox" checked={plats.includes(x.id)} onChange={() => tog(plats, x.id, setPlats)} /> {x.name}</label>)}</div>

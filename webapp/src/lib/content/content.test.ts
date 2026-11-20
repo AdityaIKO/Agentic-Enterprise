@@ -1,0 +1,197 @@
+import { TEST_DIR } from "./test-env";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { seedStore } from "../seed";
+import { tierOf } from "../tiers";
+import { claimsCheck } from "../agents/marketing";
+import { PLATFORMS, platformById, caption, type PlatformId } from "../agents/content";
+import { LINES, lineProduct, lineProducts, lineOfProduct } from "./lines";
+import { quality, refusedType, kindOf, dhash, hamming, duplicateOf, usable, LIMITS } from "./assets";
+import { analyseTopics, makeBrief, angleTexts, ANGLES, contentSettings } from "./plan";
+import { planEdit, applyFeedback, STYLE, videoSeconds } from "./edit";
+import { overlaySvg, endCardSvg } from "./overlay";
+import { editorReview, assetReview, complianceReview, marketingReview, supervise } from "./review";
+import { crc32, zip } from "./zip";
+import type { ContentAsset, ContentDay, Render, Version } from "./types";
+import type { Store } from "../types";
+
+const A = (id: string, shot: ContentAsset["shot"], kind: ContentAsset["kind"] = "video", o: Partial<ContentAsset> = {}): ContentAsset => ({ id, kind, file: `assets/${id}`, original: `${id}.${kind === "image" ? "jpg" : "mp4"}`, bytes: 1, sha256: id, line: "coconut", shot, note: "", rights: true, uploadedAt: "2026-01-01T00:00:00Z", source: "upload", quality: { flags: [], level: "good", sharpness: 40, brightness: 110 }, used: [], duration: kind === "video" ? 8 : kind === "music" ? 60 : undefined, w: 1080, h: 1920, ...o });
+const LIB = (): ContentAsset[] => [A("e1", "ember"), A("p1", "product"), A("b1", "burn-test"), A("p2", "product", "image", { w: 1920, h: 1280 }), A("k1", "packing", "image"), A("l1", "loading"), A("m1", "other", "music", { line: "all" })];
+const store = (): Store => { const s = seedStore(); s.contentAssets = LIB(); s.inquiries = []; return s; };
+
+test("content lines: five lines, specs as ranges from the stored grades, no prices, hardwood variety named", () => {
+  const s = seedStore(), ps = lineProducts(s.products);
+  assert.deepEqual(LINES.map((l) => l.id), ["coconut", "sawdust", "halaban", "tamarind", "mixed"]);
+  assert.equal(lineProduct("coconut", s.products).spec, "Ash 1.8-3%, burn 2-3 h");
+  assert.equal(lineProduct("sawdust", s.products).spec, "Up to 30 cm");
+  for (const p of ps) { assert.equal(p.listPriceUsdT, 0); assert.equal(p.supplierPriceUsdT, 0); }
+  assert.match(caption(lineProduct("halaban", s.products), "en", platformById("ig-feed")), /^Hardwood lump charcoal \(Halaban\) direct from Indonesia/);
+  assert.ok(!/Grade/.test(caption(lineProduct("sawdust", s.products), "en", platformById("ig-feed"))));
+  for (const p of s.products) assert.ok(lineOfProduct(p.id), `${p.id} has a line`);
+});
+
+test("asset manager: quality thresholds, refused types, look-alike hash, duplicates and what the editor may use", () => {
+  assert.equal(quality({ kind: "image", w: 1920, h: 1080, sharpness: 30, brightness: 120, rights: true }).level, "good");
+  assert.deepEqual(quality({ kind: "image", w: 1280, h: 960, sharpness: 30, brightness: 120, rights: true }).level, "warn");
+  assert.equal(quality({ kind: "image", w: 640, h: 480, sharpness: 30, brightness: 120, rights: true }).level, "bad");
+  assert.equal(quality({ kind: "image", w: 1920, h: 1080, sharpness: LIMITS.blurry - 1, brightness: 120, rights: true }).level, "bad");
+  assert.deepEqual(quality({ kind: "image", w: 1920, h: 1080, sharpness: 30, brightness: 20, rights: true }).flags, ["Very dark"]);
+  assert.equal(quality({ kind: "video", w: 1080, h: 1920, duration: 0.6, sharpness: 30, brightness: 120, rights: true }).level, "bad");
+  assert.equal(quality({ kind: "image", w: 1920, h: 1080, sharpness: 30, brightness: 120, rights: false }).level, "bad");
+  assert.match(refusedType("IMG_0001.HEIC"), /Most Compatible/); assert.equal(kindOf("a.MOV"), "video"); assert.equal(kindOf("x.gif"), null);
+  const grad = Array.from({ length: 72 }, (_, i) => i % 9), flat = Array.from({ length: 72 }, () => 5);
+  assert.equal(dhash(grad), "ffffffffffffffff"); assert.equal(dhash(flat), "0000000000000000"); assert.equal(hamming("ffffffffffffffff", "0000000000000000"), 64); assert.equal(hamming("f0", "f1"), 1);
+  const lib = [A("x", "product", "image", { sha256: "aa", dhash: "ffffffffffffff00" })];
+  assert.equal(duplicateOf({ sha256: "aa", kind: "image" }, lib)?.exact, true);
+  assert.equal(duplicateOf({ sha256: "bb", dhash: "ffffffffffffff0f", kind: "image" }, lib)?.exact, false);
+  assert.equal(duplicateOf({ sha256: "bb", dhash: "0000000000000000", kind: "image" }, lib), null);
+  const u = usable([A("ok", "product"), A("bad", "product", "video", { quality: { flags: ["Blurry"], level: "bad" } }), A("nor", "product", "video", { rights: false }), A("arc", "product", "video", { archived: true }), A("other", "product", "video", { line: "sawdust" }), A("warn", "product", "video", { quality: { flags: ["A little soft"], level: "warn" } })], { line: "coconut" });
+  assert.deepEqual(u.map((a) => a.id), ["ok", "warn"], "good before warn; bad, no rights, archived and other lines excluded");
+});
+
+test("topic analysis: buying window, rotation, recent inquiries and missing footage move the score; the brief explains why", () => {
+  const s = store(), date = "2027-01-12";
+  const top = analyseTopics(s, date)[0]; assert.equal(top.line, "coconut", "coconut is in its buying window and has footage");
+  assert.ok(top.why.some((w) => /buying window/.test(w))); assert.ok(top.why.some((w) => /Enough footage/.test(w)));
+  const noWindow = { ...s, settings: { ...s.settings, content: { ...contentSettings(s), seasons: [] } } } as Store;
+  const lines = analyseTopics(noWindow, date).map((c) => c.line);
+  assert.ok(analyseTopics(noWindow, date).filter((c) => c.line === "sawdust").every((c) => c.why.includes("No usable photos or clips for this line yet")));
+  void lines;
+  const yesterday = makeBrief(s, "2027-01-11", "2027-01-11T00:00:00Z", { line: "coconut", angle: "burn" }); yesterday.status = "done"; s.contentDays = [yesterday];
+  const again = analyseTopics(s, date).find((c) => c.line === "coconut" && c.angle === "burn")!, other = analyseTopics(s, date).find((c) => c.line === "coconut" && c.angle === "close-up")!;
+  assert.ok(again.score < other.score, "yesterday's angle drops"); assert.ok(again.why.some((w) => /used 1 day/.test(w)));
+  const sat = makeBrief(s, "2027-01-16", "x"), mon = makeBrief(s, "2027-01-18", "x");
+  assert.ok(!sat.platforms.some((p) => p.platform === "linkedin"), "no LinkedIn on Saturday"); assert.ok(mon.platforms.some((p) => p.platform === "linkedin"));
+  assert.deepEqual(mon.platforms.map((p) => p.time), [...mon.platforms.map((p) => p.time)].sort());
+  const b = makeBrief(s, date, "x", { line: "coconut", angle: "burn" }); assert.deepEqual(b.langs, ["en", "ar", "tr"]); assert.deepEqual(b.needs.map((n) => [n.shot, n.min, n.have]), [["ember", 2, 2], ["product", 1, 2]]);
+});
+
+test("on-screen words come only from the verified-claim packs: no prices, claims check passes, for every angle and line", () => {
+  const s = seedStore();
+  for (const l of LINES) for (const a of ANGLES) for (const lang of ["en", "ar", "tr", "id"] as const) {
+    const t = angleTexts(a.id, lineProduct(l.id, s.products), lang), all = [...t.hook, ...t.body.flat(), ...t.proof, ...t.end];
+    for (const x of all) { assert.ok(x.length > 1); assert.ok(!/(usd|\$|€|idr)\s?\d/i.test(x), x); assert.ok(claimsCheck(x, s.settings).ok, `${l.id} ${a.id} ${lang}: ${x}`); }
+  }
+});
+
+test("editor: lengths within each platform's limits, 2-second hook, end card, no clip twice in a row while others exist, text on few shots", () => {
+  const s = store(), p = lineProduct("coconut", s.products), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" });
+  for (const pl of PLATFORMS.filter((x) => x.kind === "video")) for (const v of ["A", "B"] as const) {
+    const e = planEdit(day, p, pl.id, v, s.contentAssets!), shots = e.slots.filter((x) => x.role !== "end");
+    assert.ok(e.seconds >= (pl.secMin ?? 0) && e.seconds <= (pl.secMax ?? 99), `${pl.id} ${v}: ${e.seconds}`);
+    assert.equal(e.slots[0].role, "hook"); assert.ok(e.slots[0].dur <= STYLE.hookSec); assert.ok(["e1", "b1"].includes(e.slots[0].assetId!), `${pl.id} ${v} opens on burning footage`);
+    assert.deepEqual([e.slots.at(-1)!.role, e.slots.at(-1)!.dur], ["end", STYLE.endSec]);
+    shots.forEach((x, i) => { if (i) assert.notEqual(x.assetId, shots[i - 1].assetId, `${pl.id} ${v} repeats ${x.assetId}`); });
+    assert.ok(shots.filter((x) => x.text.length).length <= Math.ceil(shots.length / 2) + 1, "most shots stay clean");
+    assert.equal(e.musicId, "m1");
+  }
+  const a = planEdit(day, p, "ig-reel", "A", s.contentAssets!), b = planEdit(day, p, "ig-reel", "B", s.contentAssets!);
+  assert.notEqual(a.slots[0].assetId, b.slots[0].assetId, "version B opens on another shot");
+  assert.equal(planEdit({ ...day, params: { ...day.params, music: false } }, p, "ig-reel", "A", s.contentAssets!).musicId, undefined);
+  const img = planEdit(day, p, "ig-feed", "A", s.contentAssets!); assert.equal(img.kind, "image"); assert.equal(s.contentAssets!.find((x) => x.id === img.slots[0].assetId)?.kind, "image");
+  const few = planEdit(day, p, "yt-video", "A", [A("only", "ember", "video", { duration: 3 })]); assert.ok(few.seconds < videoSeconds("yt-video", 15), "out of footage: shorter, never a repeat of the same frames");
+  const av = planEdit({ ...day, params: { ...day.params, avoid: ["e1"] } }, p, "ig-reel", "A", s.contentAssets!); assert.ok(av.slots.every((x) => x.assetId !== "e1"));
+});
+
+test("editor: text sits inside every platform's safe zone, at most two lines, for left-to-right and right-to-left languages", () => {
+  const s = store(), p = lineProduct("coconut", s.products);
+  for (const lang of ["en", "ar", "tr", "de"] as const) {
+    const day = { ...makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "close-up" }), screenLang: lang };
+    for (const pl of PLATFORMS) for (const sl of planEdit(day, p, pl.id, "A", s.contentAssets!).slots) {
+      const plan = planEdit(day, p, pl.id, "A", s.contentAssets!), boxes = sl.role === "end" ? endCardSvg(plan, sl).boxes : overlaySvg(plan, sl).boxes;
+      for (const b of boxes) { assert.ok(b.y >= pl.safeTop - 2 && b.y + b.h <= pl.h - pl.safeBottom + 2, `${lang} ${pl.id} ${sl.role}: ${b.y}+${b.h}`); assert.ok(b.lines <= 2); }
+    }
+  }
+  assert.match(overlaySvg(planEdit({ ...makeBrief(s, "2027-01-12", "x"), screenLang: "ar" }, p, "ig-reel", "A", s.contentAssets!), { role: "hook", start: 0, dur: 2, text: ["x"] }).svg, /direction="rtl"/);
+});
+
+test("owner feedback becomes edit settings where possible (English and Indonesian); anything else is reported as not understood", () => {
+  const base = { pace: 1, brightness: 0, textScale: 1, music: true };
+  const a = applyFeedback(base, "Make it shorter and brighter, no music"); assert.deepEqual(a.understood, ["faster cuts", "brighter", "no music, natural sound"]); assert.equal(a.params.pace, 1.2); assert.equal(a.params.brightness, 0.05); assert.equal(a.params.music, false);
+  const b = applyFeedback(base, "lebih terang, ganti pembuka"); assert.deepEqual(b.understood, ["brighter", "different opening shot"]);
+  const c = applyFeedback(base, "make the logo purple"); assert.ok(c.notUnderstood); assert.deepEqual(c.params, base);
+});
+
+const R = (platform: PlatformId, plan: ReturnType<typeof planEdit>, m: Partial<Render["measured"]> = {}): Render => ({ platform, file: `renders/${platform}.mp4`, kind: plan.kind, plan, measured: { duration: plan.seconds, loudness: -14, blackSec: 0, bytes: 1, w: plan.w, h: plan.h, ...m } as Render["measured"] });
+test("review team: checklists catch real problems; the supervisor picks a passing version and asks for one revision of weak footage", () => {
+  const s = store(), p = lineProduct("coconut", s.products), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" }) as ContentDay;
+  const ok = [R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!)), R("ig-feed", planEdit(day, p, "ig-feed", "A", s.contentAssets!))];
+  const ed = editorReview(ok, "A", s.contentAssets!); assert.ok(ed.pass, ed.notes.join("; "));
+  assert.ok(!editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { duration: 45 })], "A", s.contentAssets!).pass, "too long for a reel");
+  assert.ok(!editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { w: 720, h: 1280 })], "A", s.contentAssets!).pass, "wrong size");
+  assert.ok(editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { loudness: -25 })], "A", s.contentAssets!).notes.some((n) => /LUFS/.test(n)), "too quiet is noted");
+  const noRights = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, rights: false } : a)); assert.ok(!assetReview(ok, "A", noRights, day.date).pass, "rights not confirmed fails");
+  const recent = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, used: [{ date: "2027-01-10", platform: "ig-reel" as PlatformId }] } : a)); assert.ok(assetReview(ok, "A", recent, day.date).notes.some((n) => /last 14 days/.test(n)));
+  assert.ok(complianceReview(ok, "A", day, p, s.settings).pass);
+  const priced = [R("ig-reel", { ...ok[0].plan, slots: ok[0].plan.slots.map((x, i) => (i === 1 ? { ...x, text: ["Only USD 999 per ton"] } : x)) })];
+  assert.ok(complianceReview(priced, "A", day, p, s.settings).notes.some((n) => /price/.test(n)));
+  const claimed = [R("ig-reel", { ...ok[0].plan, slots: ok[0].plan.slots.map((x, i) => (i === 1 ? { ...x, text: ["ISO certified factory"] } : x)) })]; assert.ok(!complianceReview(claimed, "A", day, p, s.settings).pass, "unverified certification fails");
+  assert.ok(marketingReview(ok, "A", day, p, ["en", "ar", "tr"]).pass);
+  const V = (id: string, variant: "A" | "B", rs: Render[], lib = s.contentAssets!): Version => { const rv = [editorReview(rs, variant, lib), assetReview(rs, variant, lib, day.date), marketingReview(rs, variant, day, p, ["en"]), complianceReview(rs, variant, day, p, s.settings)]; return { id, variant, round: 1, renders: rs, reviews: rv, score: rv.reduce((a, r) => a + r.score, 0), createdAt: "" }; };
+  const good = V("V1A", "A", ok), bad = V("V1B", "B", [R("ig-reel", planEdit(day, p, "ig-reel", "B", s.contentAssets!), { duration: 45 })]);
+  bad.score = 99; assert.equal(supervise([bad, good], 1, s.contentAssets!).chosen.id, "V1A", "a passing version wins over a higher score that fails");
+  const weakLib = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, quality: { flags: ["A little soft"], level: "warn" as const } } : a));
+  const sup = supervise([V("V1A", "A", ok, weakLib)], 1, weakLib); assert.deepEqual(sup.revise?.avoid, ["e1"]); assert.ok(sup.notes.some((n) => /revision/.test(n)));
+  assert.equal(supervise([V("V2A", "A", ok, weakLib)], 2, weakLib).revise, undefined, "only one revision round");
+});
+
+test("zip: standard CRC-32 and a readable archive", () => {
+  assert.equal(crc32(Buffer.from("123456789")), 0xcbf43926);
+  const z = zip([{ name: "a/x.txt", data: Buffer.from("hello") }, { name: "b.bin", data: Buffer.alloc(1000, 7) }]);
+  assert.equal(z.readUInt32LE(0), 0x04034b50); assert.equal(z.readUInt32LE(z.length - 22), 0x06054b50); assert.equal(z.readUInt16LE(z.length - 12), 2);
+  assert.equal(z.readUInt32LE(14), crc32(Buffer.from("hello")));
+});
+
+test("content day end to end with real rendering: brief, two versions, review, proposal waits for the owner, approval, packages at their time, change request", { timeout: 300000 }, async () => {
+  const { ffmpeg } = await import("./media"); const { load, save, transact } = await import("../store"); const { ingest } = await import("./library");
+  const { ensureBrief, runEdit, decideDay, requestChanges, contentTick, dayZip, localDate } = await import("./day");
+  const src = path.join(TEST_DIR, "src"); fs.mkdirSync(src, { recursive: true });
+  const make = (name: string, filter: string, extra: string[] = []) => ffmpeg(["-f", "lavfi", "-i", filter, ...extra, "-y", path.join(src, name)]);
+  await make("ember.mp4", "testsrc2=s=720x1280:d=4:r=30", ["-c:v", "libx264", "-preset", "ultrafast"]); await make("burn.mp4", "testsrc=s=720x1280:d=4:r=30", ["-c:v", "libx264", "-preset", "ultrafast"]);
+  await make("product.mp4", "mandelbrot=s=1280x720:r=30", ["-t", "4", "-c:v", "libx264", "-preset", "ultrafast"]); await make("photo.jpg", "testsrc2=s=1080x1350", ["-frames:v", "1"]); await make("music.mp3", "sine=f=220:d=20");
+  const s = load(); s.inquiries = [];
+  for (const [f, line, shot] of [["ember.mp4", "coconut", "ember"], ["burn.mp4", "coconut", "burn-test"], ["product.mp4", "coconut", "product"], ["photo.jpg", "coconut", "product"], ["music.mp3", "all", "other"]] as const) {
+    const r = await ingest(s, { name: f, data: fs.readFileSync(path.join(src, f)), line, shot, rights: true, source: "test" }); assert.ok(r.ok, f);
+  }
+  assert.equal((await ingest(s, { name: "again.jpg", data: fs.readFileSync(path.join(src, "photo.jpg")), line: "coconut", shot: "product", rights: true })).ok, false, "exact duplicate refused");
+  s.settings.content = { ...contentSettings(s), platforms: ["ig-reel", "ig-feed"], seconds: 9, postTimes: { ...contentSettings(s).postTimes, "ig-reel": "00:00", "ig-feed": "23:59" } };
+  const date = localDate(); ensureBrief(s, date, { line: "coconut", angle: "burn" }); save(s);
+  assert.ok(await runEdit(`CD-${date}`));
+  let d = load().contentDays![0]; assert.equal(d.status, "awaiting-owner", d.log.map((l) => l.text).join(" | "));
+  const final = d.versions.find((v) => v.id === d.chosen)!; assert.deepEqual(final.renders.map((r) => r.platform).sort(), ["ig-feed", "ig-reel"]);
+  assert.ok(d.versions.some((v) => v.variant === "A") && d.versions.some((v) => v.variant === "B"), "two versions compared");
+  const reel = final.renders.find((r) => r.platform === "ig-reel")!; assert.ok(!reel.error, reel.error);
+  assert.equal(reel.measured!.w, 1080); assert.equal(reel.measured!.h, 1920); assert.ok(reel.measured!.duration! >= 8 && reel.measured!.duration! <= 30); assert.ok(Math.abs(reel.measured!.loudness! - STYLE.lufs) <= 1.5, `loudness ${reel.measured!.loudness}`);
+  assert.ok(final.reviews.some((r) => r.role === "Supervisor")); assert.ok(final.reviews.find((r) => r.role === "Compliance")!.pass);
+  const prop = load().proposals.find((p) => p.id === d.proposalId)!; assert.equal(prop.status, "pending"); assert.equal(prop.action.type, "publish_content"); assert.equal(tierOf(prop.action.type), "approval");
+  await contentTick(); assert.equal(load().contentDays![0].status, "awaiting-owner", "nothing moves without the owner");
+  transact((st) => decideDay(st, d.id, "approved")); assert.equal(load().contentDays![0].status, "approved");
+  await contentTick(new Date(`${date}T12:00:00`));
+  d = load().contentDays![0]; assert.ok(d.packaged["ig-reel"], "reel time has passed: package written"); assert.ok(!d.packaged["ig-feed"], "feed time not yet");
+  const pkg = path.join(process.env.MEDIA_DIR!, "packages", date, "ig-reel"); assert.ok(fs.readdirSync(pkg).some((f) => f.endsWith(".mp4"))); assert.ok(fs.readFileSync(path.join(pkg, "caption_en.txt"), "utf8").includes("krakacoal.com"));
+  assert.ok(load().contentAssets!.some((a) => a.used.some((u) => u.platform === "ig-reel")), "assets marked as used");
+  await contentTick(new Date(`${date}T23:59:30`)); assert.equal(load().contentDays![0].status, "done");
+  assert.ok(dayZip(load(), load().contentDays![0]).length > 10000);
+  // a change request on a later day re-edits; the rejected proposal stays in the audit trail
+  const s2 = load(); s2.contentDays![0].status = "awaiting-owner"; const p2 = s2.proposals.find((p) => p.id === s2.contentDays![0].proposalId)!; p2.status = "pending"; save(s2);
+  const f = transact((st) => requestChanges(st, `CD-${date}`, "shorter please")); assert.deepEqual(f.understood, ["faster cuts"]);
+  assert.equal(load().contentDays![0].status, "changes"); assert.equal(load().proposals.find((p) => p.id === p2.id)!.status, "rejected");
+});
+
+test("the daily pass waits for footage before editing by itself", async () => {
+  const { load, transact } = await import("../store"); const { contentTick, localDate, jobRunning } = await import("./day");
+  const date = localDate();
+  transact((s) => { s.contentDays = []; s.contentAssets = []; s.settings.content = { ...contentSettings(s), briefTime: "00:00", editTime: "00:00" }; });
+  const r = await contentTick(new Date(`${date}T12:00:00`));
+  const d = load().contentDays!.find((x) => x.date === date)!; assert.equal(d.status, "brief"); assert.equal(r.started, null, "no footage: no edit"); assert.equal(jobRunning(), null);
+});
+
+test("editor: pictures use a real photo of a similar shape before a frame from a clip", () => {
+  const s = store(), p = lineProduct("coconut", s.products), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" });
+  const lib = [A("vid", "ember", "video", { w: 1080, h: 1920 }), A("land", "product", "image", { w: 1920, h: 1080 }), A("port", "product", "image", { w: 1080, h: 1350 })];
+  assert.equal(planEdit(day, p, "linkedin", "A", lib).slots[0].assetId, "land", "landscape post: landscape photo");
+  assert.equal(planEdit(day, p, "ig-feed", "A", lib).slots[0].assetId, "port", "portrait post: portrait photo");
+  assert.equal(planEdit(day, p, "ig-feed", "A", [A("vid", "ember", "video")]).slots[0].assetId, "vid", "no photo: a frame from a clip");
+});
