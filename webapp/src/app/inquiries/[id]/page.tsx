@@ -5,6 +5,7 @@ import { CATEGORY_LABEL } from "@/lib/agents/rfq";
 import { polish } from "@/lib/llm";
 import { ActionButton, ProposalCard, NegotiationBox } from "@/components/Actions";
 import { usd } from "@/lib/format";
+import { ClarifyBox } from "@/components/Clarify";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
   if (!inq) notFound();
   const p = inq.parsed;
   const prod = s.products.find((x) => x.id === (p.productId ?? (p.category ? DEFAULT_GRADE[p.category] : "")));
-  const ready = prod && p.qtyT && p.container && p.country;
+  const ready = prod && p.qtyT && p.container && p.country && !inq.clarify?.needed;
   const withInner = /inner|1\s*kg (box|retail)/i.test(inq.raw);
   const q = ready ? quote({ product: prod!, qtyT: p.qtyT!, container: p.container!, incoterm: p.incoterm ?? "FOB", country: p.country!, targetPriceUsdT: p.targetPriceUsdT, withInner }, s.settings) : null;
   const grades = p.category ? s.products.filter((x) => x.category === p.category) : [];
@@ -43,6 +44,14 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
       <p className="lead">Status: <b>{inq.status}</b></p>
       <h3>Buyer message</h3>
       <pre>{inq.raw}</pre>
+      {inq.read?.english && <p className="mute">In English{inq.read.lang ? ` (from ${inq.read.lang}, read by the model)` : ""}: {inq.read.english}</p>}
+      {inq.clarify?.needed && (
+        <div className="card"><b>Needs clarification</b> <span className="mute">(missing: {inq.clarify.missing.join(", ")}). No quote until this is filled in.</span>
+          {inq.clarify.questions.length > 0 && <><p style={{ margin: "6px 0 2px" }}>Ask the buyer{inq.clarify.lang ? ` (${inq.clarify.lang})` : ""}:</p><pre>{inq.clarify.questions.join("\n")}</pre></>}
+          {inq.clarify.questionsEn.length > 0 && <p className="mute" style={{ margin: "2px 0" }}>{inq.clarify.questions.length ? "Meaning: " : "Ask the buyer: "}{inq.clarify.questionsEn.join(" ")}</p>}
+          <ClarifyBox id={inq.id} missing={inq.clarify.missing} />
+        </div>
+      )}
       {inq.ai && (inq.ai.flags.length > 0 || inq.ai.conflicts.length > 0 || inq.ai.usedModel) && (
         <div className="card"><b>AI reading</b> <span className="mute">(source trust {inq.ai.trust}{inq.ai.trusted ? ", trusted" : ", not yet trusted"})</span>
           <ul className="tight">{inq.ai.usedModel && <li className="ok">A language model filled: {inq.ai.filledByModel.join(", ") || "nothing (rules already read everything)"}.</li>}{inq.ai.conflicts.map((c, i) => <li key={i} className="warn">{c}</li>)}{inq.ai.flags.map((f, i) => <li key={i} className="warn">{f}</li>)}</ul></div>

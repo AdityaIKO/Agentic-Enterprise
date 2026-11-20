@@ -14,6 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const inq = s.inquiries.find((i) => i.id === id);
   const prod = s.products.find((x) => x.id === productId);
   if (!inq || !prod || !reply || !priceUsdT) return NextResponse.json({ error: "inquiry, product, price and reply are required" }, { status: 400 });
+  if (inq.clarify?.needed) return NextResponse.json({ error: `This inquiry needs clarification first (missing: ${inq.clarify.missing.join(", ")}). Ask the buyer, or fill it in on the inquiry page.` }, { status: 400 });
   const list = withInner && prod.listPriceAltUsdT ? prod.listPriceAltUsdT : prod.listPriceUsdT;
   const floor = floorFob(prod, s.settings, list, withInner);
   if (priceUsdT < floor) return NextResponse.json({ error: `USD ${priceUsdT} is below the floor USD ${floor}. Only you can approve a lower price as a separate exception.` }, { status: 400 });
