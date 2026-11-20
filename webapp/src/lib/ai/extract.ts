@@ -31,7 +31,7 @@ export async function extractRfq(text: string, products: Product[], src: SourceI
   if (!gate.toModel) return res;
 
   const m = await aiJson<ModelRfq>("rfq.extract", { system: SYSTEM(products), user: wrapUntrusted(text), validate: validate(products.map((p) => p.id)),
-    fallback: { productId: null, qtyT: null, container: null, incoterm: null, country: null, destination: null, targetPriceUsdT: null, language: null }, cfg: opts.cfg, transport: opts.transport });
+    fallback: { productId: null, qtyT: null, container: null, incoterm: null, country: null, destination: null, targetPriceUsdT: null, language: null }, role: "reader", cfg: opts.cfg, transport: opts.transport });
   if (!m.usedModel) return res;
   res.usedModel = true;
   const v = m.value;

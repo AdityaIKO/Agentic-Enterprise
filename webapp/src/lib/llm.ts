@@ -7,7 +7,7 @@ const nums = (t: string) => (t.match(/\d+(?:[.,]\d+)?/g) ?? []).sort().join("|")
 export async function polish(instruction: string, draft: string): Promise<{ text: string; usedLlm: boolean }> {
   const r = await aiJson<{ text: string }>("polish", {
     system: 'You edit business drafts for a charcoal exporter. Keep every number, price, date and factual claim exactly as given. Do not add claims, certifications or capacities. Reply with JSON {"text": the edited text}.',
-    user: `${instruction}\n\nDRAFT:\n${draft}`, validate: obj<{ text: string }>({ text: str(6000) }), fallback: { text: draft },
+    user: `${instruction}\n\nDRAFT:\n${draft}`, validate: obj<{ text: string }>({ text: str(6000) }), fallback: { text: draft }, role: "writer",
   });
   if (!r.usedModel || nums(r.value.text) !== nums(draft)) return { text: draft, usedLlm: false };
   return { text: r.value.text, usedLlm: true };
