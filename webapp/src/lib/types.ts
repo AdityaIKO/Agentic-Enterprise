@@ -25,6 +25,7 @@ export interface Product {
   name: string;                // grade name
   spec: string;
   packing: string;
+  variety?: string;            // shown after the type in content headlines, e.g. Halaban
   listPriceUsdT: number;       // buyer price, FOB Central Java
   listPriceAltUsdT?: number;   // e.g. shisha with +1 kg inner box
   altLabel?: string;
@@ -58,8 +59,10 @@ export interface Inquiry {
   createdAt: string;
   parsed: ParsedRfq;
   status: "new" | "quoted" | "won" | "lost";
-  source?: { channel: string; from?: string; messageId?: string };
+  source?: { channel: string; from?: string; messageId?: string; phoneHash?: string; phoneEnc?: string };   // from is masked; phoneEnc is sealed (see contacts.ts)
   ai?: { usedModel: boolean; filledByModel: string[]; conflicts: string[]; flags: string[]; trust: number; trusted: boolean };
+  read?: { lang?: string; english?: string; byModel: boolean };              // the reader model's language and English translation (leads/read.ts)
+  clarify?: { needed: boolean; missing: string[]; questions: string[]; questionsEn: string[]; lang?: string; fixedBy?: string };   // "Needs clarification": no quote until product and quantity are known
 }
 
 export interface Order {
@@ -118,6 +121,11 @@ export interface Settings {
   priorityMarkets: string[];
   verifiedClaims: string[];
   routines?: Partial<Record<string, { on: boolean; time: string }>>;   // daily routine schedule (see lib/routines.ts); missing entries use the defaults
+  content?: import("./content/types").ContentSettings;                  // content studio schedule, platforms, languages, seasons (see lib/content/plan.ts)
+  leadsBot?: import("./telegram-core").BotSlot;                         // the Leads Telegram bot: paired chat, one-time pairing code, polling offset
+  aiPausedUntil?: string;                                               // the model is paused (owner-approved Division 7 repair); calls fall back to rules
+  opsBot?: import("./ops/bot").OpsSlot;                                 // the Operations Telegram bot: paired chat, mute, what was already sent
+  contactPasskey?: import("./contacts").Passkey;                         // shows full buyer phone numbers on the Customers page (scrypt hash only)
 }
 
 export interface Proposal {
@@ -180,6 +188,11 @@ export interface BuyerProfile {
   timeline: { t: string; type: string; ref?: string; note: string }[];
   followups?: { t: string; kind: string; decision: "approved" | "rejected"; inquiryId?: string }[];   // follow-up drafts the owner decided on
   doNotContact?: boolean;       // owner stopped follow-ups for this buyer
+  phone?: import("./contacts").SealedPhone;   // WhatsApp number: masked for display, hash for matching, sealed for the owner (see contacts.ts)
+  country?: string;             // from the phone's country code (display and language hint only)
+  thread?: import("./leads/conversation").ThreadMsg[];   // the conversation both ways (buyer messages and what the owner sent), newest last, capped
+  signals?: import("./leads/conversation").Signal[];     // what the buyer's own words say (asks for a proforma, finds it too expensive, ...): points with reasons
+  deal?: import("./leads/conversation").Deal;            // where the conversation stands, set from the messages with a stated reason
 }
 
 export interface Store {
@@ -189,6 +202,9 @@ export interface Store {
   buyers?: Record<string, BuyerProfile>;        // customer memory (see agents/customer.ts)
   shipmentDecisions?: Record<string, string>;   // last recommended roll-over action per shipment
   rev?: number;                // revision for optimistic locking (see store.ts)
+  contentAssets?: import("./content/types").ContentAsset[];   // photo, video and music library for content (files under data/media)
+  contentDays?: import("./content/types").ContentDay[];       // one content plan per day: brief, versions, reviews, decision
+  reliability?: import("./agents/reliability").ReliabilityState;   // Division 7: last check, findings, what was already reported
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
   leads: Lead[];
   suppliers: Supplier[];

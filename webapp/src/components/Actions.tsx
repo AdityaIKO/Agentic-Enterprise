@@ -39,15 +39,22 @@ export function ProposalCard({ p }: { p: { id: string; agent: string; title: str
 }
 
 export function RfqForm() {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(""); const [phone, setPhone] = useState(""); const [note, setNote] = useState("");
   const r = useRouter();
   return (
     <div>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the buyer's email or WhatsApp message here..." />
+      <p><label>Buyer's WhatsApp number (optional, with country code) <input value={phone} onChange={(e) => { setPhone(e.target.value); setNote(""); }} placeholder="+49 151 2345 6789" style={{ width: 220 }} autoComplete="off" /></label>
+        <span className="mute"> The same number is always the same buyer. It is stored encrypted and shown masked.</span></p>
+      <textarea value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} placeholder="Paste the buyer's email or WhatsApp message here..." />
       <div className="row">
-        <ActionButton url="/api/agents/rfq" body={{ text }} label="Run RFQ agent" onDone={(j) => r.push(`/inquiries/${j.id}`)} />
+        <ActionButton url="/api/agents/rfq" body={{ text, phone }} label="Run RFQ agent" onDone={(j) => {
+          if (j.id) return r.push(`/inquiries/${j.id}`);
+          if (j.kind === "reply") { setText(""); setNote(`Logged as a reply from ${j.buyer} (${j.masked}). Follow-ups for this buyer now count from today.`); return; }
+          setNote(`Already logged: this message from ${j.buyer ?? "this buyer"} (${j.masked}) is on file.`);
+        }} />
         <button className="btn alt" onClick={() => setText(SAMPLE)}>Use sample message</button>
       </div>
+      {note && <p className="mute">{note}</p>}
     </div>
   );
 }
@@ -183,3 +190,27 @@ export function LeadStatusForm({ id, status, notes }: { id: string; status: stri
     </div>
   );
 }
+
+export function AddSupplier() {
+  const blank = { name: "", region: "", categories: [] as string[], role: "primary", capacityTPerMonth: 50, leadDays20ft: 10, leadDays40ft: 14, packingDays: 4, reliability: 0.8, paymentTerms: "" };
+  const [v, setV] = useState(blank); const [msg, setMsg] = useState(""); const r = useRouter();
+  const set = (k: string, val: unknown) => { setV({ ...v, [k]: val } as typeof blank); setMsg(""); };
+  const lines: [string, string][] = [["coconut", "Coconut shisha"], ["sawdust", "Sawdust"], ["hardwood", "Hardwood (Halaban, Tamarind, Mixed)"]];
+  return (
+    <div className="card">
+      <h3>Add a supplier</h3>
+      <p className="row"><input placeholder="Supplier name" value={v.name} onChange={(e) => set("name", e.target.value)} /> <input placeholder="Region, for example Central Java" value={v.region} onChange={(e) => set("region", e.target.value)} />
+        <select value={v.role} onChange={(e) => set("role", e.target.value)}><option value="primary">primary</option><option value="backup">backup</option></select></p>
+      <p className="row">Supplies: {lines.map(([id, name]) => <label key={id} style={{ marginRight: 12 }}><input type="checkbox" checked={v.categories.includes(id)} onChange={(e) => set("categories", e.target.checked ? [...v.categories, id] : v.categories.filter((x) => x !== id))} /> {name}</label>)}</p>
+      <p className="row">
+        <label>Capacity t/month <input className="n" type="number" value={v.capacityTPerMonth} onChange={(e) => set("capacityTPerMonth", +e.target.value)} /></label>
+        <label> Lead 20ft <input className="n" type="number" value={v.leadDays20ft} onChange={(e) => set("leadDays20ft", +e.target.value)} /></label>
+        <label> Lead 40ft <input className="n" type="number" value={v.leadDays40ft} onChange={(e) => set("leadDays40ft", +e.target.value)} /></label>
+        <label> Packing <input className="n" type="number" value={v.packingDays} onChange={(e) => set("packingDays", +e.target.value)} /></label>
+        <label> Reliability <input className="n" type="number" step="0.05" min="0" max="1" value={v.reliability} onChange={(e) => set("reliability", +e.target.value)} /></label>
+        <label> Payment terms <input style={{ width: 280 }} placeholder="for example 30% DP, 70% before loading" value={v.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} /></label></p>
+      <p><button className="btn" onClick={async () => { const res = await fetch("/api/suppliers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(v) }); const j = await res.json().catch(() => ({})); if (res.ok) { setV(blank); setMsg(`Added ${j.id}.`); r.refresh(); } else setMsg(j.error ?? "Failed"); }}>Add supplier</button> <span className="mute">{msg}</span></p>
+    </div>
+  );
+}
+

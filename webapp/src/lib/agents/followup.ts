@@ -3,13 +3,17 @@
  *   - quote_nudge: a quote went out, nothing happened for QUIET.quote days.
  *   - reengage:    an interested buyer has been silent for QUIET.reengage days without a quote.
  *   - winback:     a lost buyer, once, after QUIET.winback days.
+ *  The clock counts from the buyer's own last message (an inquiry or a logged reply), so a buyer who answered is not chased.
+ *  When the conversation is logged both ways (leads/conversation.ts), it decides instead: no nudge while it is your turn; after you wrote, a nudge after 3 days
+ *  once a price is on the table (7 days while still asking); a paused buyer is checked on when the pause ends; one win-back 30 days after a clear no.
  *  Limits: touches per buyer depend on intent (hot 3, warm 2, cold 1), at least GAP days between touches, a rejected draft snoozes the buyer for SNOOZE days,
  *  buyers with an injection flag or marked do-not-contact are skipped, and a pending follow-up blocks a second one. The draft never states a price or a promise. */
 import type { BuyerProfile, Store } from "../types";
 import { allBuyers } from "./customer";
+import { dealOf, STAGE_LABEL } from "../leads/conversation";
 import { propose, audit } from "../store";
 
-export const QUIET = { quote: 3, reengage: 14, winback: 30 };
+export const QUIET = { quote: 3, answer: 7, reengage: 14, winback: 30 };
 export const GAP = 3, SNOOZE = 7, MAX_TOUCHES = { hot: 3, warm: 2, cold: 1 } as const;
 export type FollowKind = "quote_nudge" | "reengage" | "winback";
 export interface FollowCandidate { buyer: BuyerProfile; kind: FollowKind; inquiryId?: string; quietDays: number; why: string; draft: string; windowOpen: boolean; priority: number }
@@ -44,8 +48,26 @@ export function followUpCandidates(s: Store): FollowCandidate[] {
     const lastIn = last(b, ["inquiry"]); const windowOpen = lastIn ? (new Date(s.today).getTime() - new Date(lastIn.t).getTime()) < 86400000 : false;
     const lastSeenQuote = last(b, ["quote-decision"]); const qApproved = lastSeenQuote && /approved/.test(lastSeenQuote.note);
     let kind: FollowKind | null = null, quiet = 0, why = "";
-    if (b.stage === "quoted" && qApproved) { quiet = dayDiff(lastSeenQuote!.t, s.today); if (quiet >= QUIET.quote) { kind = "quote_nudge"; why = `Quote sent ${quiet} days ago, no reply or order since.`; } }
-    else if (b.stage === "engaged" && b.intent.level !== "cold") { quiet = dayDiff(b.lastSeen, s.today); if (quiet >= QUIET.reengage) { kind = "reengage"; why = `${b.intent.level} buyer silent for ${quiet} days.`; } }
+    const heard = last(b, ["inquiry", "reply"])?.t;                        // the buyer's own last message: a reply resets the clock
+    const th = b.thread ?? [], lastMsg = th[th.length - 1];
+    if (lastMsg) {                                                         // a logged conversation decides: whose turn, what stage
+      const deal = dealOf(b); quiet = dayDiff(lastMsg.t.slice(0, 10), s.today);   // calendar days
+      const lastBuyer = [...th].reverse().find((m) => m.from === "buyer");
+      if (lastMsg.from === "buyer") continue;                              // your turn: listed as "waiting for your answer", never as a nudge
+      if (deal.stage === "lost") { if (sent.length === 0 && quiet >= QUIET.winback) { kind = "winback"; why = `Said no (${deal.why.replace(/^buyer /, "")}) ${quiet} days ago; one win-back attempt allowed.`; } }
+      else if (deal.stage === "paused") { if (!deal.until || deal.until <= s.today) { kind = "reengage"; why = `Paused since ${deal.t.slice(0, 10)} (${deal.why.replace(/^buyer /, "")}); time to check in.`; } }
+      else if (deal.stage !== "asking" || (b.stage === "quoted" && qApproved)) { if (quiet >= QUIET.quote) { kind = "quote_nudge"; why = `You wrote ${quiet} days ago (${STAGE_LABEL[deal.stage]}); no answer since.`; } }
+      else if (quiet >= QUIET.answer) { kind = "reengage"; why = `You wrote ${quiet} days ago; no answer since.`; }
+      if (!kind) continue;
+      const open = lastBuyer ? Date.now() - Date.parse(lastBuyer.t) < 86400000 : false;
+      out.push({ buyer: b, kind, inquiryId: lastIn?.ref, quietDays: quiet, why, draft: draftMessage(b, kind, topic, lang), windowOpen: open, priority: b.intent.score * 10 + Math.min(quiet, 30) });
+      continue;
+    }
+    if (b.stage === "quoted" && qApproved) {
+      const since = heard && heard > lastSeenQuote!.t ? heard : lastSeenQuote!.t; quiet = dayDiff(since, s.today);
+      if (quiet >= QUIET.quote) { kind = "quote_nudge"; why = since === lastSeenQuote!.t ? `Quote sent ${quiet} days ago, no reply or order since.` : `Quote sent ${dayDiff(lastSeenQuote!.t, s.today)} days ago; last reply ${quiet} days ago, no order since.`; }
+    }
+    else if (b.stage === "engaged" && b.intent.level !== "cold") { quiet = dayDiff(heard ?? b.lastSeen, s.today); if (quiet >= QUIET.reengage) { kind = "reengage"; why = `${b.intent.level} buyer silent for ${quiet} days.`; } }
     else if (b.stage === "lost" && sent.length === 0) { quiet = dayDiff(b.lastSeen, s.today); if (quiet >= QUIET.winback) { kind = "winback"; why = `Lost ${quiet} days ago; one win-back attempt allowed.`; } }
     if (!kind) continue;
     out.push({ buyer: b, kind, inquiryId: lastIn?.ref, quietDays: quiet, why, draft: draftMessage(b, kind, topic, lang), windowOpen, priority: b.intent.score * 10 + Math.min(quiet, 30) });

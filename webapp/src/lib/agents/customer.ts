@@ -1,16 +1,18 @@
 /** Customer memory agent. Keeps one structured, readable profile per buyer, updated from events (inquiry received, quote proposed, proposal decided, order created).
  *  What it records: who the buyer is (masked), languages, products and grades they ask about, volumes, destinations, terms, price expectations, stage,
  *  buyer-level intent (hot / warm / cold with the reasons, rule-based so it can be explained), a timeline, and flags. It can be exported to CSV and one Markdown file per buyer.
- *  Intent is a transparent score, not a model's guess: every point has a stated reason. Personal data is minimal: phone numbers arrive masked and nothing here is sent anywhere. */
+ *  Intent is a transparent score, not a model's guess: every point has a stated reason. Personal data is minimal: phone numbers are shown masked (the full number is sealed, see contacts.ts) and nothing here is sent anywhere. */
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import type { BuyerProfile, Inquiry, Store } from "../types";
 import { aiJson, obj, str } from "../ai/gateway";
+import { phoneBuyerId } from "../contacts";
 
 const H = (t: string) => crypto.createHash("sha1").update(t).digest("hex").slice(0, 8);
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
 export function buyerKey(inq: Pick<Inquiry, "raw" | "parsed" | "source">): { id: string; name: string } {
+  if (inq.source?.phoneHash) return { id: phoneBuyerId(inq.source.phoneHash), name: inq.parsed.buyerName ?? "Unidentified buyer" };   // a known number always means the same buyer
   const n = inq.parsed.buyerName ? norm(inq.parsed.buyerName) : "";
   if (n.length >= 3) return { id: `b-${H(n)}`, name: inq.parsed.buyerName! };
   if (inq.source?.from) return { id: `b-${H(inq.source.from)}`, name: `Buyer ${inq.source.from}` };
@@ -64,6 +66,8 @@ export function scoreIntent(b: BuyerProfile, inq?: Inquiry) {
     if (p.missing.length >= 4) add(-1, `many missing fields (${p.missing.length})`);
   }
   if (b.flags.length) add(-3, "flagged (possible injection or low trust)");
+  const recent = Date.now() - 45 * 86400000;                              // what the buyer said in the conversation (lib/leads/conversation.ts), last 45 days
+  for (const g of b.signals ?? []) if (Date.parse(g.t) >= recent) add(g.pts, `said: ${g.why}`);
   if (b.counts.lost > 0 && b.counts.won === 0) add(-1, "previous quote lost");
   return { score: sc, level: (sc >= 8 ? "hot" : sc >= 4 ? "warm" : "cold") as "hot" | "warm" | "cold", reasons: why };
 }
@@ -74,6 +78,7 @@ export function onInquiry(s: Store, inq: Inquiry) {
   if ((b.name === "Unidentified buyer" || /^Buyer B-\d+$/.test(b.name)) && name !== "Unidentified buyer" && name !== b.name) b.name = name;
   b.counts.inquiries++; if (inq.source?.channel && !b.channels.includes(inq.source.channel)) b.channels.push(inq.source.channel);
   if (inq.source?.from) b.contact = inq.source.from;
+  if (inq.source?.phoneHash && inq.source.phoneEnc && inq.source.from) b.phone = { masked: inq.source.from, hash: inq.source.phoneHash, enc: inq.source.phoneEnc };
   for (const l of detectLanguages(inq.raw)) if (!b.languages.includes(l)) b.languages.push(l);
   const p = inq.parsed; bump(b.interests.categories, p.category); bump(b.interests.products, p.productId); if (p.qtyT !== null) b.interests.qtyT.push(p.qtyT);
   bump(b.interests.destinations, p.destination ?? p.country); bump(b.interests.incoterms, p.incoterm); bump(b.interests.packaging, p.packaging);
@@ -140,7 +145,7 @@ export function dossier(b: BuyerProfile, summary?: string) {
 export async function summarise(b: BuyerProfile) {
   const m = summaryLines(b);
   const fallback = `${b.name} is ${b.intent.level} intent (${b.stage}). Interested in ${m.productIntent}; typical volume ${m.volume}; destinations ${m.destinations}; ${m.price}.`;
-  const r = await aiJson<{ summary: string }>("customer.summary", { system: 'Summarise a buyer profile in two sentences for a charcoal exporter. Use only the facts given. JSON {"summary": text}.', user: dossier(b), validate: obj<{ summary: string }>({ summary: str(600) }), fallback: { summary: fallback } });
+  const r = await aiJson<{ summary: string }>("customer.summary", { system: 'Summarise a buyer profile in two sentences for a charcoal exporter. Use only the facts given. JSON {"summary": text}.', user: dossier(b), validate: obj<{ summary: string }>({ summary: str(600) }), fallback: { summary: fallback }, role: "writer" });
   return r.value.summary;
 }
 export async function writeFiles(s: Store, dir: string) {

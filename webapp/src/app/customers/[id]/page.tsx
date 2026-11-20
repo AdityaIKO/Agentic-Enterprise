@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { load } from "@/lib/store";
 import { allBuyers, summaryLines, summarise } from "@/lib/agents/customer";
+import { ContactToggle, ConversationBox } from "@/components/Contacts";
+import { dealOf, statusLine, STAGE_LABEL } from "@/lib/leads/conversation";
 
 export const dynamic = "force-dynamic";
 
@@ -10,9 +12,15 @@ export default async function Buyer({ params }: { params: Promise<{ id: string }
   const m = summaryLines(b); const summary = await summarise(b);
   return (
     <div>
-      <h2>{b.name}</h2>
+      <h2>{b.name}{b.code && !b.name.includes(b.code) ? <span className="mute"> {b.code}</span> : null}</h2>
       <p className="lead">{summary}</p>
-      <p>Stage <b>{b.stage}</b> · intent <b>{b.intent.level}</b> ({b.intent.score}) · trust {b.trust ?? "n/a"} · {b.contact ?? "no contact stored"}</p>
+      <p>Stage <b>{STAGE_LABEL[dealOf(b).stage]}</b> · intent <b>{b.intent.level}</b> ({b.intent.score}) · trust {b.trust ?? "n/a"} · {b.phone?.masked ?? b.contact ?? "no contact stored"}</p>
+      <p className="row">{b.doNotContact ? <span>Follow-ups are stopped for this buyer.</span> : <span className="mute">The Follow-up agent may draft messages for this buyer.</span>} <ContactToggle id={b.id} stopped={Boolean(b.doNotContact)} /></p>
+      <h3>Conversation</h3>
+      <p><b>{statusLine(b)}</b> <span className="mute">· stage {STAGE_LABEL[dealOf(b).stage]} because {dealOf(b).why}</span></p>
+      <ConversationBox id={b.id} />
+      <table><tbody>{[...(b.thread ?? [])].reverse().slice(0, 20).map((m, i) => <tr key={i}><td className="mute" style={{ whiteSpace: "nowrap" }}>{m.t.slice(0, 16).replace("T", " ")}</td><td><b>{m.from === "buyer" ? "Buyer" : "You"}</b></td><td dir="auto" style={{ whiteSpace: "pre-wrap" }}>{m.text}</td></tr>)}
+        {!b.thread?.length && <tr><td className="mute">No messages logged yet. Paste the buyer's messages and what you sent above, or use the Leads bot.</td></tr>}</tbody></table>
       <h3>Buyer-level intent: why</h3>
       <ul className="tight">{b.intent.reasons.map((r, i) => <li key={i}>{r}</li>)}{!b.intent.reasons.length && <li className="mute">no signals yet</li>}</ul>
       <h3>Product intent</h3>

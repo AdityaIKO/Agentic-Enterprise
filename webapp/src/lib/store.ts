@@ -8,12 +8,17 @@ import { tierOf, PolicyViolation } from "./tiers";
 // File-backed JSON store: simple, deployable on any host with a persistent volume (Docker, VPS, Railway, Fly).
 // For serverless (Vercel) swap load()/save() for a Postgres/KV client; the agents themselves are pure functions.
 const FILE = process.env.DATA_FILE || path.join(process.cwd(), "data", "store.json");
-let cache: Store | null = null;
+let cache: Store | null = null, cacheStamp = "";
+/** Where the data lives (for backups and the reliability checks). */
+export const dataFile = () => FILE;
+// Next.js can load this module more than once in one server (pages, API routes and the start-up code for the scheduler and the Telegram bot).
+// Each copy has its own cache, so load() re-reads the file when another copy (or process) has rewritten it since this copy last read or wrote it.
+const stamp = () => { try { const st = fs.statSync(FILE); return `${st.mtimeMs}:${st.size}`; } catch { return ""; } };
 
 export function load(): Store {
-  if (cache) return cache;
+  if (cache && (cacheStamp === "" || stamp() === cacheStamp)) return cache;
   try {
-    cache = JSON.parse(fs.readFileSync(FILE, "utf8")) as Store;
+    const st = stamp(); cache = JSON.parse(fs.readFileSync(FILE, "utf8")) as Store; cacheStamp = st;
     if (cache.version !== STORE_VERSION) throw new Error("old data format");
   } catch {
     cache = seedStore();
@@ -35,7 +40,7 @@ export function save(s: Store, opts: { force?: boolean } = {}) {
     const tmp = `${FILE}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(s, null, 1));
     fs.renameSync(tmp, FILE);                                // atomic replace: a crash never leaves a half-written file
-    cache = s;
+    cache = s; cacheStamp = stamp();
   } catch (e) {
     if (e instanceof ConflictError) throw e;
     cache = s;                                               /* read-only filesystem: keep in memory only */
@@ -48,7 +53,7 @@ export function peek(): Store { try { return JSON.parse(fs.readFileSync(FILE, "u
 export function fileStamp(): string { try { const st = fs.statSync(FILE); return `${st.mtimeMs}:${st.size}`; } catch { return `mem:${cache?.rev ?? 0}`; } }
 
 /** Re-read from disk (drops the in-memory copy). */
-export function refresh(): Store { cache = null; return load(); }
+export function refresh(): Store { cache = null; cacheStamp = ""; return load(); }
 
 /** Read-modify-write on the freshest data, retried on conflict. Use for changes that must not be lost when several instances run. */
 export function transact<T>(fn: (s: Store) => T, retries = 3): T {
@@ -59,10 +64,27 @@ export function transact<T>(fn: (s: Store) => T, retries = 3): T {
   }
 }
 
+/** transact for work that waits on something (a model call, a parser). The work re-runs on the fresh data if another writer saved in between. */
+export async function transactAsync<T>(fn: (s: Store) => Promise<T>, retries = 3): Promise<T> {
+  for (let i = 0; ; i++) {
+    const s = refresh();
+    const r = await fn(s);
+    try { save(s); return r; } catch (e) { if (!(e instanceof ConflictError) || i >= retries) throw e; }
+  }
+}
+
+/** Like transact, but writes only when fn reports a change (for passes that run every few seconds and usually change nothing). */
+export function update<T>(fn: (s: Store) => { result: T; changed: boolean }, retries = 3): T {
+  for (let i = 0; ; i++) {
+    const s = refresh(); const r = fn(s); if (!r.changed) return r.result;
+    try { save(s); return r.result; } catch (e) { if (!(e instanceof ConflictError) || i >= retries) throw e; }
+  }
+}
+
 export function reset(): Store {
   const s = seedStore();
   save(s, { force: true });
-  cache = s;
+  cache = s; cacheStamp = stamp();
   return s;
 }
 

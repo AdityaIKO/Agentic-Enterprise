@@ -7,7 +7,7 @@ export function FreightForm() {
   return (
     <div>
       <textarea rows={4} style={{ width: "100%" }} value={t} onChange={(e) => setT(e.target.value)} placeholder={"Paste the forwarder's message, one lane per line:\nHamburg 40ft USD 3,450 valid until 30 Nov\nBusan 20ft USD 1,900 valid until 30 Nov"} />
-      <p><button className="btn" onClick={async () => { const res = await fetch("/api/freight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t }) }); const j = await res.json(); setMsg(res.ok ? `Added ${j.added} quote(s) (${j.byRules} read by rules, ${j.byModel} by the model).` : j.error); if (res.ok) { setT(""); r.refresh(); } }}>Add quotes</button> <span className="mute">{msg}</span></p>
+      <p><button className="btn" onClick={async () => { const res = await fetch("/api/freight", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: t }) }); const j = await res.json(); setMsg(res.ok ? `Added ${j.added} quote(s) (${j.byRules} read by rules, ${j.byModel} by the model).${j.repeated ? ` ${j.repeated} already stored today.` : ""}${j.unread?.length ? ` Not understood: ${j.unread.join(" | ")}` : ""}` : j.error); if (res.ok) { if (!j.unread?.length) setT(""); r.refresh(); } }}>Add quotes</button> <span className="mute">{msg}</span></p>
     </div>
   );
 }
