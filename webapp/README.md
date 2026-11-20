@@ -65,6 +65,54 @@ A 3D picture (three.js, runs in the browser, no paid service) of the 13 agents a
 * Limits: a request is at most 1,200 characters; Ask allows 10 requests a minute, Simulate and the routine buttons 6 a minute (per client address, kept in the server process).
 * **There is no user login.** The only protection is the optional shared `APP_PASSWORD`. Ask, Simulate and the routine buttons are meant for a local or trusted deployment.
 
+## Content studio (`/content`)
+A daily content pipeline for five product lines (Coconut shisha charcoal, Sawdust charcoal, Hardwood Halaban, Tamarind and Mixed). Grades and prices never appear in content.
+
+**The day, step by step**
+1. **Idea (default 06:30).** Topic analysis picks one line and one angle (close-up, burn test, production, packing and loading, quality check, buyer question) from what the app records: what was posted and when, inquiries of the last 14 days, footage in the library, and your own buying windows. The brief says why and which footage it needs.
+2. **Edit (default 07:00, once the footage is there; or press Start).** The editor cuts your own photos and clips for every platform: a hook in the first 2 seconds, shots of about 1.5 to 2.5 s, hard cuts, at most two short lines of text inside each platform's safe zone, one typeface, natural colour, loudness levelled to -14 LUFS, a 2.5 s end card. No generated footage.
+3. **Review.** Editor, Asset manager, Marketing and Compliance run fixed checklists on two versions (A and B); the Supervisor picks one and asks for one revision when re-editing can fix a problem (for example replacing weaker footage). The chosen cut is then delivered for every platform and checked again.
+4. **Your decision.** The final edit waits on the Content page, on Today (a `publish_content` proposal) and in Telegram: OK, change (for example "shorter", "brighter", "no music", "bigger text", "different opening", also in Indonesian), or skip.
+5. **Ready to post.** After OK, at each posting time the file and one caption per language go to the Content page, the day's ZIP and Telegram. **The app posts nothing**; you post.
+
+**Library.** Upload photos (JPG, PNG, WebP), clips (MP4, MOV, WebM) and music (MP3, M4A, WAV), up to 300 MB each, with product line, shot type and a tick that you may use them. Each file is measured: size, length, sharpness, brightness, look-alikes. Exact duplicates are refused; blurry, too small or unconfirmed files are kept but never used. The app does not recognise what is in a picture: your tags tell the editor where to use it. HEIC photos are refused (choose "Most Compatible" on the iPhone).
+
+**Telegram.** Create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN=...` in `webapp/.env` (never in git), restart, then press "Make a pairing code" on the Schedule tab and send `/pair <code>` to the bot. The app asks Telegram for messages (long polling), so it needs no public address. Only the paired chat is answered. You get the daily idea, the final preview with the team's notes and buttons, and each file with its captions at its posting time. Send a photo, clip (bots can download up to 20 MB) or music to add it to the library. Commands: `/today`, `/brief`, `/edit`, `/ok`, `/change <what>`, `/skip`, `/library`. An OK in Telegram is recorded as `owner (Telegram)` and goes through the same governance as Today.
+
+**Tools.** ffmpeg comes with the app (`ffmpeg-static`, or set `FFMPEG_PATH`); text is drawn with resvg using the computer's fonts; pictures are cropped with sharp (content-aware crop). Media lives next to the data file in `data/media/` (or `MEDIA_DIR`), never in git. Renders take about 1 to 2 minutes per day on a laptop and use roughly 50 to 100 MB of disk per day; clear old folders in `data/media/renders/` and `data/media/packages/` when you need the space.
+
+**Checked:** unit tests for the lines, asset checks (calibrated on photos blurred on purpose), topic analysis, edit rules, safe zones in left-to-right and right-to-left languages, feedback parsing, the review checklists, the ZIP writer, a full day rendered with ffmpeg, and the Telegram bot (pairing, approval, change request, upload) against a stand-in API. In a browser, with test footage and a local stand-in for Telegram: uploads, duplicate refusal, a phone upload through the bot, brief, edit, change request, approval from Telegram, packages at their times, the ZIP. **Not checked:** the real Telegram service, real platform uploads (there are none), and how the edits look with real footage: the test footage is synthetic patterns, so judge the editing on your own clips. No language model is used anywhere in this pipeline.
+
+## Leads bot: buyer conversations, follow-ups and freight on Telegram
+A second Telegram bot, separate from the content bot: its own token (`TELEGRAM_LEADS_BOT_TOKEN`) and its own pairing (Customers page, "Make a pairing code", then `/pair <code>` to the Leads bot). The content bot is unchanged and takes no buyer or freight commands.
+
+**Why.** The app only knows a conversation if both sides reach it. WhatsApp (the normal app) gives other software no way to read your chats, so you forward the buyer's message and paste what you sent. From both sides the app knows whose turn it is, where the deal stands and how interested the buyer is, and Follow-ups follow the conversation instead of a fixed clock.
+
+**Commands**
+* `/lead +961 3 123 456 <message>`: the first message from a buyer. The number decides who it is: the same number is always the same code (`B-004`), however they sign. A buyer the app knew by name only (same name, no number yet) keeps their profile and gets the number; the card says so. The country comes from the number's country code.
+* `/in B-004 <message>`: the buyer wrote again. A message that asks for product, quantity or a container becomes a new inquiry on the same buyer; anything else is a reply.
+* `/sent B-004 <message>`: what you sent. Paste it as sent (a draft with `[BLANKS]` such as `[PRICE PER TON]` is refused until they are filled).
+* `/write B-004 <what you want to say>`: your words (English or Indonesian) put into the buyer's language, with the English meaning. Needs a language model.
+* `/buyer B-004`, `/waiting` (buyers waiting for your answer), `/followups`, `/stop B-004`, `/resume B-004`, `/rate` (only while Bot Operasi is not set up; then rates go there).
+* Reply (Telegram "reply") to a buyer card with text: the bot asks whether it is from the buyer, what you sent, or something to put in the buyer's language.
+The same can be done on each buyer's page (Customers, then the buyer): "From the buyer", "I sent this", "Suggest a reply".
+
+**What the app reads from the buyer's words.** Rules with a stated reason, in English, Indonesian, Arabic, French, Turkish and German phrasing: asks for a proforma, invoice or bank details (+3, ready to order); confirms the order (+3); asks for a sample (+2); talks about payment (+2); asks about lead time (+2); asks for specs or documents (+1); asks for a price (+1); finds the price too high (-2, negotiating); says later or after Ramadan (-2, paused for 30 days); found another supplier or not interested (-4, lost); asks not to be contacted (follow-ups stop at once). The latest instance of each signal counts for 45 days in the intent score, next to the inquiry's own points. The keyword lists will miss some wording; every signal is shown with its reason.
+
+**Deal stage and whose turn.** Stages: asking, quoted (a price or terms you sent), negotiating, sample, ready to order, paused, lost, won. Each change says which message caused it. A weaker signal never moves a later stage back; a buyer who writes after a pause or a "no" re-opens the conversation.
+
+**Follow-ups, aligned.** While it is your turn there is no nudge; the buyer is listed under "Waiting for your answer" (Follow-ups page and `/waiting`). After you wrote: a nudge after 3 days once a price is on the table, 7 days while the buyer is still asking. A paused buyer is checked on when the pause ends; one win-back 30 days after a clear no; never after "stop". Buyers without a logged conversation keep the earlier rules.
+
+**Suggested replies in the buyer's language.** With a language model connected (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`), each buyer card shows the language, an English translation, a suggested reply in that language, its English meaning and what only you can decide (price, discount, payment, dates, quantity, certificates), left as `[BLANKS]`. Checks in code: a message that looks like prompt injection is never shown to the model; the phone number and buyer code are never sent; a number in the draft must come from your words or the buyer's messages; a price with a currency must come from your words; claims go through the marketing claims check. A draft that fails is held back and the card says why. Without a model the card says so and shows no draft. The buyer's messages are sent to the model provider you configure, so choose one whose data terms you accept.
+
+**Phone numbers.** Stored encrypted (AES-256-GCM, key from `CONTACT_KEY` or `data/contact.key`), matched by a keyed hash, shown masked everywhere: lists, exports, audit log, Telegram. On the Customers page you set a passkey; entering it shows the full numbers in that browser tab for 5 minutes. Five wrong passkeys lock the reveal for 15 minutes; every reveal is in the audit log (without the numbers). Anyone with both the data file and the key can read the numbers, so keep `.env`, the key file and backups private.
+
+**`/rate`: freight rates.** Paste the forwarder's message, one lane per line (`Hamburg 40ft USD 3,450 valid until 30 Nov`). Each line is sorted into lane, container, price, validity and carrier, the same reader as the Freight rates page; the reply lists what was stored, the new estimate per lane and any line it could not read. A quote already stored today is not stored twice.
+
+**Suppliers** are edited on the Suppliers page (each row has Save; untick Active to stop using one). "Add a supplier" takes name, region, product lines, role, capacity, lead times, packing days, reliability and payment terms.
+
+**Checked:** unit tests for signals in six languages, stage changes, whose turn, follow-up alignment, the reply checks (invented numbers and prices held back, injection never reaches the model), and both bots against a stand-in API. In a browser with a local stand-in for Telegram and for the model: separate pairing, the content bot without buyer commands, a Lebanese buyer's first message in Arabic, `/sent`, a price objection, reply-to-card translation, `/buyer`, the buyer page and the Follow-ups page. **Not checked:** the real Telegram service, a real language model (the stand-in returns fixed text, so draft quality is untested), and real buyer conversations.
+
 ## Your business model in the app
 One or two suppliers per product, each able to fill a container. You buy at the supplier price and sell at your list price (USD/MT, **FOB Central Java, freight not included**); your income is the difference, so the markup differs per grade (roughly 6-10% on coconut and sawdust, higher on hardwood with the current sheets). Negotiation is capped: the floor is the higher of "supplier price + minimum markup" and "list price less the maximum discount" (defaults 5% and 1.5%: assumptions, change them in Settings). Prices come from your price sheets; hardwood supplier quotes are IDR at 17,500 per USD and are assumed per MT.
 
@@ -82,12 +130,27 @@ Data lives in `data/store.json` (created from demo seed data on first run). Edit
   `docker run -p 3000:3000 -v kraka-data:/data -e APP_PASSWORD=change-me kraka-ops` (the volume keeps your data).
 * **Vercel / serverless**: the filesystem is read-only there. Replace `load()`/`save()` in `src/lib/store.ts` with a Postgres/KV client; the agents are pure functions and need no change.
 
+## Messages in any language, and vague messages
+With a language model connected, the reader role reads every buyer message once: its language, an English translation, whether it asks for goods, is a reply or is unclear, buying signals (only ids from the fixed list above, marked "read by the model"), and for a vague message one or two questions in the buyer's language. Questions with numbers or promises are dropped; a message with signs of prompt injection never reaches the model. The keyword rules still run first and alone without a model.
+
+An inquiry that names no product, or neither a quantity nor a container, is labelled **Needs clarification**: the Leads bot card and the inquiry page show the questions to ask and product buttons, and no quote can be filed until product and quantity are known.
+
+## Bot Operasi: the third bot
+Its own token (`TELEGRAM_OPS_BOT_TOKEN`) and pairing (Settings page). By itself: the briefing at 08:30, the day report at 17:30, an approval card (Approve / Reject) for every new proposal, and Division 7 alerts. Commands: `/today`, `/approvals`, `/orders`, `/order SO-...`, `/cash`, `/suppliers`, `/rate`, `/rates <port>`, `/health`, `/mute <hours>`, `/model on`, `/help`. Approving there is the owner's decision, recorded as "owner (Bot Operasi)"; a large order (3 or more 40ft) asks twice. While muted, cards wait; critical alerts still come.
+
+## Division 7: Reliability and Security
+Watches the system, not the business, every 10 minutes: 7.1 health (scheduler, bot loops, failed routines), 7.2 security (prompt injection, wrong pairing codes, blocked actions, missing keys), 7.3 integrity (audit chain, broken links between records, a daily copy of the data file to `data/backups`, 7 kept), 7.4 release (the result of `npm run guard`: tests, build into `.next-guard`, dependency audit), 7.5 model and cost (failure rate, latency, spend against `AI_DAILY_BUDGET_USD`, reviewer = writer). It alerts, explains and proposes; a repair runs only with your approval. The thinker model (`AI_MODEL_THINKER`, else the default model, else rules) diagnoses each new warning and picks a repair from a fixed list: start the scheduler again, restart a bot's polling loop, run the daily routines again, cancel open pairing codes, make a backup now, run the release guard again, or pause the language model (`/model on` in Bot Operasi ends the pause). The repair is a proposal (`system_fix`) on Today and a card in Bot Operasi; about a minute after approval the next check reports whether it worked. Code, secrets, deployments, data restores and the audit log are never repaired automatically. Findings are on the Assurance page and in `/api/health` (`ok` is false on a critical finding); a critical one also becomes a proposal on Today. The GitHub workflow `.github/workflows/guard.yml` runs tests and build on every push and weekly.
+
 ## Environment variables (`.env.example`)
 * `APP_PASSWORD`: HTTP Basic auth for the whole app (user `admin`). Set it on any public deployment.
 * `BRAVE_SEARCH_API_KEY`: turns on web discovery in the Lead finder (public search results only; LinkedIn pages are never scraped).
 * `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (key only if the provider needs one), optional `AI_REVIEW_MODEL`: any OpenAI-compatible endpoint, including a free local model (Ollama). Lets a language model read free-form RFQs, review translations and polish drafts. Without them everything runs on rules and templates. The model never decides prices, numbers or claims; guards in code check it on the way in and out.
 * `AI_PRICE_IN_PER_M`, `AI_PRICE_OUT_PER_M`: optional price per million tokens, only to estimate cost on the Assurance page.
+* `AI_MODEL_READER`, `AI_MODEL_WRITER`, `AI_MODEL_REVIEWER`, `AI_MODEL_THINKER`: a model per job (empty = `AI_MODEL`). A role can use another provider with `AI_BASE_URL_<ROLE>` and `AI_API_KEY_<ROLE>`. The routing table is on the Settings page.
+* `AI_DAILY_BUDGET_USD`: optional daily model budget for Division 7.
 * `DATA_FILE`: path of the JSON data file.
+* `TELEGRAM_BOT_TOKEN`: the content bot. `TELEGRAM_LEADS_BOT_TOKEN`: the Leads bot (buyers, follow-ups). `TELEGRAM_OPS_BOT_TOKEN`: Bot Operasi (briefing, approvals, freight, alerts). Separate bots, separate pairing. Never in git.
+* `CONTACT_KEY`: encrypts buyer WhatsApp numbers (optional; otherwise `data/contact.key` is created). Keep it with your backups.
 
 ## Honest limits
 * Agents propose; they do not send e-mail/WhatsApp/LinkedIn messages, buy ads, or move money. You copy the approved drafts.

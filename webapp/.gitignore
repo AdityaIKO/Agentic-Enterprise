@@ -1,6 +1,12 @@
 node_modules
 .next
+.next-guard
+data/backups/
+data/release-guard.json
 data/store.json
+data/media/
+data/customers/
+data/contact.key
 .env
 .env.local
 next-env.d.ts
