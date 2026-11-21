@@ -3,6 +3,7 @@ import { load } from "@/lib/store";
 import { allBuyers, summaryLines, summarise } from "@/lib/agents/customer";
 import { ContactToggle, ConversationBox } from "@/components/Contacts";
 import { dealOf, statusLine, STAGE_LABEL } from "@/lib/leads/conversation";
+import { urgencyOf } from "@/lib/leads/interest";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export default async function Buyer({ params }: { params: Promise<{ id: string }
       <p>Stage <b>{STAGE_LABEL[dealOf(b).stage]}</b> · intent <b>{b.intent.level}</b> ({b.intent.score}) · trust {b.trust ?? "n/a"} · {b.phone?.masked ?? b.contact ?? "no contact stored"}</p>
       <p className="row">{b.doNotContact ? <span>Follow-ups are stopped for this buyer.</span> : <span className="mute">The Follow-up agent may draft messages for this buyer.</span>} <ContactToggle id={b.id} stopped={Boolean(b.doNotContact)} /></p>
       <h3>Conversation</h3>
+      <p>Buying interest <b>{b.interest?.level ?? "none"}</b>{b.interest?.reasons.length ? <span className="mute"> ({b.interest.reasons.join("; ")})</span> : null} · follow-up <b>{urgencyOf(b, b.interest?.level ?? "none").urgency}</b> <span className="mute">({urgencyOf(b, b.interest?.level ?? "none").why})</span></p>
       <p><b>{statusLine(b)}</b> <span className="mute">· stage {STAGE_LABEL[dealOf(b).stage]} because {dealOf(b).why}</span></p>
       <ConversationBox id={b.id} />
       <table><tbody>{[...(b.thread ?? [])].reverse().slice(0, 20).map((m, i) => <tr key={i}><td className="mute" style={{ whiteSpace: "nowrap" }}>{m.t.slice(0, 16).replace("T", " ")}</td><td><b>{m.from === "buyer" ? "Buyer" : "You"}</b></td><td dir="auto" style={{ whiteSpace: "pre-wrap" }}>{m.text}</td></tr>)}

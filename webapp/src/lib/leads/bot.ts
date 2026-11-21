@@ -13,6 +13,7 @@ import { followUpCandidates, runFollowUps } from "../agents/followup";
 import { CATEGORY_LABEL } from "../agents/rfq";
 import { normalisePhone } from "../contacts";
 import { addOwnerMessage, statusLine, awaitingOwner, dealOf, STAGE_LABEL, blanksIn } from "./conversation";
+import { urgencyOf } from "./interest";
 import { assistReply, type Assist } from "./assist";
 import { PRODUCT_CHOICES } from "./read";
 import { clarifyInquiry } from "../agents/intake";
@@ -114,7 +115,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
   function buyerStatus(chat: number, code: string) {
     const b = findByCode(load(), code); if (!b) return send(chat, `No buyer ${code}.`);
     const th = (b.thread ?? []).slice(-6);
-    return send(chat, [label(b), `Now: ${statusLine(b)}`, `Stage reason: ${dealOf(b).why}`, `Interest: ${b.intent.reasons.slice(-6).join("; ") || "no signals yet"}`, b.doNotContact ? "Follow-ups are stopped." : "",
+    return send(chat, [label(b), `Now: ${statusLine(b)}`, `Stage reason: ${dealOf(b).why}`, `Buying interest: ${b.interest?.level ?? "none"}${b.interest?.reasons.length ? ` (${b.interest.reasons.join("; ")})` : ""}`, `Follow-up: ${urgencyOf(b, b.interest?.level ?? "none").urgency}, ${urgencyOf(b, b.interest?.level ?? "none").why}`, `Score reasons: ${b.intent.reasons.slice(-6).join("; ") || "no signals yet"}`, b.doNotContact ? "Follow-ups are stopped." : "",
       th.length ? "\nLast messages:" : "", ...th.map((m) => `${m.from === "buyer" ? "Buyer" : "You"}, ${m.t.slice(0, 10)}: ${m.text.replace(/\s+/g, " ").slice(0, 200)}`)].filter(Boolean).join("\n"),
       kb([[{ text: "Suggest a reply", callback_data: `sug:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]));
   }

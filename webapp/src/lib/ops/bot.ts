@@ -18,6 +18,7 @@ import { aiLog, aiUsage, routingTable, setModelPause } from "../ai/gateway";
 import { localClock } from "../routines";
 import { UNITS, summary, type Finding, type Verified } from "../agents/reliability";
 import { FIXES, type Diagnosis } from "./fixes";
+import { urgencyOf } from "../leads/interest";
 import { checkReliability } from "./runtime";
 import { storeRates, ratesFor, RATE_HELP } from "./rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
@@ -38,7 +39,9 @@ export function briefText(s: Store): string {
   const items = briefing(s).filter((b) => b.priority <= 2).slice(0, 10);
   const pend = s.proposals.filter((p) => p.status === "pending").length;
   const rel = s.reliability?.findings ? summary(s.reliability.findings) : null;
+  const due = Object.values(s.buyers ?? {}).map((b) => ({ b, u: urgencyOf(b, b.interest?.level ?? "none") })).filter((x) => x.u.urgency === "now" || x.u.urgency === "today");
   return [`Good morning. ${s.today}`, pend ? `${pend} proposal(s) wait for you: /approvals` : "Nothing waits for your approval.",
+    ...(due.length ? [`Buyers to answer or follow up today: ${due.length} (${due.filter((x) => x.u.urgency === "now").length} now). Leads bot: /waiting, /followups`] : []),
     "", ...(items.length ? items.map((b) => `${b.priority === 1 ? "!" : "-"} ${b.agent}: ${b.text}`) : ["Nothing urgent today."]),
     ...(rel && (rel.critical || rel.warn) ? ["", `System: ${rel.critical} critical, ${rel.warn} warning(s). /health`] : [])].join("\n");
 }

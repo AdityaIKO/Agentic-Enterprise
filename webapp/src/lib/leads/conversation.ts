@@ -24,15 +24,15 @@ export const RULES: Rule[] = [
   { id: "stop", pts: -5, why: "asks not to be contacted", effect: "stop", re: [W(["unsubscribe", "stop (?:messaging|contacting|sending)", "do not (?:contact|message|write)", "don't (?:contact|message|write)", "remove me", "jangan (?:hubungi|kirim)", "ne (?:plus )?(?:me )?contactez", "arrêtez", "rahatsız etmeyin", "nicht mehr kontaktieren"]), ANY(["لا تراسل", "توقف عن"])] },
   { id: "other_supplier", pts: -4, why: "found or has another supplier", effect: "lost", re: [W(["another supplier", "other supplier", "already (?:bought|ordered|purchased)", "found a supplier", "have a supplier", "supplier lain", "autre fournisseur", "başka (?:bir )?tedarikçi", "anderen lieferanten"]), ANY(["مورد آخر", "اشترينا"])] },
   { id: "not_interested", pts: -4, why: "says not interested", effect: "lost", re: [W(["not interested", "no longer (?:interested|need)", "(?:we )?(?:do not|don't) need", "cancel(?:led)? (?:the )?order", "tidak tertarik", "tidak jadi", "pas intéressé", "ilgilenmiyoruz", "kein interesse"]), ANY(["غير مهتم", "لا نحتاج", "لسنا مهتمين"])] },
-  { id: "later", pts: -2, why: "says later / not now", effect: "paused", re: [W(["later", "next month", "next year", "not now", "not at the moment", "postpone", "on hold", "after (?:ramadan|eid|the holidays?)", "nanti", "bulan depan", "plus tard", "le mois prochain", "sonra", "gelecek ay", "später", "nächsten monat"]), ANY(["لاحقا", "لاحقاً", "الشهر القادم", "بعد رمضان", "بعد العيد"])] },
-  { id: "too_expensive", pts: -2, why: "finds the price too high", effect: "negotiating", re: [W(["too (?:high|expensive)", "expensive", "cheaper", "lower (?:the )?price", "better price", "best price", "discount", "reduce (?:the )?price", "mahal", "diskon", "trop cher", "moins cher", "remise", "pahalı", "indirim", "zu teuer", "rabatt"]), ANY(["غالي", "غالية", "مرتفع", "خصم", "أرخص", "ارخص"])] },
+  { id: "later", pts: -2, why: "says later / not now", effect: "paused", re: [W(["later", "next month", "next year", "not now", "not at the moment", "postpone", "on hold", "after (?:ramadan|eid|the holidays?)", "nanti", "bulan depan", "plus tard", "le mois prochain", "sonra", "gelecek ay", "später", "nächsten monat"]), ANY(["لاحقا", "لاحقاً", "الشهر القادم", "بعد رمضان", "بعد العيد", "حاليا ما", "حالياً ما", "حاليا لا", "مو الحين", "وقت ما أريد"])] },
+  { id: "too_expensive", pts: -2, why: "finds the price too high", effect: "negotiating", re: [W(["too (?:high|expensive)", "expensive", "cheaper", "lower (?:the )?price", "better price", "best price", "discount", "reduce (?:the )?price", "price (?:is )?(?:very |too |so )?high", "high price", "mahal", "diskon", "trop cher", "moins cher", "remise", "pahalı", "indirim", "çok yüksek", "yüksek fiyat", "fiyat(?:ınız|lar|larınız)? (?:çok )?yüksek", "fiyat konusunda yardımcı", "zu teuer", "rabatt"]), ANY(["غالي", "غالية", "مرتفع", "خصم", "أرخص", "ارخص", "السعر عالي"])] },
   { id: "proforma", pts: 3, why: "asks for a proforma, invoice or bank details", effect: "ready", re: [W(["proforma", "pro forma", "pi", "invoice", "bank details", "account details", "rekening", "facture", "fatura", "rechnung", "bankverbindung"]), ANY(["فاتورة", "بروفورما", "الحساب البنكي"])] },
   { id: "confirm", pts: 3, why: "confirms or wants to place the order", effect: "ready", re: [W(["we confirm", "confirmed", "let's proceed", "lets proceed", "go ahead", "place (?:an|the|our) order", "we will order", "we want to order", "jadi pesan", "kami pesan", "nous confirmons", "on confirme", "onaylıyoruz", "sipariş vermek", "wir bestätigen", "bestellen"]), ANY(["نؤكد", "موافقون", "نريد الطلب", "نطلب"])] },
   { id: "sample", pts: 2, why: "asks for a sample or trial order", effect: "sample", re: [W(["samples?", "trial order", "contoh", "sampel", "échantillons?", "numune", "muster", "probe"]), ANY(["عينة", "عينات"])] },
   { id: "payment", pts: 2, why: "talks about payment terms", effect: "negotiating", re: [W(["deposit", "down payment", "dp", "tt", "l/?c", "letter of credit", "payment terms?", "pembayaran", "acompte", "paiement", "ödeme", "peşinat", "anzahlung", "zahlung"]), ANY(["دفعة", "الدفع", "طريقة الدفع"])] },
   { id: "timing", pts: 2, why: "asks about lead time or shipping date", re: [W(["lead time", "when (?:can|could|will) you (?:ship|load|deliver|send)", "shipment date", "shipping date", "eta", "etd", "how (?:long|soon)", "kapan (?:kirim|bisa)", "délai", "quand", "ne zaman", "teslim", "lieferzeit", "wann"]), ANY(["متى", "موعد الشحن", "مدة"])] },
   { id: "specs", pts: 1, why: "asks for specifications or documents", re: [W(["specs?", "specifications?", "coa", "msds", "sds", "certificates?", "test report", "analysis", "spesifikasi", "sertifikat", "spécifications?", "certificat", "spesifikasyon", "sertifika", "zertifikat"]), ANY(["مواصفات", "شهادة", "تحليل"])] },
-  { id: "price", pts: 1, why: "asks for a price or offer", re: [W(["price", "prices", "quotation", "quote", "offer", "how much", "harga", "penawaran", "prix", "devis", "offre", "fiyat", "teklif", "preis", "angebot"]), ANY(["سعر", "الأسعار", "عرض سعر", "كم"])] },
+  { id: "price", pts: 1, why: "asks for a price or offer", re: [W(["price", "prices", "quotation", "quote", "offer", "how much", "harga", "penawaran", "prix", "devis", "offre", "fiyat", "teklif", "preis", "angebot"]), ANY(["سعر", "الأسعار", "الاسعار", "عرض سعر", "كم السعر", "بكم السعر", "كم سعر", "بكم الطن", "كم الطن", "كم التكلفة", "شو الكلفة"])] },
 ];
 /** What one buyer message says, by the rules above. A stronger rule hides a weaker one of the same kind (a "price" question inside "best price" counts once, as negotiation). */
 export function signalsOf(text: string): Rule[] {
@@ -62,6 +62,7 @@ export function rescore(s: Store, b: BuyerProfile) {
   const lastInq = [...b.timeline].reverse().find((x) => x.type === "inquiry" && x.ref);
   const r = scoreIntent(b, s.inquiries.find((i) => i.id === lastInq?.ref));
   b.intent = { level: r.level, score: r.score, reasons: r.reasons };
+  b.interest = interestOf(s, b);
 }
 
 /** A message from the buyer. Returns the signals found and the stage change, if any. */
@@ -88,11 +89,11 @@ export function addOwnerMessage(s: Store, b: BuyerProfile, text: string, o: { ch
   audit(s, "owner", "buyer.sent", `${b.code ?? b.id}: message logged (${text.length} characters)`);
 }
 
-/** One line for lists and Telegram: stage, whose turn and for how long. */
+/** One line for lists and Telegram: stage, whose turn and for how long, buying interest and follow-up urgency. */
 export function statusLine(b: BuyerProfile, now = Date.now()) {
   const d = dealOf(b), tn = turn(b), last = b.thread?.at(-1), h = last ? hoursSince(last.t, now) : 0;
-  const ago = h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
-  return `${STAGE_LABEL[d.stage]}${d.stage === "paused" && d.until ? ` until ${d.until}` : ""} · ${tn === "you" ? `your turn (buyer wrote ${ago} ago)` : tn === "buyer" ? `waiting for the buyer (you wrote ${ago} ago)` : "no messages logged yet"} · ${b.intent.level} ${b.intent.score}`;
+  const ago = h < 48 ? `${h} h` : `${Math.round(h / 24)} days`, lv = b.interest?.level ?? "none", u = urgencyOf(b, lv, now);
+  return `${STAGE_LABEL[d.stage]}${d.stage === "paused" && d.until ? ` until ${d.until}` : ""} · ${tn === "you" ? `your turn (buyer wrote ${ago} ago)` : tn === "buyer" ? `waiting for the buyer (you wrote ${ago} ago)` : "no messages logged yet"} · interest ${lv} · follow-up ${u.urgency}`;
 }
 
 /** Buyers who wrote last and have not had an answer, oldest first. */
@@ -101,6 +102,7 @@ export function awaitingOwner(s: Store, now = Date.now()) {
 }
 
 export { countryOf } from "../contacts";
+import { interestOf, urgencyOf } from "./interest";
 
 /** A draft that still has [BLANKS] (price, date, ...) cannot be logged as sent: what went to the buyer had those filled in. */
 export const BLANK = /\[[A-Z][A-Z0-9 /_-]{2,}\]/;
