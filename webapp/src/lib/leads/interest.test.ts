@@ -56,3 +56,17 @@ test("interest and urgency: an opener alone is none; specs with no price objecti
   transact((s) => { addOwnerMessage(s, s.buyers![id], "Following up."); addOwnerMessage(s, s.buyers![id], "Any update?"); });
   assert.equal(urgencyOf(load().buyers![id], "high", later).urgency, "none", "three of your messages unanswered: wait");
 });
+
+test("a BBQ buyer who names shisha only to compare ash is not counted as a shisha buyer", async () => {
+  const ph = "+90 533 777 8899";
+  await transactAsync((s) => logLeadMessage(s, ph, "Mangal kömürü arıyoruz, talaş briket ve sert odun, 40 lık konteyner"));
+  const r = await transactAsync((s) => logLeadMessage(s, ph, "Nargile kömürü %2 kül bırakırken hindistan cevizi barbekü kömürü neden %8 kül bırakıyor? Fiyat nedir"));
+  assert.ok(r.kind === "inquiry");
+  if (r.kind !== "inquiry") return;
+  assert.equal(r.inquiry.parsed.category, "bbq-coconut");
+  assert.ok(!(r.inquiry.parsed.otherCategories ?? []).includes("coconut"));
+  const yes = await transactAsync((s) => logLeadMessage(s, ph, "Evet, hindistan cevizi, premiyum kalite fiyat"));
+  assert.ok(yes.kind === "inquiry" && yes.inquiry.parsed.category === "bbq-coconut", "coconut from a BBQ buyer is coconut BBQ");
+  const fresh = await transactAsync((s) => logLeadMessage(s, "+90 533 777 0001", "Nargile, mangal ve şömine kömürü arıyoruz"));
+  assert.ok(fresh.kind === "inquiry" && fresh.inquiry.parsed.category === "coconut", "a new buyer asking for shisha and BBQ keeps shisha");
+});

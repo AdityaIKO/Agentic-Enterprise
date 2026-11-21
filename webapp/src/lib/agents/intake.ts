@@ -10,6 +10,7 @@ import { phoneBuyerId } from "../contacts";
 import { rebuildBuyers } from "./customer";
 import { clarityOf, questionsEnFor, type MessageRead } from "../leads/read";
 import { readOpener } from "../leads/openers";
+import { WORDS } from "./rfq";
 
 export async function intakeMessage(s: Store, text: string, channel: SourceInfo["channel"], from?: string, messageId?: string, phone?: { hash: string; enc: string }, read?: MessageRead): Promise<Inquiry> {
   const h = buyerHistory(s, parseRfq(text).buyerName);
@@ -19,6 +20,18 @@ export async function intakeMessage(s: Store, text: string, channel: SourceInfo[
   const op = readOpener(text, s.settings.openers);                       // a pre-filled ad or form opener: read only what the buyer added, then apply the ad's product
   const r = await extractRfq(op.rest || text, s.products, src);
   let fromOpener = false;
+  // a BBQ buyer who names shisha next to BBQ ("why does shisha charcoal have 2% ash and BBQ 8%?") is comparing, not asking for shisha
+  const prev = byPhone ? byPhone.timeline.filter((x) => x.type === "inquiry" && x.ref).map((x) => s.inquiries.find((i) => i.id === x.ref)).filter((i): i is Inquiry => !!i) : [];
+  const bbqBuyer = prev.some((i) => i.parsed.bbqUnspecified || ["bbq-coconut", "hardwood", "sawdust"].includes(i.parsed.category ?? "")) && !prev.some((i) => i.parsed.category === "coconut" && !i.opener?.productFromOpener);
+  // and "yes, coconut" or "premium quality" from that buyer, with no shisha word, means coconut BBQ
+  const shishaWord = WORDS.shisha.test(text);
+  if (bbqBuyer && (!shishaWord || WORDS.bbq.test(text)) && (r.rfq.category === "coconut" || r.rfq.otherCategories?.includes("coconut"))) {
+    const keep = [r.rfq.category, ...(r.rfq.otherCategories ?? [])].filter((c): c is NonNullable<typeof c> => !!c && c !== "coconut");
+    if ((WORDS.coconut.test(text) || !shishaWord) && !keep.includes("bbq-coconut")) keep.unshift("bbq-coconut");
+    r.rfq.category = keep[0] ?? null; r.rfq.otherCategories = keep.length > 1 ? keep.slice(1) : undefined;
+    if (r.rfq.productId?.startsWith("coco-")) r.rfq.productId = null;
+    r.rfq.warnings.push(shishaWord ? "Shisha charcoal named as a comparison by a BBQ buyer; not counted as interest in shisha." : "Coconut from a buyer who has only discussed BBQ: read as coconut BBQ.");
+  }
   if (op.opener && !r.rfq.category) {
     if (op.opener.product) { r.rfq.category = op.opener.product; fromOpener = true; r.rfq.missing = r.rfq.missing.filter((m) => m !== "product"); r.rfq.warnings.push(`Product from the opener (${op.opener.label}); confirm the grade.`); }
     else if (op.opener.bbq) { r.rfq.bbqUnspecified = true; r.rfq.warnings.push("BBQ charcoal ad: ask whether coconut shell, hardwood lump or sawdust briquette."); }

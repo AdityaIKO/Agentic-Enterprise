@@ -25,7 +25,7 @@ const GRADES: [RegExp, string, Category][] = [
   [/platinum|بلاتين/i, "coco-platinum", "coconut"], [/premium|premiyum|بريميوم/i, "coco-premium", "coconut"], [/\bmedium\b|ميديوم|ميديام/i, "coco-medium", "coconut"],
 ];
 // Product words in the languages buyers write in. Matching is by substring on lower-case text, so Arabic and Turkish suffixes still match.
-const WORDS: Record<"shisha" | "coconut" | "bbq" | "hardwood" | "sawdust", RegExp> = {
+export const WORDS: Record<"shisha" | "coconut" | "bbq" | "hardwood" | "sawdust", RegExp> = {
   shisha: /shisha|hookah|narghile|nargile|nargila|شيش|نرجيل|أرجيل|ارجيل|кальян/i,
   coconut: /coconut|kelapa|batok|hindistan ?cevizi|جوز الهند|кокос/i,
   bbq: /\bbbq\b|barbe(c|q)ue|barbekü|mangal|grill|شواء|شوي|منقل|şömine|fireplace/i,
