@@ -14,7 +14,7 @@ const ROOT = process.cwd(), DIR = path.join(ROOT, "data", "eval"), ENC = path.jo
 for (const f of [path.join(ROOT, ".env")]) if (fs.existsSync(f)) for (const l of fs.readFileSync(f, "utf8").split("\n")) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/); if (m && !(m[1] in process.env) && m[2] !== "") process.env[m[1]] = m[2].replace(/^["']|["']$/g, ""); }
 
 type Product = "coconut" | "bbq-coconut" | "hardwood" | "sawdust" | null;
-interface Turn { from: "buyer" | "owner"; text: string }
+interface Turn { from: "buyer" | "owner"; text: string; t?: string }
 export interface Case { id: string; country: string; ad?: "shisha" | "bbq" | "charcoal"; turns: Turn[]; truth: { product: Product[]; allProducts?: boolean; container: ("20ft" | "40ft" | null)[]; kind: "inquiry" | "reply" | "unclear"; interest?: string }; notes: string[] }
 
 // ---- storage
@@ -61,6 +61,29 @@ export function parse(raw: string): Case[] {
   });
 }
 
+// ---- the timed chat-log format: "[20 Nov, 17:49] BUYER" / "IKO", with EN: and NOTE: lines that are not part of the conversation
+const MON: Record<string, string> = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
+export function parseChatLog(raw: string, year = "2026"): Case[] {
+  const body = raw.split(/^=+\s*\n\s*\d+\.\s+STANDING RULES/m)[0];
+  const parts = body.split(/^=+\s*\n\s*\d+\.\s+BUYER\s+/m).slice(1);
+  return parts.map((part) => {
+    const head = part.split("\n")[0].trim(), country = head.split(/\s+/)[0].replace(/^./, (c) => c.toUpperCase()).replace(/(?<=^.)(.*)/, (x) => x.toLowerCase()), num = head.match(/\d{4}/)?.[0] ?? "0000";
+    const turns: Turn[] = []; let cur: Turn | null = null, skip = false;
+    for (const l of part.split("\n").slice(1)) {
+      const h = l.match(/^\[(\d{1,2}) (\w{3})(?:, (?:about )?(\d{2}):(\d{2})(?:-\d{2}:\d{2})?)?\]\s+(BUYER|IKO)(.*)$/);
+      if (h) {
+        skip = /replaced/i.test(h[6]); if (skip) { cur = null; continue; }
+        const prev = turns.at(-1)?.t, t = `${year}-${MON[h[2]]}-${h[1].padStart(2, "0")}T${h[3] ?? (prev ? prev.slice(11, 13) : "12")}:${h[4] ?? (prev ? String(Number(prev.slice(14, 16)) + 1).padStart(2, "0") : "00")}:00+07:00`;
+        cur = { from: h[5] === "BUYER" ? "buyer" : "owner", text: "", t: new Date(t).toISOString() }; turns.push(cur); continue;
+      }
+      if (/^(EN|NOTE|Attachments?|STATUS|Profile|Source)\b.*:/.test(l) || /^NOTE - /.test(l) || /^-{3,}|^={3,}/.test(l)) { cur = null; continue; }
+      if (cur && !skip) cur.text += `${l}\n`;
+    }
+    for (const x of turns) x.text = x.text.trim();
+    return { id: `${country} ${num}`, country, ad: "shisha" as const, turns: turns.filter((x) => x.text), truth: { product: [null], container: [null], kind: "inquiry" as const }, notes: ["imported from a timed chat log"] };
+  });
+}
+
 // ---- scoring
 const CC: Record<string, string> = { Kuwait: "965", Jordan: "962", Macedonia: "389", Iraq: "964", Turkey: "90", Yemen: "967", Lebanon: "961", Egypt: "20", Oman: "968", Russia: "7", Saudi: "966", Australia: "61", Pakistan: "92", Germany: "49" };
 const fakePhone = (c: Case) => `+${CC[c.country] ?? "44"} 7${c.id.replace(/\D/g, "").padStart(4, "0")}0${(c.id.length % 9) + 1}21`;
@@ -82,8 +105,8 @@ async function score(cases: Case[], withModel: boolean) {
       let first: Row["first"] | null = null, inquiries = 0, replies = 0; const ids: string[] = [];
       let buyerId: string | null = null;
       for (const t of c.turns) {
-        if (t.from === "owner") { if (buyerId) await transactAsync(async (s) => { const b = s.buyers?.[buyerId!]; if (b) addOwnerMessage(s, b, t.text.slice(0, 4000)); }); continue; }   // your replies: logged, not read as buyer input
-        const r = await transactAsync((s) => logLeadMessage(s, phone, t.text.slice(0, 4000)));
+        if (t.from === "owner") { if (buyerId) await transactAsync(async (s) => { const b = s.buyers?.[buyerId!]; if (b) addOwnerMessage(s, b, t.text.slice(0, 4000), { t: t.t }); }); continue; }   // your replies: logged, not read as buyer input
+        const r = await transactAsync((s) => logLeadMessage(s, phone, t.text.slice(0, 4000), { at: t.t }));
         if ("buyer" in r && r.buyer) buyerId = r.buyer.id;
         if (r.kind === "inquiry") { inquiries++; ids.push(r.inquiry.id); } else if (r.kind === "reply") replies++;
         if (!first && r.kind === "inquiry") first = { product: r.inquiry.parsed.category, container: r.inquiry.parsed.container, kind: r.model?.kind ?? "inquiry", clarify: !!r.inquiry.clarify?.needed, lang: r.model?.lang };
@@ -97,6 +120,11 @@ async function score(cases: Case[], withModel: boolean) {
       const okC = tc.includes(container as never) || (container === null && tc.includes(null));
       const okK = (first?.kind ?? "inquiry") === c.truth.kind;
       const bb = buyerId ? load().buyers?.[buyerId] : undefined;
+      if (bb && c.turns.every((t) => t.t)) {                                       // timed conversations: urgency as of two hours after the last message
+        const { urgencyOf } = await import("../src/lib/leads/interest");
+        const at = Date.parse(c.turns.at(-1)!.t!) + 2 * 3600000, u = urgencyOf(bb, bb.interest?.level ?? "none", at);
+        console.log(`  ${c.id}: as of ${new Date(at).toISOString().slice(0, 16)}Z follow-up ${u.urgency}${u.due ? ` (due ${u.due})` : ""}: ${u.why}`);
+      }
       rows.push({ interestOk: c.truth.interest ? bb?.interest?.level === c.truth.interest : undefined, interest: bb?.interest?.level, interestWhy: bb?.interest?.reasons.join("; "), id: c.id, truth: c.truth, first: first ?? { product: null, container: null, kind: "none", clarify: false }, end: { products, container, inquiries, replies }, ok: { product: okP, container: okC, kind: okK } });
     }
   } finally {
@@ -134,6 +162,14 @@ async function main() {
     writeSet([...set.filter((c) => !ids.has(c.id)), ...add]);
     console.log(`Imported ${add.length} lead(s); ${readSet().length} in the encrypted set. Delete the plain text file now.`);
     for (const c of add) console.log(`  ${c.id}: ${c.turns.filter((t) => t.from === "buyer").length} buyer message(s), ${c.turns.filter((t) => t.from === "owner").length} reply(ies), ad ${c.ad ?? "-"}, truth ${JSON.stringify(c.truth)}`);
+    return;
+  }
+  if (cmd === "import-chat") {
+    if (!file || !fs.existsSync(file)) { console.error("Give the chat log file."); process.exit(1); }
+    const add = parseChatLog(fs.readFileSync(file, "utf8")), set = readSet(), old = new Map(set.map((c) => [c.id, c]));
+    for (const c of add) { const prev = old.get(c.id); if (prev) c.truth = prev.truth; }        // a fuller version of a known lead keeps its labels
+    writeSet([...set.filter((c) => !add.some((a) => a.id === c.id)), ...add]);
+    for (const c of add) console.log(`  ${c.id}: ${c.turns.filter((t) => t.from === "buyer").length} buyer / ${c.turns.filter((t) => t.from === "owner").length} reply, ${c.turns[0]?.t} to ${c.turns.at(-1)?.t}${old.has(c.id) ? " (replaced, labels kept)" : " (new, needs labels)"}`);
     return;
   }
   if (cmd === "set") {
