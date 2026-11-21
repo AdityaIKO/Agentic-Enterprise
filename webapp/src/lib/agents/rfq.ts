@@ -12,7 +12,7 @@ const PORTS: Record<string, { port: string; country: string }> = {
   "ambarlı": { port: "Ambarli", country: "Turkey" }, ambarli: { port: "Ambarli", country: "Turkey" }, sokhna: { port: "Sokhna", country: "Egypt" }, shuwaikh: { port: "Shuwaikh", country: "Kuwait" }, sohar: { port: "Sohar", country: "Oman" },
   "بيروت": { port: "Beirut", country: "Lebanon" }, "عدن": { port: "Aden", country: "Yemen" }, "العقبة": { port: "Aqaba", country: "Jordan" }, "ام قصر": { port: "Umm Qasr", country: "Iraq" }, "أم قصر": { port: "Umm Qasr", country: "Iraq" }, "اللاذقية": { port: "Latakia", country: "Syria" },
 };
-const COUNTRIES = ["Saudi Arabia", "Germany", "Netherlands", "Belgium", "South Korea", "Turkey", "Türkiye", "United Arab Emirates", "Japan", "UAE", "Korea", "KSA", "Iraq", "Syria", "Jordan", "Lebanon", "Yemen", "Kuwait", "Oman", "Egypt", "Greece", "Macedonia"];
+const COUNTRIES = ["Saudi Arabia", "Germany", "Netherlands", "Belgium", "South Korea", "Turkey", "Türkiye", "United Arab Emirates", "Japan", "UAE", "Korea", "KSA", "Iraq", "Syria", "Jordan", "Lebanon", "Yemen", "Kuwait", "Oman", "Egypt", "Greece", "Macedonia", "Uzbekistan", "Özbekistan", "Ozbekistan"];
 const AR_COUNTRY: Record<string, string> = { "العراق": "Iraq", "سوريا": "Syria", "الأردن": "Jordan", "الاردن": "Jordan", "لبنان": "Lebanon", "اليمن": "Yemen", "الكويت": "Kuwait", "مصر": "Egypt", "السعودية": "Saudi Arabia", "الإمارات": "United Arab Emirates", "تركيا": "Turkey" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
@@ -68,7 +68,7 @@ export function parseRfq(text: string): ParsedRfq {
   if (cont) p.container = cont[1] === "20" ? "20ft" : "40ft";
   if (qty) p.qtyT = parseFloat(qty[1].replace(",", "."));
   else if (kgs.length) p.qtyT = Math.max(...kgs) / 1000;                                   // "13,000 kg of 27 mm and 13,000 kg of 28 mm, total 26,000 kg": the total
-  const nCont = t.match(/(\d+)\s*(?:x|adet|×)?\s*(?:20|40)?\s*(?:'|ft|lık|lik|-foot)?\s*(?:fcl|containers?|konteyn[eı]r|conteyner|حاويات|حاوية)/i);
+  const nCont = t.match(/(\d+)\s*(?:x|adet|×)?\s*(?:20|40)?\s*(?:'|ft|lık|lik|-foot)?\s*(?:fcl|containers?|konteyn\p{L}*|conteyn\p{L}*|حاويات|حاوية)/iu);
   if (p.qtyT === null && nCont && p.container && parseInt(nCont[1], 10) <= 20) p.qtyT = parseInt(nCont[1], 10) * MOQ[p.container].max;
   if (p.qtyT === null && p.container) { p.qtyT = MOQ[p.container].max; p.warnings.push(`Quantity not stated; assuming one full ${p.container} (${p.qtyT} t).`); }
   if (p.qtyT !== null && !p.container) p.container = p.qtyT <= MOQ["20ft"].max ? "20ft" : "40ft";
@@ -77,7 +77,7 @@ export function parseRfq(text: string): ParsedRfq {
   if (inc) p.incoterm = inc[1].toUpperCase() as Incoterm;
 
   for (const k of Object.keys(PORTS)) if (low.includes(k)) { p.destination = PORTS[k].port; p.country = PORTS[k].country; break; }
-  if (!p.country) for (const c of COUNTRIES) if (low.includes(c.toLowerCase())) { p.country = c === "UAE" ? "United Arab Emirates" : c === "Korea" ? "South Korea" : c === "KSA" ? "Saudi Arabia" : c === "Türkiye" ? "Turkey" : c; break; }
+  if (!p.country) for (const c of COUNTRIES) if (low.includes(c.toLowerCase())) { p.country = c === "UAE" ? "United Arab Emirates" : c === "Korea" ? "South Korea" : c === "KSA" ? "Saudi Arabia" : c === "Türkiye" ? "Turkey" : /zbekistan/.test(c) ? "Uzbekistan" : c; break; }
   if (!p.country) for (const [ar, c] of Object.entries(AR_COUNTRY)) if (t.includes(ar)) { p.country = c; break; }
 
   const price = t.match(/\$?\s*(\d{3,4})(?:\.\d+)?\s*(?:usd|\$)?\s*(?:\/|per)\s*(?:mt|ton|tonne|t)\b/i) || t.match(/target(?: price)?[^\d]{0,15}\$?\s*(\d{3,4})/i);

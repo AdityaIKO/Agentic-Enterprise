@@ -31,7 +31,14 @@ const loose = (phrase: string) => new RegExp(words(phrase).map((w) => [...w].map
 export function readOpener(text: string, extra: Opener[] = []): { opener: Opener | null; rest: string } {
   const n = norm(text);
   const all = [...extra, ...DEFAULT_OPENERS];                           // the owner's own templates win over the defaults
-  const opener = all.find((o) => o.phrase.trim().length >= 6 && fuzzy(o.phrase).test(n)) ?? null;
+  let opener = all.find((o) => o.phrase.trim().length >= 6 && fuzzy(o.phrase).test(n)) ?? null;
+  // a preview cut off with "..." ("Merhaba! İthalatçıyım, hindistan c... istiyorum"): the words before the cut must run into the start of an opener
+  const cut = n.match(/^(.*?)(?:\.{3}|…)/u)?.[1];
+  if (!opener && cut) {
+    const frag = words(cut).join(" ");
+    opener = all.find((o) => { const ph = words(o.phrase).join(" "); for (let k = Math.min(frag.length, ph.length); k >= 10; k--) if (ph.startsWith(frag.slice(frag.length - k))) return true; return false; }) ?? null;
+    if (opener) return { opener, rest: text.replace(/^[\s\S]*?(?:\.{3}|…)\s*\p{L}*/u, " ").trim() };
+  }
   let rest = text;
   if (opener) {
     rest = rest.replace(loose(opener.phrase), " ");

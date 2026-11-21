@@ -12,7 +12,7 @@ import { clarityOf, questionsEnFor, type MessageRead } from "../leads/read";
 import { readOpener } from "../leads/openers";
 import { WORDS } from "./rfq";
 
-export async function intakeMessage(s: Store, text: string, channel: SourceInfo["channel"], from?: string, messageId?: string, phone?: { hash: string; enc: string }, read?: MessageRead): Promise<Inquiry> {
+export async function intakeMessage(s: Store, text: string, channel: SourceInfo["channel"], from?: string, messageId?: string, phone?: { hash: string; enc: string }, read?: MessageRead, at?: string): Promise<Inquiry> {
   const h = buyerHistory(s, parseRfq(text).buyerName);
   const byPhone = phone ? s.buyers?.[phoneBuyerId(phone.hash)] : undefined;           // a number we have seen before is a known buyer, whatever name they sign with
   if (byPhone) { h.known = true; h.orders = Math.max(h.orders, byPhone.counts.orders); }
@@ -37,7 +37,7 @@ export async function intakeMessage(s: Store, text: string, channel: SourceInfo[
     else if (op.opener.bbq) { r.rfq.bbqUnspecified = true; r.rfq.warnings.push("BBQ charcoal ad: ask whether coconut shell, hardwood lump or sawdust briquette."); }
   }
   const t = trustScore(src);
-  const inq: Inquiry = { id: uid("RFQ"), raw: text, createdAt: new Date().toISOString(), parsed: r.rfq, status: "new", source: { channel, from, messageId, ...(phone ? { phoneHash: phone.hash, phoneEnc: phone.enc } : {}) },
+  const inq: Inquiry = { id: uid("RFQ"), raw: text, createdAt: at ?? new Date().toISOString(), parsed: r.rfq, status: "new", source: { channel, from, messageId, ...(phone ? { phoneHash: phone.hash, phoneEnc: phone.enc } : {}) },
     ai: { usedModel: r.usedModel, filledByModel: r.filledByModel, conflicts: r.conflicts, flags: r.ownerFlags, trust: t.trust, trusted: t.usable },
     ...(op.opener ? { opener: { id: op.opener.id, label: op.opener.label, source: op.opener.source, ...(fromOpener ? { productFromOpener: true } : {}) } } : {}) };
   const c = clarityOf(r.rfq);

@@ -17,8 +17,8 @@ export type Interest = "none" | "low" | "medium" | "high" | "very high";
 export const INTEREST_ORDER: Interest[] = ["none", "low", "medium", "high", "very high"];
 export type Urgency = "now" | "today" | "soon" | "later" | "none";
 
-const DETAIL = /\b\d{2}\s*(?:x\s*\d{2}\s*(?:x\s*\d{2})?)?\s*mm\b|cube|küp|kup\b|hexa|altıgen|altigen|مكعب|سداسي|inner box|master box|iç kutu|ana koli|kutu|carton|كرتون|علبة|\bbags?\b|torba|grade|sınıf|kalite|platinum|premium|premiyum|medium|halaban|tamarind|demirhindi|\bab\b|\bbc\b|\bcd\b|بلاتين|بريميوم|جامبو|jumbo/iu;
-const TECH = /\bash\b|kül|رماد|fixed carbon|sabit karbon|كربون|moisture|\bnem\b|رطوبة|kcal|kalori|burn(?:ing)? time|yanma süresi|مدة الاحتراق|lab(?:oratory)? (?:test|report)|analiz raporu|certificate of analysis|\bcoa\b|\bmsds\b|\d{2}\s*mm|\d+\s*[x×]\s*\d+\s*[x×]\s*\d+/iu;
+const DETAIL = /\b\d{2}\s*(?:x\s*\d{2}\s*(?:x\s*\d{2})?)?\s*(?:mm|milim\p{L}*|ملم|مم)(?=$|[^\p{L}])|cube|küp|kup\b|hexa|altıgen|altigen|مكعب|سداسي|inner box|master box|iç kutu|ana koli|kutu|carton|كرتون|علبة|\bbags?\b|torba|grade|sınıf|kalite|platinum|premium|premiyum|medium|halaban|tamarind|demirhindi|\bab\b|\bbc\b|\bcd\b|بلاتين|بريميوم|جامبو|jumbo/iu;
+const TECH = /\bash\b|kül|رماد|fixed carbon|sabit karbon|كربون|moisture|\bnem\b|رطوبة|kcal|kalori|burn(?:ing)? time|yanma süresi|مدة الاحتراق|lab(?:oratory)? (?:test|report)|analiz raporu|certificate of analysis|\bcoa\b|\bmsds\b|\d{2}\s*(?:mm|milim)|kararma|darken|white ash|beyaz kül|smoke|duman|دخان|\d+\s*[x×]\s*\d+\s*[x×]\s*\d+/iu;
 
 /** The buyer's inquiries, newest last. */
 export function inquiriesOf(s: Store, b: BuyerProfile): Inquiry[] {
@@ -35,7 +35,8 @@ export function interestOf(s: Store, b: BuyerProfile): { level: Interest; reason
   const port = inqs.some((i) => i.parsed.country || i.parsed.destination || i.parsed.incoterm);
   const detail = DETAIL.test(text), tech = TECH.test(text), asksPrice = sig.has("price") || sig.has("too_expensive");
   const at = (id: string) => (b.signals ?? []).find((g) => g.id === id)?.t ?? "";
-  const priceOpen = sig.has("too_expensive") && !["sample", "payment", "confirm", "proforma"].some((id) => at(id) > at("too_expensive"));
+  const objection = [at("too_expensive"), at("lowball")].sort().at(-1) ?? "";
+  const priceOpen = (sig.has("too_expensive") || sig.has("lowball")) && !["sample", "payment", "confirm", "proforma"].some((id) => at(id) > objection);
   if (sig.has("stop") || dealOf(b).stage === "lost") return { level: "none", reasons: [sig.has("stop") ? "asked not to be contacted" : "said no or found another supplier"] };
   if (stated) why.push("names a product"); else if (fromAd) why.push("product from the ad they tapped");
   if (volume) why.push("gives a volume or container");
@@ -44,6 +45,9 @@ export function interestOf(s: Store, b: BuyerProfile): { level: Interest; reason
   if (tech) why.push("gives technical requirements");
   if (asksPrice && !priceOpen) why.push("asks for prices");
   for (const id of ["sample", "payment", "timing", "proforma", "confirm"]) if (sig.has(id)) why.push({ sample: "asks for a sample", payment: "talks payment terms", timing: "asks lead time or shipping", proforma: "asks for a proforma or bank details", confirm: "confirms the order" }[id]!);
+  if (sig.has("lowball")) why.push("claims a lower price elsewhere, no proof yet");
+  if (sig.has("quality")) why.push("asks about quality (ash, burn, grades)");
+  if (sig.has("trust")) why.push("checks who you are");
   if (priceOpen) why.push("price objection not resolved");
   const paused = dealOf(b).stage === "paused"; if (paused) why.push("said not now / later");
 
@@ -74,11 +78,15 @@ export function urgencyOf(b: BuyerProfile, level: Interest, now = Date.now()): {
     return { urgency: "today", why: h >= 24 ? `buyer waiting ${Math.round(h / 24)} day(s)` : "buyer wrote; answer today" };
   }
   let ownInRow = 0; for (const m of [...(b.thread ?? [])].reverse()) { if (m.from !== "owner") break; ownInRow++; }
+  const sg = (id: string) => (b.signals ?? []).find((g) => g.id === id)?.t ?? "";
+  if (sg("lowball") && !["sample", "payment", "confirm", "proforma"].some((id) => sg(id) > sg("lowball")))
+    return { urgency: "none", why: "he claims a lower price elsewhere: wait for a realistic target and proof (origin, ash, size, photo); do not chase or cut the price unasked" };
   if (ownInRow >= 3) return { urgency: "none", why: `${ownInRow} messages from you without an answer; wait for the buyer` };
   if (level === "none" && ownInRow >= 2) return { urgency: "none", why: "one follow-up already sent to a cold lead; wait for the buyer" };
-  const wait = WAIT_DAYS[level] * 24, due = new Date(Date.parse(last.t) + wait * 3600000).toISOString().slice(0, 10);
-  if (h >= wait) return { urgency: level === "very high" || level === "high" ? "now" : "today", why: `no answer for ${Math.round(h / 24)} day(s) after your message; follow up (${level} interest)`, due };
-  return { urgency: h >= wait - 24 ? "soon" : "later", why: `waiting for the buyer; follow up on ${due} if no answer`, due };
+  const saidWillReply = (b.signals ?? []).some((g) => g.id === "will_reply" && (b.thread ?? []).filter((m) => m.from === "buyer").slice(-1).some((m) => m.t === g.t));
+  const wait = Math.max(WAIT_DAYS[level], saidWillReply ? 2 : 0) * 24, due = new Date(Date.parse(last.t) + wait * 3600000).toISOString().slice(0, 10);
+  if (h >= wait) return { urgency: level === "very high" || level === "high" ? "now" : "today", why: `no answer for ${Math.round(h / 24)} day(s) after your message; follow up (${level} interest)${ownInRow === 1 ? ", casually first (e.g. ask whether he already has a supplier in Indonesia)" : ""}`, due };
+  return { urgency: h >= wait - 24 ? "soon" : "later", why: `${saidWillReply ? "buyer said he will get back to you" : "waiting for the buyer"}; follow up on ${due} if no answer${ownInRow === 1 && !saidWillReply ? " (start casual, e.g. ask whether he already has a supplier in Indonesia)" : ""}`, due };
 }
 
 export const URGENCY_RANK: Record<Urgency, number> = { now: 0, today: 1, soon: 2, later: 3, none: 4 };

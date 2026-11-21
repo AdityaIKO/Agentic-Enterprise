@@ -33,14 +33,14 @@ const isDup = (s: Store, b: BuyerProfile | undefined, id: string) => s.inquiries
 const check = (text: string) => { const body = (text ?? "").trim(); return body.length < 2 ? "Send the buyer's message too." : body.length > 4000 ? "That message is too long (4,000 characters at most). Send the part that matters." : null; };
 
 const modelOf = (m: MessageRead) => (m.usedModel ? { lang: m.lang, english: m.english, signalIds: m.signalIds } : undefined);
-function asReply(s: Store, existing: BuyerProfile | undefined, body: string, messageId: string, masked: string, o: { channel: string; force?: "inquiry" | "reply"; model: MessageRead }) {
+function asReply(s: Store, existing: BuyerProfile | undefined, body: string, messageId: string, masked: string, o: { channel: string; force?: "inquiry" | "reply"; model: MessageRead; at?: string }) {
   if (o.force === "inquiry" && existing) {                               // the owner says this "reply" is really an inquiry
     existing.timeline = existing.timeline.filter((x) => !(x.type === "reply" && x.ref === messageId));
     if (existing.thread) existing.thread = existing.thread.filter((m) => m.ref !== messageId);
   }
   const reply = o.force ? o.force === "reply" && !!existing : !!existing && !asksForGoods(body) && o.model.kind !== "inquiry";   // the rules see no goods and the reader model (if any) does not call it an inquiry
   if (!reply || !existing) return null;
-  const t = new Date().toISOString();
+  const t = o.at ?? new Date().toISOString();
   existing.timeline.push({ t, type: "reply", ref: messageId, note: `buyer wrote: ${body.replace(/\s+/g, " ").slice(0, 160)}${body.length > 160 ? "..." : ""}` });
   if (existing.timeline.length > 100) existing.timeline.shift();
   existing.lastSeen = t;
@@ -49,7 +49,7 @@ function asReply(s: Store, existing: BuyerProfile | undefined, body: string, mes
   return { kind: "reply" as const, buyer: existing, masked, messageId, read, text: body, model: o.model };
 }
 
-export async function logLeadMessage(s: Store, phoneRaw: string, text: string, opts: { channel?: "whatsapp" | "email" | "web-form" | "unknown"; force?: "inquiry" | "reply" } = {}): Promise<LeadResult> {
+export async function logLeadMessage(s: Store, phoneRaw: string, text: string, opts: { channel?: "whatsapp" | "email" | "web-form" | "unknown"; force?: "inquiry" | "reply"; at?: string } = {}): Promise<LeadResult> {
   const ph = normalisePhone(phoneRaw); if (!ph.ok) return { kind: "error", error: ph.error };
   const bad = check(text); if (bad) return { kind: "error", error: bad }; const body = text.trim();
   if (!s.buyers || !Object.keys(s.buyers).length) rebuildBuyers(s);       // first buyer message: build profiles from order history first, so known buyers are found
@@ -64,8 +64,8 @@ export async function logLeadMessage(s: Store, phoneRaw: string, text: string, o
   const channel = opts.channel ?? "whatsapp";
   if (existing) { existing.phone ??= sealed; existing.country ??= countryOf(ph.digits); }
   const model = await readBuyerMessage(body, { opener: readOpener(body, s.settings.openers).opener?.label });
-  const r = asReply(s, existing, body, messageId, sealed.masked, { channel, force: opts.force, model }); if (r) return r;
-  const inquiry = await intakeMessage(s, body, channel, sealed.masked, messageId, { hash: sealed.hash, enc: sealed.enc }, model);
+  const r = asReply(s, existing, body, messageId, sealed.masked, { channel, force: opts.force, model, at: opts.at }); if (r) return r;
+  const inquiry = await intakeMessage(s, body, channel, sealed.masked, messageId, { hash: sealed.hash, enc: sealed.enc }, model, opts.at);
   const buyer = buyers(s)[id]; buyer.country ??= countryOf(ph.digits);
   const read = addBuyerMessage(s, buyer, body, { ref: messageId, channel, t: inquiry.createdAt, model: modelOf(model) });
   if (matchedByName) audit(s, "Customer memory", "buyer.number_added", `${matchedByName}: matched by name, WhatsApp ${sealed.masked} added`);
@@ -73,15 +73,15 @@ export async function logLeadMessage(s: Store, phoneRaw: string, text: string, o
 }
 
 /** A later message from a buyer named by code (B-005). Same routing; an inquiry keeps the buyer's sealed number so it lands on the same profile. */
-export async function logKnownBuyerMessage(s: Store, code: string, text: string, opts: { channel?: "whatsapp" | "email" | "web-form" | "unknown"; force?: "inquiry" | "reply" } = {}): Promise<LeadResult> {
+export async function logKnownBuyerMessage(s: Store, code: string, text: string, opts: { channel?: "whatsapp" | "email" | "web-form" | "unknown"; force?: "inquiry" | "reply"; at?: string } = {}): Promise<LeadResult> {
   const b = findByCode(s, code); if (!b) return { kind: "error", error: `No buyer ${code}. The first message from a buyer needs their number: /lead +961 ...` };
   const bad = check(text); if (bad) return { kind: "error", error: bad }; const body = text.trim();
   const masked = b.phone?.masked ?? b.contact ?? "no number", messageId = messageIdFor(b.phone?.hash ?? b.id, body), channel = opts.channel ?? "whatsapp";
   if (isDup(s, b, messageId) && opts.force !== "inquiry") return { kind: "duplicate", buyer: b, masked };
   const force = opts.force ?? (b.phone ? undefined : "reply");            // without a number an inquiry could not be tied back to this profile, so it is logged as a reply
   const model = await readBuyerMessage(body, { opener: readOpener(body, s.settings.openers).opener?.label });
-  const r = asReply(s, b, body, messageId, masked, { channel, force, model }); if (r) return r;
-  const inquiry = await intakeMessage(s, body, channel, masked, messageId, { hash: b.phone!.hash, enc: b.phone!.enc }, model);
+  const r = asReply(s, b, body, messageId, masked, { channel, force, model, at: opts.at }); if (r) return r;
+  const inquiry = await intakeMessage(s, body, channel, masked, messageId, { hash: b.phone!.hash, enc: b.phone!.enc }, model, opts.at);
   const buyer = buyers(s)[b.id] ?? b;
   const read = addBuyerMessage(s, buyer, body, { ref: messageId, channel, t: inquiry.createdAt, model: modelOf(model) });
   return { kind: "inquiry", inquiry, buyer, isNew: false, masked, read, text: body, model };
