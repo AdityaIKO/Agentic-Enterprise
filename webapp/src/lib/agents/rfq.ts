@@ -7,40 +7,69 @@ const PORTS: Record<string, { port: string; country: string }> = {
   mersin: { port: "Mersin", country: "Turkey" }, istanbul: { port: "Istanbul", country: "Turkey" }, izmir: { port: "Izmir", country: "Turkey" },
   "jebel ali": { port: "Jebel Ali", country: "United Arab Emirates" }, dubai: { port: "Jebel Ali", country: "United Arab Emirates" },
   yokohama: { port: "Yokohama", country: "Japan" }, tokyo: { port: "Tokyo", country: "Japan" },
+  "umm qasr": { port: "Umm Qasr", country: "Iraq" }, basra: { port: "Umm Qasr", country: "Iraq" }, latakia: { port: "Latakia", country: "Syria" }, aqaba: { port: "Aqaba", country: "Jordan" },
+  beirut: { port: "Beirut", country: "Lebanon" }, bierut: { port: "Beirut", country: "Lebanon" }, aden: { port: "Aden", country: "Yemen" }, thessaloniki: { port: "Thessaloniki", country: "Greece" },
+  "ambarlı": { port: "Ambarli", country: "Turkey" }, ambarli: { port: "Ambarli", country: "Turkey" }, sokhna: { port: "Sokhna", country: "Egypt" }, shuwaikh: { port: "Shuwaikh", country: "Kuwait" }, sohar: { port: "Sohar", country: "Oman" },
+  "بيروت": { port: "Beirut", country: "Lebanon" }, "عدن": { port: "Aden", country: "Yemen" }, "العقبة": { port: "Aqaba", country: "Jordan" }, "ام قصر": { port: "Umm Qasr", country: "Iraq" }, "أم قصر": { port: "Umm Qasr", country: "Iraq" }, "اللاذقية": { port: "Latakia", country: "Syria" },
 };
-const COUNTRIES = ["Saudi Arabia", "Germany", "Netherlands", "Belgium", "South Korea", "Turkey", "United Arab Emirates", "Japan", "UAE", "Korea", "KSA"];
+const COUNTRIES = ["Saudi Arabia", "Germany", "Netherlands", "Belgium", "South Korea", "Turkey", "Türkiye", "United Arab Emirates", "Japan", "UAE", "Korea", "KSA", "Iraq", "Syria", "Jordan", "Lebanon", "Yemen", "Kuwait", "Oman", "Egypt", "Greece", "Macedonia"];
+const AR_COUNTRY: Record<string, string> = { "العراق": "Iraq", "سوريا": "Syria", "الأردن": "Jordan", "الاردن": "Jordan", "لبنان": "Lebanon", "اليمن": "Yemen", "الكويت": "Kuwait", "مصر": "Egypt", "السعودية": "Saudi Arabia", "الإمارات": "United Arab Emirates", "تركيا": "Turkey" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 export const MOQ = { "20ft": { min: 12, max: 17 }, "40ft": { min: 25, max: 27 } } as const;   // krakacoal.com
 
-// Grade keywords (your price sheet). Order matters: the first match wins.
+// Grade keywords (your price sheet). Hardwood and sawdust names come first: "premium tamarind" is hardwood, not coconut Premium.
 const GRADES: [RegExp, string, Category][] = [
-  [/platinum/i, "coco-platinum", "coconut"], [/premium/i, "coco-premium", "coconut"], [/\bmedium\b/i, "coco-medium", "coconut"],
+  [/halaban/i, "hard-halaban", "hardwood"], [/tamarind|\basam\b|demirhindi/i, "hard-tamarind", "hardwood"], [/(std\.?|standard)\s*mix(ed)?|mixed hardwood|karışık sert/i, "hard-mixed", "hardwood"],
   [/(grade\s*ab|\bab\s*grade|\bab\b)/i, "saw-ab", "sawdust"], [/(grade\s*bc|\bbc\s*grade|\bbc\b)/i, "saw-bc", "sawdust"], [/(grade\s*cd|\bcd\s*grade|\bcd\b)/i, "saw-cd", "sawdust"],
-  [/halaban/i, "hard-halaban", "hardwood"], [/tamarind|asam/i, "hard-tamarind", "hardwood"], [/(std\.?|standard)\s*mixed|mixed hardwood/i, "hard-mixed", "hardwood"],
+  [/platinum|بلاتين/i, "coco-platinum", "coconut"], [/premium|premiyum|بريميوم/i, "coco-premium", "coconut"], [/\bmedium\b|ميديوم|ميديام/i, "coco-medium", "coconut"],
 ];
+// Product words in the languages buyers write in. Matching is by substring on lower-case text, so Arabic and Turkish suffixes still match.
+const WORDS: Record<"shisha" | "coconut" | "bbq" | "hardwood" | "sawdust", RegExp> = {
+  shisha: /shisha|hookah|narghile|nargile|nargila|شيش|نرجيل|أرجيل|ارجيل|кальян/i,
+  coconut: /coconut|kelapa|batok|hindistan ?cevizi|جوز الهند|кокос/i,
+  bbq: /\bbbq\b|barbe(c|q)ue|barbekü|mangal|grill|شواء|شوي|منقل|şömine|fireplace/i,
+  hardwood: /hardwood|\blump\b|kayu keras|sert ağaç|sert agac|sert odun|parça kömür|خشب صلب|الخشب الصلب|mangrove|acacia/i,
+  sawdust: /sawdust|briquet|briket|biriket|piriket|talaş|talas\b|serbuk|نشارة/i,
+};
+const toAscii = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
 
 export function parseRfq(text: string): ParsedRfq {
-  const t = text.replace(/\s+/g, " ");
+  const t = toAscii(text).replace(/\s+/g, " ");
   const low = t.toLowerCase();
   const p: ParsedRfq = { category: null, productId: null, gradeText: null, qtyT: null, container: null, incoterm: null, destination: null, country: null, targetPriceUsdT: null, packaging: null, deadline: null, buyerName: null, missing: [], warnings: [] };
 
-  for (const [re, id, cat] of GRADES) { const m = t.match(re); if (m) { p.productId = id; p.category = cat; p.gradeText = m[0]; break; } }
-  if (!p.category) {
-    if (/shisha|hookah|coconut|batok|narghile|nargile/.test(low)) p.category = "coconut";
-    else if (/sawdust|briquet|briket/.test(low)) p.category = "sawdust";
-    else if (/hardwood|kayu|mangrove|acacia|teak|bbq|lump|restaurant/.test(low)) p.category = "hardwood";
-  }
-  if (p.category && !p.productId) p.warnings.push(`Grade not stated for ${p.category} charcoal: ask which grade (see Products), or offer the most-ordered one.`);
+  // product: words first (which product), then the grade within it
+  // a product named only to rule it out ("we do not work with coconut shells", "no hardwood") does not count
+  const NEG = /\b(?:not|no|don't|dont|never|without|except|istemiyoruz|değil|bukan|tidak)\b(?:\s+\S+){0,3}\s*$/i;
+  const w = (k: keyof typeof WORDS) => { const re = new RegExp(WORDS[k].source, "giu"); for (const m of t.matchAll(re)) if (!NEG.test(t.slice(Math.max(0, m.index! - 40), m.index))) return true; return false; };
+  const found: Category[] = [];
+  if (w("shisha")) found.push("coconut");
+  if (w("coconut") && w("bbq") && !w("shisha")) found.push("bbq-coconut");
+  else if (w("coconut") && !w("shisha")) found.push("coconut");                       // coconut charcoal with no BBQ word: shisha, the common case
+  if (w("hardwood")) found.push("hardwood");
+  if (w("sawdust")) found.push("sawdust");
+  for (const [re, id, cat] of GRADES) { const m = t.match(re); if (m && (!found.length || found.includes(cat) || (cat === "coconut" && found.includes("bbq-coconut")))) {
+    const c = cat === "coconut" && found.includes("bbq-coconut") ? "bbq-coconut" : cat;
+    p.productId = c === "bbq-coconut" ? "bbq-coco-premium" : id; if (!found.includes(c)) found.push(c); p.gradeText = m[0]; break; } }
+  if (!found.length && /\b(restaurant|kayu)\b/i.test(t)) found.push("hardwood");
+  if (/all (?:your )?products|all (?:types|kinds) of (?:your )?charcoal|tüm (?:ürünler|çeşitler|kömür)|her ?çeşit|جميع (?:الأنواع|المنتجات)|كل (?:الأنواع|المنتجات)|semua produk/iu.test(t))
+    for (const c of ["coconut", "bbq-coconut", "hardwood", "sawdust"] as Category[]) if (!found.includes(c)) found.push(c);   // "a quote for all your products"
+  p.category = found[0] ?? null;
+  if (found.length > 1) p.otherCategories = [...new Set(found.slice(1))].filter((c) => c !== p.category);
+  if (!p.category && w("bbq")) { p.bbqUnspecified = true; p.warnings.push("BBQ charcoal without the product: ask whether coconut shell, hardwood lump or sawdust briquette."); }
+  if (p.productId && !s_has(p.productId, p.category)) p.productId = null;
+  if (p.category && !p.productId) p.warnings.push(`Grade not stated for ${CATEGORY_LABEL[p.category].toLowerCase()}: ask which grade (see Products), or offer the most-ordered one.`);
+  if (p.otherCategories?.length) p.warnings.push(`Also asked about: ${p.otherCategories.map((c) => CATEGORY_LABEL[c].toLowerCase()).join(", ")}. One product per container.`);
 
-  const qty = t.match(/(\d{1,3}(?:[.,]\d+)?)\s*(mt|metric tons?|tonnes?|tons?|t)\b/i);
-  const kg = t.match(/(\d{3,6})\s*kgs?\b/i);
-  const cont = t.match(/(20|40)\s*(?:'|ft|foot|feet|hc|gp)/i);
+  const qty = t.match(/(\d{1,3}(?:[.,]\d+)?)\s*(mt|metric tons?|tonnes?|tons?|t|طن)(?=$|[^\p{L}])/iu);
+  const kgs = [...t.matchAll(/(\d{1,3}(?:[.,]\d{3})+|\d{3,6})\s*(?:kgs?|kğ|كغ|كيلو)(?=$|[^\p{L}])/giu)].map((m) => parseInt(m[1].replace(/[.,]/g, ""), 10)).filter((n) => n >= 1000);
+  const cont = t.match(/(20|40)\s*(?:'|’|-?\s*(?:ft|foot|feet|fit|fitlik|hc|hq|gp|lık|lik|luk|lük)|\s*قدم)/i) ?? (/عشرين\s*قدم/.test(t) ? ["", "20"] : /(أربعين|اربعين)\s*قدم/.test(t) ? ["", "40"] : null);
   if (cont) p.container = cont[1] === "20" ? "20ft" : "40ft";
   if (qty) p.qtyT = parseFloat(qty[1].replace(",", "."));
-  else if (kg) p.qtyT = parseInt(kg[1], 10) / 1000;
-  const nCont = t.match(/(\d+)\s*x?\s*(?:fcl|container)/i);
-  if (p.qtyT === null && nCont && p.container) p.qtyT = parseInt(nCont[1], 10) * MOQ[p.container].max;
+  else if (kgs.length) p.qtyT = Math.max(...kgs) / 1000;                                   // "13,000 kg of 27 mm and 13,000 kg of 28 mm, total 26,000 kg": the total
+  const nCont = t.match(/(\d+)\s*(?:x|adet|×)?\s*(?:20|40)?\s*(?:'|ft|lık|lik|-foot)?\s*(?:fcl|containers?|konteyn[eı]r|conteyner|حاويات|حاوية)/i);
+  if (p.qtyT === null && nCont && p.container && parseInt(nCont[1], 10) <= 20) p.qtyT = parseInt(nCont[1], 10) * MOQ[p.container].max;
   if (p.qtyT === null && p.container) { p.qtyT = MOQ[p.container].max; p.warnings.push(`Quantity not stated; assuming one full ${p.container} (${p.qtyT} t).`); }
   if (p.qtyT !== null && !p.container) p.container = p.qtyT <= MOQ["20ft"].max ? "20ft" : "40ft";
 
@@ -48,7 +77,8 @@ export function parseRfq(text: string): ParsedRfq {
   if (inc) p.incoterm = inc[1].toUpperCase() as Incoterm;
 
   for (const k of Object.keys(PORTS)) if (low.includes(k)) { p.destination = PORTS[k].port; p.country = PORTS[k].country; break; }
-  if (!p.country) for (const c of COUNTRIES) if (low.includes(c.toLowerCase())) { p.country = c === "UAE" ? "United Arab Emirates" : c === "Korea" ? "South Korea" : c === "KSA" ? "Saudi Arabia" : c; break; }
+  if (!p.country) for (const c of COUNTRIES) if (low.includes(c.toLowerCase())) { p.country = c === "UAE" ? "United Arab Emirates" : c === "Korea" ? "South Korea" : c === "KSA" ? "Saudi Arabia" : c === "Türkiye" ? "Turkey" : c; break; }
+  if (!p.country) for (const [ar, c] of Object.entries(AR_COUNTRY)) if (t.includes(ar)) { p.country = c; break; }
 
   const price = t.match(/\$?\s*(\d{3,4})(?:\.\d+)?\s*(?:usd|\$)?\s*(?:\/|per)\s*(?:mt|ton|tonne|t)\b/i) || t.match(/target(?: price)?[^\d]{0,15}\$?\s*(\d{3,4})/i);
   if (price) p.targetPriceUsdT = parseInt(price[1], 10);
@@ -87,4 +117,5 @@ export function parseRfq(text: string): ParsedRfq {
   return p;
 }
 
-export const CATEGORY_LABEL: Record<Category, string> = { coconut: "Coconut shisha charcoal", sawdust: "Sawdust charcoal", hardwood: "Hardwood charcoal" };
+const s_has = (id: string, cat: Category | null) => !cat || id.startsWith({ coconut: "coco-", "bbq-coconut": "bbq-", sawdust: "saw-", hardwood: "hard-" }[cat]);
+export const CATEGORY_LABEL: Record<Category, string> = { coconut: "Coconut shisha charcoal", "bbq-coconut": "Coconut shell BBQ charcoal", sawdust: "Sawdust charcoal", hardwood: "Hardwood charcoal" };

@@ -7,6 +7,9 @@ export const STORE_VERSION = 4;
 // LIST prices = buyer offers (USD/MT, FOB Central Java, freight excluded). SUPPLIER prices = what you pay (USD/MT). Replace them with your own on the Products page.
 const IDR = 17500;
 
+/** Coconut shell BBQ charcoal: 10 kg master box only. Illustrative price, like the rest of the demo data. Added to older data files on load. */
+export const BBQ_COCONUT: Product = { id: "bbq-coco-premium", category: "bbq-coconut", name: "Coconut shell BBQ: Premium", spec: "6,500-6,800 kcal/kg, ash 6-10%, burn 4-6 h, little odor", packing: "10 kg master box (no inner box)", listPriceUsdT: 376, supplierId: "S-COCO", supplierPriceUsdT: 330 };
+
 export function seedStore(): Store {
   const today = new Date().toISOString().slice(0, 10);
   const d = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
@@ -24,6 +27,7 @@ export function seedStore(): Store {
     { id: "saw-ab", category: "sawdust", name: "Sawdust charcoal: Grade AB", spec: "Up to 30 cm, A+B mix, longest burn", packing: "10-30 kg master box", listPriceUsdT: 604, supplierId: "S-SAW", supplierPriceUsdT: 554 },
     { id: "saw-bc", category: "sawdust", name: "Sawdust charcoal: Grade BC", spec: "Up to 20 cm, B+C mix, shorter burn", packing: "10-30 kg master box", listPriceUsdT: 561, supplierId: "S-SAW", supplierPriceUsdT: 511 },
     { id: "saw-cd", category: "sawdust", name: "Sawdust charcoal: Grade CD", spec: "Up to 10 cm, C+D mix, shortest burn", packing: "10-30 kg master box", listPriceUsdT: 533, supplierId: "S-SAW", supplierPriceUsdT: 483 },
+    BBQ_COCONUT,
     { id: "hard-halaban", category: "hardwood", name: "Hardwood: Halaban", spec: "5-10 cm pieces, 6,800-7,700 kcal/kg, 5-8 h burn", packing: "10-20 kg bag", listPriceUsdT: 291, supplierId: "S-HARD", backupSupplierId: "S-HARD2", supplierPriceUsdT: 227 },
     { id: "hard-tamarind", category: "hardwood", name: "Hardwood: Tamarind", spec: "5-10 cm pieces, 6,500-7,500 kcal/kg, 5-7 h burn", packing: "10-20 kg bag", listPriceUsdT: 249, supplierId: "S-HARD", backupSupplierId: "S-HARD2", supplierPriceUsdT: 162 },
     { id: "hard-mixed", category: "hardwood", name: "Hardwood: Std. Mixed", spec: "5 cm pieces, 5,000-6,500 kcal/kg, 3-6 h burn", packing: "10-20 kg bag", listPriceUsdT: 213, supplierId: "S-HARD", backupSupplierId: "S-HARD2", supplierPriceUsdT: 130 },

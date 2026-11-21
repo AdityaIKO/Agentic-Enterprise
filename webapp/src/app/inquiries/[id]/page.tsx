@@ -9,7 +9,7 @@ import { ClarifyBox } from "@/components/Clarify";
 
 export const dynamic = "force-dynamic";
 
-const DEFAULT_GRADE = { coconut: "coco-premium", sawdust: "saw-bc", hardwood: "hard-tamarind" } as const;
+const DEFAULT_GRADE = { coconut: "coco-premium", "bbq-coconut": "bbq-coco-premium", sawdust: "saw-bc", hardwood: "hard-tamarind" } as const;
 
 export default async function Inquiry({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

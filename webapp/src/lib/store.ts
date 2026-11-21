@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import type { Store, Proposal, AuditEntry } from "./types";
-import { seedStore, STORE_VERSION } from "./seed";
+import { seedStore, STORE_VERSION, BBQ_COCONUT } from "./seed";
 import { tierOf, PolicyViolation } from "./tiers";
 
 // File-backed JSON store: simple, deployable on any host with a persistent volume (Docker, VPS, Railway, Fly).
@@ -20,6 +20,7 @@ export function load(): Store {
   try {
     const st = stamp(); cache = JSON.parse(fs.readFileSync(FILE, "utf8")) as Store; cacheStamp = st;
     if (cache.version !== STORE_VERSION) throw new Error("old data format");
+    if (!cache.products.some((x) => x.category === "bbq-coconut")) cache.products.push({ ...BBQ_COCONUT });   // older data files: add the BBQ coconut product
   } catch {
     cache = seedStore();
     save(cache, { force: true });

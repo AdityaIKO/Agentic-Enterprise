@@ -4,7 +4,7 @@ import { clarifyInquiry } from "@/lib/agents/intake";
 import type { Category } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-const CATS: Category[] = ["coconut", "sawdust", "hardwood"];
+const CATS: Category[] = ["coconut", "bbq-coconut", "sawdust", "hardwood"];
 
 /** The owner fills in product, quantity or container for an inquiry labelled "Needs clarification". */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {

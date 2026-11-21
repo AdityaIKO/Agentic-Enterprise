@@ -1,6 +1,6 @@
 export type Incoterm = "FOB" | "CFR" | "CIF";
 
-export type Category = "coconut" | "sawdust" | "hardwood";
+export type Category = "coconut" | "bbq-coconut" | "sawdust" | "hardwood";   // coconut = coconut shisha; bbq-coconut = coconut shell BBQ
 
 /** A supplier fills whole containers on its own (you have one or two per product line). */
 export interface Supplier {
@@ -38,6 +38,8 @@ export interface Product {
 
 export interface ParsedRfq {
   category: Category | null;
+  otherCategories?: Category[];     // more products asked in the same message ("hardwood and shisha")
+  bbqUnspecified?: boolean;         // "BBQ / mangal charcoal" without saying coconut shell, hardwood or sawdust
   productId: string | null;
   gradeText: string | null;
   qtyT: number | null;
@@ -61,7 +63,8 @@ export interface Inquiry {
   status: "new" | "quoted" | "won" | "lost";
   source?: { channel: string; from?: string; messageId?: string; phoneHash?: string; phoneEnc?: string };   // from is masked; phoneEnc is sealed (see contacts.ts)
   ai?: { usedModel: boolean; filledByModel: string[]; conflicts: string[]; flags: string[]; trust: number; trusted: boolean };
-  read?: { lang?: string; english?: string; byModel: boolean };              // the reader model's language and English translation (leads/read.ts)
+  read?: { lang?: string; english?: string; byModel: boolean };
+  opener?: { id: string; label: string; source: string; productFromOpener?: boolean };   // the pre-filled ad or form text this lead started with (leads/openers.ts)              // the reader model's language and English translation (leads/read.ts)
   clarify?: { needed: boolean; missing: string[]; questions: string[]; questionsEn: string[]; lang?: string; fixedBy?: string };   // "Needs clarification": no quote until product and quantity are known
 }
 
@@ -123,7 +126,8 @@ export interface Settings {
   routines?: Partial<Record<string, { on: boolean; time: string }>>;   // daily routine schedule (see lib/routines.ts); missing entries use the defaults
   content?: import("./content/types").ContentSettings;                  // content studio schedule, platforms, languages, seasons (see lib/content/plan.ts)
   leadsBot?: import("./telegram-core").BotSlot;                         // the Leads Telegram bot: paired chat, one-time pairing code, polling offset
-  aiPausedUntil?: string;                                               // the model is paused (owner-approved Division 7 repair); calls fall back to rules
+  aiPausedUntil?: string;
+  openers?: import("./leads/openers").Opener[];                          // the owner's own pre-filled ad and form openers (Settings)                                               // the model is paused (owner-approved Division 7 repair); calls fall back to rules
   opsBot?: import("./ops/bot").OpsSlot;                                 // the Operations Telegram bot: paired chat, mute, what was already sent
   contactPasskey?: import("./contacts").Passkey;                         // shows full buyer phone numbers on the Customers page (scrypt hash only)
 }
@@ -182,6 +186,7 @@ export interface BuyerProfile {
   id: string; code?: string; hotNoticedOn?: string; name: string; channels: string[]; contact?: string; languages: string[]; firstSeen: string; lastSeen: string;
   stage: "new" | "engaged" | "quoted" | "won" | "lost" | "repeat";
   intent: { level: "hot" | "warm" | "cold"; score: number; reasons: string[] };
+  interest?: { level: import("./leads/interest").Interest; reasons: string[] };   // five-level buying interest from the conversation (leads/interest.ts)
   interests: { categories: Record<string, number>; products: Record<string, number>; qtyT: number[]; destinations: Record<string, number>; incoterms: Record<string, number>; packaging: Record<string, number>; targetVsListPct: number[] };
   counts: { inquiries: number; quotes: number; orders: number; won: number; lost: number };
   flags: string[]; trust: number | null;

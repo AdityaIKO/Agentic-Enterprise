@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-const CHOICES = [{ v: "coconut", l: "Coconut shisha" }, { v: "sawdust", l: "Sawdust" }, { v: "hardwood", l: "Hardwood" }];
+const CHOICES = [{ v: "coconut", l: "Coconut shisha" }, { v: "bbq-coconut", l: "Coconut BBQ" }, { v: "hardwood", l: "Hardwood" }, { v: "sawdust", l: "Sawdust" }];
 
 /** "Needs clarification": the owner sets the product with one click, or enters the quantity the buyer gave elsewhere. */
 export function ClarifyBox({ id, missing }: { id: string; missing: string[] }) {

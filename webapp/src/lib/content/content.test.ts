@@ -21,9 +21,9 @@ const A = (id: string, shot: ContentAsset["shot"], kind: ContentAsset["kind"] = 
 const LIB = (): ContentAsset[] => [A("e1", "ember"), A("p1", "product"), A("b1", "burn-test"), A("p2", "product", "image", { w: 1920, h: 1280 }), A("k1", "packing", "image"), A("l1", "loading"), A("m1", "other", "music", { line: "all" })];
 const store = (): Store => { const s = seedStore(); s.contentAssets = LIB(); s.inquiries = []; return s; };
 
-test("content lines: five lines, specs as ranges from the stored grades, no prices, hardwood variety named", () => {
+test("content lines: six lines, specs as ranges from the stored grades, no prices, hardwood variety named", () => {
   const s = seedStore(), ps = lineProducts(s.products);
-  assert.deepEqual(LINES.map((l) => l.id), ["coconut", "sawdust", "halaban", "tamarind", "mixed"]);
+  assert.deepEqual(LINES.map((l) => l.id), ["coconut", "coconut-bbq", "sawdust", "halaban", "tamarind", "mixed"]);
   assert.equal(lineProduct("coconut", s.products).spec, "Ash 1.8-3%, burn 2-3 h");
   assert.equal(lineProduct("sawdust", s.products).spec, "Up to 30 cm");
   for (const p of ps) { assert.equal(p.listPriceUsdT, 0); assert.equal(p.supplierPriceUsdT, 0); }

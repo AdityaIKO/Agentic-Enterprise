@@ -3,6 +3,7 @@ import { CATEGORY_LABEL } from "./rfq";
 
 export const HS: Record<Category, { code: string; text: string }> = {
   coconut: { code: "4402.20", text: "Wood charcoal (including shell or nut charcoal): of shell or nut" },
+  "bbq-coconut": { code: "4402.20", text: "Wood charcoal (including shell or nut charcoal): of shell or nut" },
   hardwood: { code: "4402.90", text: "Wood charcoal (including shell or nut charcoal): other" },
   sawdust: { code: "4402.90", text: "Wood charcoal: other (carbonised sawdust)" },
 };

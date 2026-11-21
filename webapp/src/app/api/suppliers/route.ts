@@ -4,7 +4,7 @@ import { transact, audit } from "@/lib/store";
 import type { Category, Supplier } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-const CATS: Category[] = ["coconut", "sawdust", "hardwood"];
+const CATS: Category[] = ["coconut", "bbq-coconut", "sawdust", "hardwood"];
 
 /** Add a supplier. Numbers you do not know yet can stay at the defaults (krakacoal.com lead times); payment terms stay "not entered" until you fill them in. */
 export async function POST(req: Request) {

@@ -1,11 +1,12 @@
-/** Product lines for content: five lines instead of nine grades. Content talks about a line; grades and prices stay in quotes.
+/** Product lines for content: six lines instead of ten grades. Content talks about a line; grades and prices stay in quotes.
  *  A line's spec is built from the stored product specs (ranges across its grades), so no new claim is invented. Pure. */
 import type { Category, Product } from "../types";
 
-export type LineId = "coconut" | "sawdust" | "halaban" | "tamarind" | "mixed";
+export type LineId = "coconut" | "coconut-bbq" | "sawdust" | "halaban" | "tamarind" | "mixed";
 export interface Line { id: LineId; name: string; category: Category; productIds: string[]; variety?: string }
 export const LINES: Line[] = [
   { id: "coconut", name: "Coconut shisha charcoal", category: "coconut", productIds: ["coco-platinum", "coco-premium", "coco-medium"] },
+  { id: "coconut-bbq", name: "Coconut shell BBQ charcoal", category: "bbq-coconut", productIds: ["bbq-coco-premium"] },
   { id: "sawdust", name: "Sawdust charcoal", category: "sawdust", productIds: ["saw-ab", "saw-bc", "saw-cd"] },
   { id: "halaban", name: "Hardwood: Halaban", category: "hardwood", productIds: ["hard-halaban"], variety: "Halaban" },
   { id: "tamarind", name: "Hardwood: Tamarind", category: "hardwood", productIds: ["hard-tamarind"], variety: "Tamarind" },
