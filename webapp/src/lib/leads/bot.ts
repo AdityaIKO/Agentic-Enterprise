@@ -4,7 +4,9 @@
  *   /in B-005 <message>        the buyer wrote again
  *   /sent B-005 <message>      what you sent the buyer
  *   /write B-005 <what to say> your words, put into the buyer's language (needs a language model)
+ *   /read B-005                the bot's read of the whole conversation: the buyer's stance and evidence, order specs known and missing, goal, what to avoid
  *   /buyer B-005, /waiting, /followups, /stop B-005, /resume B-005, /rate (only while Bot Operasi is not set up; then rates go there)
+ *  Before any suggested reply the bot thinks the conversation through first (think.ts) and the draft follows that read.
  *  Replying (Telegram "reply") to a buyer card with text asks whether it is from the buyer, what you sent, or something to translate.
  *  Only the paired chat is answered. Replies show the masked number only. Nothing here sends anything to a buyer. */
 import { load, transact, transactAsync, audit } from "../store";
@@ -13,7 +15,9 @@ import { followUpCandidates, runFollowUps } from "../agents/followup";
 import { CATEGORY_LABEL } from "../agents/rfq";
 import { normalisePhone } from "../contacts";
 import { addOwnerMessage, statusLine, awaitingOwner, dealOf, STAGE_LABEL, blanksIn } from "./conversation";
-import { urgencyOf } from "./interest";
+import { urgencyOf, inquiriesOf } from "./interest";
+import { situationsFor, PLAYS, checkDraft, loadFacts } from "./playbook";
+import { thinkThrough, readLines, type Read } from "./think";
 import { assistReply, type Assist } from "./assist";
 import { PRODUCT_CHOICES } from "./read";
 import { clarifyInquiry } from "../agents/intake";
@@ -39,7 +43,7 @@ function assistLines(a: Assist): string[] {
   if (!a.usedModel && !a.english) return a.note ? [`(${a.note})`] : [];
   const out: string[] = [];
   if (a.english) out.push("", `In English${a.lang ? ` (from ${a.lang})` : ""}: ${a.english}`);
-  if (a.ok && a.draft) { out.push("", `Suggested reply${a.lang ? ` (${a.lang})` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`); if (a.decide?.length) out.push(`You decide: ${a.decide.join("; ")}`); }
+  if (a.ok && a.draft) { out.push("", `Suggested reply${a.lang ? ` (${a.lang})` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`); if (a.decide?.length) out.push(`You decide: ${a.decide.join("; ")}`); if (a.warnings?.length) out.push(`Check before sending: ${a.warnings.join("; ")}`); }
   else if (a.note) out.push("", a.note);
   return out;
 }
@@ -50,8 +54,16 @@ function clarifyLines(c: import("../types").Inquiry["clarify"]): string[] {
     ...(c.questions.length ? [`Ask (${c.lang ?? "buyer's language"}): ${c.questions.join(" ")}`, `Meaning: ${c.questionsEn.join(" ")}`] : c.questionsEn.length ? [`Ask: ${c.questionsEn.join(" ")}`] : []),
     c.missing.includes("product") ? "If you know the product, tap it below." : ""];
 }
+/** Your playbook for what the buyer just wrote (works without a model). */
+export function playLines(b: import("../types").BuyerProfile): string[] {
+  const sit = situationsFor(b, inquiriesOf(load(), b)); if (!sit.length) return [];
+  return ["", "How you handle this:", ...sit.flatMap((x) => [`${PLAYS[x].title}:`, ...PLAYS[x].how.map((h) => `- ${h}`)])];
+}
+const sitOf = (b: import("../types").BuyerProfile) => situationsFor(b, inquiriesOf(load(), b));
+/** Think the conversation through first (thinker model if connected, otherwise rules). */
+const readOf = (b: import("../types").BuyerProfile, ownerAsk?: string) => thinkThrough(b, inquiriesOf(load(), b), { ownerAsk }).catch(() => undefined);
 /** The card the bot sends after a buyer message. */
-export function buyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }>, a?: Assist): string {
+export function buyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }>, a?: Assist, read?: Read): string {
   const b = r.buyer, head = r.kind === "inquiry"
     ? [`${label(b, r.masked)}${r.isNew ? " (new buyer)" : r.matchedByName ? " (known buyer, matched by name; number added)" : ""}`,
       `Inquiry ${r.inquiry.id}: ${r.inquiry.parsed.category ? CATEGORY_LABEL[r.inquiry.parsed.category] : "product ?"}${r.inquiry.parsed.qtyT !== null ? `, ${r.inquiry.parsed.qtyT} t` : ""}${r.inquiry.parsed.destination ?? r.inquiry.parsed.country ? `, ${r.inquiry.parsed.destination ?? r.inquiry.parsed.country}` : ""}${r.inquiry.parsed.incoterm ? `, ${r.inquiry.parsed.incoterm}` : ""}`,
@@ -65,6 +77,8 @@ export function buyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }
     r.read.stage ? `Stage: ${STAGE_LABEL[r.read.stage.from]} → ${STAGE_LABEL[r.read.stage.to]}` : "",
     r.read.stopped ? "The buyer asked not to be contacted: follow-ups are stopped." : "",
     `Now: ${statusLine(b)}`,
+    ...(read ? readLines(read) : []),
+    ...playLines(b),
     ...(a ? assistLines(a) : []),
     "", a?.ok && a.draft && blanksIn(a.draft).length ? `Fill ${blanksIn(a.draft).join(", ")} when you send it, then log what you sent: /sent ${r.buyer.code} ...` : "Nothing was sent to the buyer. When you answer, log it with \"I sent the suggestion\" or /sent."].filter((x, i, l) => x !== "" || (i > 0 && l[i - 1] !== "")).join("\n");
 }
@@ -83,12 +97,13 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
   async function afterBuyer(chat: number, st: St, r: LeadResult) {
     if (r.kind === "error") return send(chat, r.error);
     if (r.kind === "duplicate") return send(chat, `Already logged: this message from ${label(r.buyer, r.masked)} is on file. Nothing changed.`);
-    const a = r.buyer.doNotContact && r.read.stopped ? undefined : await assist(r.buyer, load().settings).catch(() => undefined);
+    const fresh = load().buyers?.[r.buyer.id] ?? r.buyer, read = r.buyer.doNotContact && r.read.stopped ? undefined : await readOf(fresh);   // think first, then draft
+    const a = r.buyer.doNotContact && r.read.stopped ? undefined : await assist(fresh, load().settings, { situations: sitOf(fresh), read }).catch(() => undefined);
     if (a?.ok && a.draft) st.drafts[r.buyer.id] = a.draft; else delete st.drafts[r.buyer.id];
     st.lastReply = r.kind === "reply" ? { code: r.buyer.code, text: r.text } : undefined;
     const rows = cardButtons(r.buyer, !!(a?.ok && a.draft && !blanksIn(a.draft).length), r.kind === "reply");
     if (r.kind === "inquiry" && r.inquiry.clarify?.missing.includes("product")) rows.unshift(PRODUCT_CHOICES.map((c) => ({ text: c.label, callback_data: `cp:${r.inquiry.id}:${c.category}` })));
-    return send(chat, buyerCard(r, a), kb(rows));
+    return send(chat, buyerCard(r, a, read), kb(rows));
   }
   const runLead = async (chat: number, st: St, phone: string, text: string, force?: "inquiry" | "reply") => { st.lead = undefined; try { return afterBuyer(chat, st, await transactAsync((s) => logLeadMessage(s, phone, text, { channel: "whatsapp", force }))); } catch (e) { return send(chat, `Could not log it: ${(e as Error).message}`); } };
   const runIn = async (chat: number, st: St, code: string, text: string, force?: "inquiry" | "reply") => { try { return afterBuyer(chat, st, await transactAsync((s) => logKnownBuyerMessage(s, code, text, { force }))); } catch (e) { return send(chat, `Could not log it: ${(e as Error).message}`); } };
@@ -98,14 +113,18 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     const b = transact((s) => { const x = findByCode(s, code); if (!x) return null; addOwnerMessage(s, x, text); return x; });
     if (!b) return send(chat, `No buyer ${code}.`);
     delete st.drafts[b.id];
-    return send(chat, [`Logged what you sent to ${label(b)}.`, `Now: ${statusLine(b)}`, `If the buyer does not answer, Follow-ups will suggest a nudge after ${dealOf(b).stage === "asking" ? 7 : 3} days.`].join("\n"));
+    const prevOwn = (b.thread ?? []).at(-2), pc = checkDraft(text, { buyerText: (b.thread ?? []).filter((m) => m.from === "buyer").map((m) => m.text).join("\n"), followUpRightAway: prevOwn?.from === "owner" && Date.now() - Date.parse(prevOwn.t) < 3 * 3600000, facts: loadFacts() });
+    const u = urgencyOf(b, b.interest?.level ?? "none");
+    return send(chat, [`Logged what you sent to ${label(b)}.`, `Now: ${statusLine(b)}`, u.due ? `Follow up on ${u.due} if no answer.` : u.why,
+      ...(pc.block.length || pc.warn.length ? [`Playbook check: ${[...pc.block, ...pc.warn].join("; ")}`] : [])].join("\n"));
   }
   async function runWrite(chat: number, st: St, code: string, text: string) {
     st.compose = undefined; const b = findByCode(load(), code); if (!b) return send(chat, `No buyer ${code}.`);
-    const a = await assist(b, load().settings, { instruction: text }).catch((e) => ({ ok: false, usedModel: false, note: (e as Error).message } as Assist));
-    if (!a.ok || !a.draft) return send(chat, a.note ?? "No draft.");
+    const read = await readOf(b, text);
+    const a = await assist(b, load().settings, { instruction: text, situations: sitOf(b), read }).catch((e) => ({ ok: false, usedModel: false, note: (e as Error).message } as Assist));
+    if (!a.ok || !a.draft) return send(chat, [a.note ?? "No draft.", ...(read ? readLines(read) : [])].join("\n"));
     st.drafts[b.id] = a.draft;
-    return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.decide?.length ? `Check: ${a.decide.join("; ")}` : ""].filter(Boolean).join("\n"), kb([[{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
+    return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.decide?.length ? `Check: ${a.decide.join("; ")}` : "", a.warnings?.length ? `Check before sending: ${a.warnings.join("; ")}` : "", ...(read ? readLines(read) : [])].filter(Boolean).join("\n"), kb([[{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
   }
   async function runRate(chat: number, st: St, text: string) { st.rate = undefined; return send(chat, await storeRates(text, "Leads bot")); }
   function setContact(chat: number, buyerId: string, stop: boolean) {
@@ -142,7 +161,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
         return runSent(chat, st, b.code!, d);
       }
       if (data.startsWith("own:")) { if (!b) return send(chat, "Buyer not found."); st.compose = b.code; return send(chat, `What do you want to tell ${b.code}? Write it in English or Indonesian; I will put it in the buyer's language.`); }
-      if (data.startsWith("sug:")) { if (!b) return send(chat, "Buyer not found."); const a = await assist(b, load().settings); if (a.ok && a.draft) st.drafts[b.id] = a.draft; return send(chat, [label(b), ...assistLines(a)].join("\n"), a.ok ? kb([[{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]) : undefined); }
+      if (data.startsWith("sug:")) { if (!b) return send(chat, "Buyer not found."); const read = await readOf(b); const a = await assist(b, load().settings, { situations: sitOf(b), read }); if (a.ok && a.draft) st.drafts[b.id] = a.draft; return send(chat, [label(b), ...(read ? readLines(read) : []), ...assistLines(a)].join("\n"), a.ok ? kb([[{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]) : undefined); }
       if (data.startsWith("dnc:")) return setContact(chat, id, true);
       if (data.startsWith("cp:")) {
         const [, inqId, cat] = data.split(":"); const c = PRODUCT_CHOICES.find((x) => x.category === cat); if (!c) return;
@@ -185,6 +204,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
       return cmd === "/in" ? runIn(chat, st, c.code, c.text) : cmd === "/sent" ? runSent(chat, st, c.code, c.text) : runWrite(chat, st, c.code, c.text);
     }
     if (cmd === "/buyer") { const c = splitCode(arg); return c.code ? buyerStatus(chat, c.code) : needCode(chat, "/buyer"); }
+    if (cmd === "/read") { const c = splitCode(arg); if (!c.code) return needCode(chat, "/read"); const b = findByCode(load(), c.code); if (!b) return send(chat, `No buyer ${c.code}.`); const read = await readOf(b); return send(chat, [label(b), ...(read ? readLines(read) : ["Could not read this conversation."]), ...playLines(b)].join("\n")); }
     if (cmd === "/waiting") {
       const w = awaitingOwner(load()); if (!w.length) return send(chat, "No buyer is waiting for your answer.");
       return send(chat, [`Waiting for your answer (${w.length}):`, ...w.slice(0, 15).map((x) => `- ${label(x.buyer)}: ${x.hours < 48 ? `${x.hours} h` : `${Math.round(x.hours / 24)} days`} · ${STAGE_LABEL[dealOf(x.buyer).stage]}`)].join("\n"));
@@ -205,7 +225,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
   return { handle };
 }
 
-export const HELP = ["Buyers:", "/lead +961 3 123 456 <message>: first message from a buyer", "/in B-005 <message>: the buyer wrote again", "/sent B-005 <message>: what you sent the buyer", "/write B-005 <what to say>: your reply in the buyer's language", "/buyer B-005: where the conversation stands", "/waiting: buyers waiting for your answer", "/followups: who is due for a follow-up", "/stop B-005, /resume B-005: stop or allow follow-ups", "", "Freight (moves to Bot Operasi once it is set up):", "/rate: add forwarder rates, one lane per line", "", "Tip: reply to a buyer card with text and I ask whether it is from the buyer, what you sent, or something to translate."];
+export const HELP = ["Buyers:", "/lead +961 3 123 456 <message>: first message from a buyer", "/in B-005 <message>: the buyer wrote again", "/sent B-005 <message>: what you sent the buyer", "/write B-005 <what to say>: your reply in the buyer's language", "/buyer B-005: where the conversation stands", "/read B-005: my read of the buyer (stance, what is known and missing, goal of your next message)", "/waiting: buyers waiting for your answer", "/followups: who is due for a follow-up", "/stop B-005, /resume B-005: stop or allow follow-ups", "", "Freight (moves to Bot Operasi once it is set up):", "/rate: add forwarder rates, one lane per line", "", "Tip: reply to a buyer card with text and I ask whether it is from the buyer, what you sent, or something to translate."];
 
 /** Starts the Leads bot once per server process (only when TELEGRAM_LEADS_BOT_TOKEN is set). */
 export function startLeadsBot() {

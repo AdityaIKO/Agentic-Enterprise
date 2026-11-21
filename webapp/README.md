@@ -135,6 +135,18 @@ With a language model connected, the reader role reads every buyer message once:
 
 An inquiry that names no product, or neither a quantity nor a container, is labelled **Needs clarification**: the Leads bot card and the inquiry page show the questions to ask and product buttons, and no quote can be filed until product and quantity are known.
 
+## Thinking the conversation through before a reply
+Buyer conversations go back and forth: a buyer anchors low with an unproven local price, tests how far the price goes, checks quality or reliability, stalls, or is ready to order. Before any suggested reply, the Leads bot reads the whole conversation first (`src/lib/leads/think.ts`): the buyer's stance with his own words as evidence, his moves in order, the order specs he has actually given and what is still missing, the goal of your next message, what to avoid, and at most two questions. With a model connected the thinker role does this on top of the rules' reading; without one the rules do it. The draft must follow that read, and the card shows it ("My read"). `/read B-005` shows it any time.
+
+Order and sample stay apart: what the buyer asks for the sample ("2 kg each of Premium and Platinum") is not taken as his order specs, and when you ask for shape, size, grade or packing, it means the order unless you say "sample". A draft that asks the sample's shape or size when you meant the order is held back.
+
+## The sales playbook (how you answer buyers)
+`src/lib/leads/playbook.ts` holds the rules learned from your corrections on real conversations: style (short WhatsApp messages, one or two questions, no em dashes, no greeting in a right-away follow-up), what not to assume (shape, size, grade, packing, port), and how to handle each situation: a low-ball claim, a price objection, a delivered-price question, quality and ash questions, samples, trust questions, several products, a buyer who says he will get back, a silent buyer. The Leads bot card shows the right part for the buyer's latest message (also without a model), and the reply drafts follow it.
+
+Draft checks: insurance, "traveler", "carrier-approved", accusing another supplier, or a price under your floor hold a draft back; too many questions, an assumed port, a proforma nobody asked for or a greeting in a right-away follow-up are shown as warnings. What you log with `/sent` gets the same check.
+
+Your prices, floors, freight and sample fee never go in git. Copy `playbook.facts.example.json` to `data/playbook/facts.json` and fill it in; it is used only to check drafts and is never shown to the model.
+
 ## Bot Operasi: the third bot
 Its own token (`TELEGRAM_OPS_BOT_TOKEN`) and pairing (Settings page). By itself: the briefing at 08:30, the day report at 17:30, an approval card (Approve / Reject) for every new proposal, and Division 7 alerts. Commands: `/today`, `/approvals`, `/orders`, `/order SO-...`, `/cash`, `/suppliers`, `/rate`, `/rates <port>`, `/health`, `/mute <hours>`, `/model on`, `/help`. Approving there is the owner's decision, recorded as "owner (Bot Operasi)"; a large order (3 or more 40ft) asks twice. While muted, cards wait; critical alerts still come.
 
