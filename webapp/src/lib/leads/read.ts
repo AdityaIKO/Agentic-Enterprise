@@ -32,12 +32,13 @@ const HAS_DIGIT = /[\d٠-٩۰-۹]/;
 const PROMISE = /\b(?:guarantee|certified|free|discount|best price)\b/i;
 
 /** One reader call for a buyer message. Never throws; returns usedModel:false when the model is off, refuses or the message is held back. */
-export async function readBuyerMessage(text: string, o: { cfg?: AiConfig | null; transport?: Transport } = {}): Promise<MessageRead> {
+export async function readBuyerMessage(text: string, o: { cfg?: AiConfig | null; transport?: Transport; opener?: string } = {}): Promise<MessageRead> {
   const cfg = o.cfg === undefined ? aiConfig() : o.cfg;
   if (!cfg) return { usedModel: false, signalIds: [] };
   const inj = detectInjection(text);
   if (inj.flagged) return { usedModel: false, signalIds: [], note: "Possible prompt injection: the message was not shown to the language model." };
-  const r = await aiJson<ModelOut | null>("lead.read", { system: SYSTEM, user: wrapUntrusted(text), validate: (x) => schema(x), fallback: null, role: "reader", cfg, transport: o.transport }).catch(() => ({ value: null, usedModel: false }));
+  const hint = o.opener ? `Note from the system, not from the buyer: this message starts with a pre-filled template (${o.opener}). Products listed by a website form template are not the buyer's choice.\n` : "";
+  const r = await aiJson<ModelOut | null>("lead.read", { system: SYSTEM, user: hint + wrapUntrusted(text), validate: (x) => schema(x), fallback: null, role: "reader", cfg, transport: o.transport }).catch(() => ({ value: null, usedModel: false }));
   if (!r.value) return { usedModel: false, signalIds: [] };
   const v = r.value, okQ = (q: string) => !HAS_DIGIT.test(q) && !PROMISE.test(q) && q.trim().length > 0;
   const keep = v.questions.length === v.questionsEn.length && v.questions.every(okQ) && v.questionsEn.every(okQ);
@@ -50,11 +51,11 @@ export function clarityOf(p: Pick<ParsedRfq, "category" | "qtyT" | "container">)
   return { needed: missing.length > 0, missing };
 }
 const EN_Q: Record<string, string> = {
-  product: "Which charcoal do you need: coconut shisha briquettes, sawdust charcoal or hardwood charcoal?",
+  product: "Which charcoal do you need: coconut shisha charcoal, or for BBQ coconut shell, hardwood lump or sawdust briquette?",
   quantity: "How much do you need, and in which container (20ft or 40ft)?",
 };
 export const questionsEnFor = (missing: string[]) => missing.map((m) => EN_Q[m]).filter(Boolean);
 
 export const PRODUCT_CHOICES: { category: Category; label: string }[] = [
-  { category: "coconut", label: "Coconut shisha" }, { category: "sawdust", label: "Sawdust" }, { category: "hardwood", label: "Hardwood" },
+  { category: "coconut", label: "Coconut shisha" }, { category: "bbq-coconut", label: "Coconut BBQ" }, { category: "hardwood", label: "Hardwood" }, { category: "sawdust", label: "Sawdust" },
 ];

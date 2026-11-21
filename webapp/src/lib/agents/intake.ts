@@ -9,22 +9,30 @@ import { emit } from "./bus";
 import { phoneBuyerId } from "../contacts";
 import { rebuildBuyers } from "./customer";
 import { clarityOf, questionsEnFor, type MessageRead } from "../leads/read";
+import { readOpener } from "../leads/openers";
 
 export async function intakeMessage(s: Store, text: string, channel: SourceInfo["channel"], from?: string, messageId?: string, phone?: { hash: string; enc: string }, read?: MessageRead): Promise<Inquiry> {
   const h = buyerHistory(s, parseRfq(text).buyerName);
   const byPhone = phone ? s.buyers?.[phoneBuyerId(phone.hash)] : undefined;           // a number we have seen before is a known buyer, whatever name they sign with
   if (byPhone) { h.known = true; h.orders = Math.max(h.orders, byPhone.counts.orders); }
   const src: SourceInfo = { channel, knownBuyer: h.known, priorOrders: h.orders, fieldsConsistentWithHistory: h.known ? 0.85 : 0.5 };
-  const r = await extractRfq(text, s.products, src);
+  const op = readOpener(text, s.settings.openers);                       // a pre-filled ad or form opener: read only what the buyer added, then apply the ad's product
+  const r = await extractRfq(op.rest || text, s.products, src);
+  let fromOpener = false;
+  if (op.opener && !r.rfq.category) {
+    if (op.opener.product) { r.rfq.category = op.opener.product; fromOpener = true; r.rfq.missing = r.rfq.missing.filter((m) => m !== "product"); r.rfq.warnings.push(`Product from the opener (${op.opener.label}); confirm the grade.`); }
+    else if (op.opener.bbq) { r.rfq.bbqUnspecified = true; r.rfq.warnings.push("BBQ charcoal ad: ask whether coconut shell, hardwood lump or sawdust briquette."); }
+  }
   const t = trustScore(src);
   const inq: Inquiry = { id: uid("RFQ"), raw: text, createdAt: new Date().toISOString(), parsed: r.rfq, status: "new", source: { channel, from, messageId, ...(phone ? { phoneHash: phone.hash, phoneEnc: phone.enc } : {}) },
-    ai: { usedModel: r.usedModel, filledByModel: r.filledByModel, conflicts: r.conflicts, flags: r.ownerFlags, trust: t.trust, trusted: t.usable } };
+    ai: { usedModel: r.usedModel, filledByModel: r.filledByModel, conflicts: r.conflicts, flags: r.ownerFlags, trust: t.trust, trusted: t.usable },
+    ...(op.opener ? { opener: { id: op.opener.id, label: op.opener.label, source: op.opener.source, ...(fromOpener ? { productFromOpener: true } : {}) } } : {}) };
   const c = clarityOf(r.rfq);
   if (read?.usedModel) inq.read = { lang: read.lang, english: read.english, byModel: true };
   if (c.needed || read?.kind === "unclear") inq.clarify = { needed: true, missing: c.missing.length ? c.missing : ["what the buyer wants"], questions: read?.questions ?? [], questionsEn: read?.questionsEn ?? questionsEnFor(c.missing), lang: read?.lang };
   if (!s.buyers || !Object.keys(s.buyers).length) rebuildBuyers(s);       // profiles from order history exist before the first new inquiry adds its buyer
   s.inquiries.unshift(inq);
-  audit(s, "RFQ agent", "inquiry.parsed", `${inq.id} via ${channel}${from ? " " + from : ""}: ${r.rfq.category ?? "?"}, ${r.rfq.qtyT ?? "?"} t, ${r.rfq.country ?? "?"}; missing: ${r.rfq.missing.join(", ") || "none"}; trust ${t.trust}${r.usedModel ? "; model filled " + (r.filledByModel.join(", ") || "nothing") : ""}`);
+  audit(s, "RFQ agent", "inquiry.parsed", `${inq.id} via ${channel}${from ? " " + from : ""}${op.opener ? ` (opener: ${op.opener.label})` : ""}: ${r.rfq.category ?? "?"}, ${r.rfq.qtyT ?? "?"} t, ${r.rfq.country ?? "?"}; missing: ${r.rfq.missing.join(", ") || "none"}; trust ${t.trust}${r.usedModel ? "; model filled " + (r.filledByModel.join(", ") || "nothing") : ""}`);
   for (const f of r.ownerFlags) audit(s, "RFQ agent", "ai.flag", `${inq.id}: ${f}`);
   if (inq.clarify) audit(s, "RFQ agent", "inquiry.needs_clarification", `${inq.id}: missing ${inq.clarify.missing.join(", ")}; no quote until the buyer or the owner fills it in`);
   emit(s, "inquiry.received", "RFQ agent", { inquiryId: inq.id });

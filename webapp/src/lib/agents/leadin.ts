@@ -15,6 +15,7 @@ import { buyers, rebuildBuyers } from "./customer";
 import { addBuyerMessage, countryOf } from "../leads/conversation";
 import { audit } from "../store";
 import { readBuyerMessage, type MessageRead } from "../leads/read";
+import { readOpener } from "../leads/openers";
 
 type Read = ReturnType<typeof addBuyerMessage>;
 export type LeadResult =
@@ -62,7 +63,7 @@ export async function logLeadMessage(s: Store, phoneRaw: string, text: string, o
   if (isDup(s, existing, messageId) && opts.force !== "inquiry") return { kind: "duplicate", buyer: existing, masked: sealed.masked };
   const channel = opts.channel ?? "whatsapp";
   if (existing) { existing.phone ??= sealed; existing.country ??= countryOf(ph.digits); }
-  const model = await readBuyerMessage(body);
+  const model = await readBuyerMessage(body, { opener: readOpener(body, s.settings.openers).opener?.label });
   const r = asReply(s, existing, body, messageId, sealed.masked, { channel, force: opts.force, model }); if (r) return r;
   const inquiry = await intakeMessage(s, body, channel, sealed.masked, messageId, { hash: sealed.hash, enc: sealed.enc }, model);
   const buyer = buyers(s)[id]; buyer.country ??= countryOf(ph.digits);
@@ -78,7 +79,7 @@ export async function logKnownBuyerMessage(s: Store, code: string, text: string,
   const masked = b.phone?.masked ?? b.contact ?? "no number", messageId = messageIdFor(b.phone?.hash ?? b.id, body), channel = opts.channel ?? "whatsapp";
   if (isDup(s, b, messageId) && opts.force !== "inquiry") return { kind: "duplicate", buyer: b, masked };
   const force = opts.force ?? (b.phone ? undefined : "reply");            // without a number an inquiry could not be tied back to this profile, so it is logged as a reply
-  const model = await readBuyerMessage(body);
+  const model = await readBuyerMessage(body, { opener: readOpener(body, s.settings.openers).opener?.label });
   const r = asReply(s, b, body, messageId, masked, { channel, force, model }); if (r) return r;
   const inquiry = await intakeMessage(s, body, channel, masked, messageId, { hash: b.phone!.hash, enc: b.phone!.enc }, model);
   const buyer = buyers(s)[b.id] ?? b;

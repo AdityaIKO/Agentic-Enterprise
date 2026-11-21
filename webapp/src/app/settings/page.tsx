@@ -3,6 +3,7 @@ import { SettingsForm } from "@/components/Actions";
 import { RoutinesForm } from "@/components/OfficeControls";
 import { ROUTINES, routineConfig } from "@/lib/routines";
 import { OpsBotCard } from "@/components/OpsBot";
+import { OpenersCard } from "@/components/Openers";
 import { routingTable } from "@/lib/ai/gateway";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +27,8 @@ export default function Settings() {
       <table><thead><tr><th>Role</th><th>Job</th><th>Model now</th><th>Provider</th></tr></thead><tbody>
         {route.map((r) => <tr key={r.role}><td>{r.role}</td><td className="mute">{r.job}</td><td>{r.model ?? <span className="mute">none: rules only</span>}{r.model && !r.own ? <span className="mute"> (default)</span> : null}</td><td className="mute">{r.provider ?? "-"}</td></tr>)}
       </tbody></table>
+      <h3>Lead openers (ads and website form)</h3>
+      <OpenersCard />
       <h3>Bot Operasi</h3>
       <OpsBotCard />
     </div>
