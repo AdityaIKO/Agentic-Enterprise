@@ -1,0 +1,7 @@
+{
+  "note": "Copy to data/playbook/facts.json and fill in your own figures. That file stays on your machine and never goes to git. Used only to check reply drafts (for example a price under your floor); the language model never sees it.",
+  "floors": { "Platinum": { "master": 0, "inner": 0 }, "Premium": { "master": 0, "inner": 0 } },
+  "discountReserveUsd": 0,
+  "sampleUsdPerKg": 0,
+  "freight": [{ "port": "Mersin", "usd40ft": 0, "date": "YYYY-MM-DD" }]
+}
