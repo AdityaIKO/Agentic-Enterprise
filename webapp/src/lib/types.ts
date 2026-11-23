@@ -144,6 +144,11 @@ export interface Proposal {
   createdAt: string;
   decidedAt?: string;
   large?: boolean;             // large order: approving needs an explicit second confirmation
+  reason?: { code: import("./feedback-shared").RejectCode; text?: string };   // why the owner rejected it
+  editedFrom?: string;         // the agent's text before the owner edited and approved it
+  redraftOf?: string;          // this proposal is the one redraft of a rejected one
+  redraftId?: string;          // the redraft made after this proposal was rejected
+  redraftNote?: string;        // why no redraft was made, or what the redraft changed
 }
 
 export interface AuditEntry {
@@ -192,6 +197,7 @@ export interface BuyerProfile {
   flags: string[]; trust: number | null;
   timeline: { t: string; type: string; ref?: string; note: string }[];
   followups?: { t: string; kind: string; decision: "approved" | "rejected"; inquiryId?: string }[];   // follow-up drafts the owner decided on
+  suggestion?: { t: string; text: string };   // the last reply the Leads bot suggested, compared with what the owner actually sent
   doNotContact?: boolean;       // owner stopped follow-ups for this buyer
   phone?: import("./contacts").SealedPhone;   // WhatsApp number: masked for display, hash for matching, sealed for the owner (see contacts.ts)
   country?: string;             // from the phone's country code (display and language hint only)
@@ -210,6 +216,8 @@ export interface Store {
   contentAssets?: import("./content/types").ContentAsset[];   // photo, video and music library for content (files under data/media)
   contentDays?: import("./content/types").ContentDay[];       // one content plan per day: brief, versions, reviews, decision
   reliability?: import("./agents/reliability").ReliabilityState;   // Division 7: last check, findings, what was already reported
+  feedback?: import("./feedback").Feedback[];   // owner's reasons, edits and changes to suggestions, per agent
+  agentRules?: import("./feedback").AgentRule[]; // rules learned from that feedback; active only once the owner confirms
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
   leads: Lead[];
   suppliers: Supplier[];

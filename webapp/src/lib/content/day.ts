@@ -104,7 +104,7 @@ export function requestChanges(s: Store, dayId: string, text: string, actor = "o
   const d = (s.contentDays ?? []).find((x) => x.id === dayId); if (!d) throw new Error("No content for that day");
   if (!["awaiting-owner", "approved"].includes(d.status)) throw new Error("There is nothing waiting for your decision");
   const f = applyFeedback(d.params, text); d.params = f.params; d.feedback.push(text.slice(0, 500));
-  const p = s.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", actor);
+  const p = s.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", actor, { reason: { code: "other", text: text.slice(0, 600) } });
   d.status = "changes"; log(d, actor === "owner" ? "Owner" : actor, `Change request: ${text.slice(0, 200)}${f.understood.length ? ` (understood: ${f.understood.join(", ")})` : " (not turned into an edit; the editor tries a different cut)"}`);
   if (f.notUnderstood) d.params = { ...d.params, hookSkip: (d.params.hookSkip ?? 0) + 1 };
   return f;
@@ -113,7 +113,7 @@ export function requestChanges(s: Store, dayId: string, text: string, actor = "o
 export function decideDay(s: Store, dayId: string, decision: "approved" | "rejected" | "skip", actor = "owner") {
   const d = (s.contentDays ?? []).find((x) => x.id === dayId); if (!d) throw new Error("No content for that day");
   const p = s.proposals.find((x) => x.id === d.proposalId);
-  if (decision === "skip") { if (p?.status === "pending") decide(s, p.id, "rejected", actor); d.status = "skipped"; log(d, "Owner", "Skipped today"); return d; }
+  if (decision === "skip") { if (p?.status === "pending") decide(s, p.id, "rejected", actor, { reason: { code: "timing", text: "skipped today" } }); d.status = "skipped"; log(d, "Owner", "Skipped today"); return d; }
   if (!p || p.status !== "pending") throw new Error("There is no version waiting for your decision");
   decide(s, p.id, decision, actor); sync(s, d); return d;
 }

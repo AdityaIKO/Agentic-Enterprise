@@ -2,15 +2,31 @@ import type { Order, Store } from "./types";
 import { audit, uid } from "./store";
 import { emit } from "./agents/bus";
 import { applyFix } from "./ops/fixes";
+import { editableText, recordFeedback, similarity, codeLabel, type RejectCode } from "./feedback";
+
+export interface DecideOpts { confirmLarge?: boolean; reason?: { code: RejectCode; text?: string }; editedText?: string; system?: boolean }
 
 /** Executes an approved proposal. Agents never call this themselves: only a human decision does. */
-export function decide(s: Store, id: string, decision: "approved" | "rejected", actor = "owner", opts: { confirmLarge?: boolean } = {}) {
+export function decide(s: Store, id: string, decision: "approved" | "rejected", actor = "owner", opts: DecideOpts = {}) {
   const p = s.proposals.find((x) => x.id === id);
   if (!p) throw new Error("proposal not found");
   if (p.status !== "pending") throw new Error("proposal already decided");
   if (decision === "approved" && p.large && !opts.confirmLarge) throw new Error("Large order: tick the second confirmation (buyer credit, supplier capacity, down payment) before approving.");
+  const edited = decision === "approved" ? opts.editedText?.trim() : undefined, before = editableText(p);
+  if (edited !== undefined) {
+    if (before === undefined) throw new Error("This proposal cannot be edited here.");
+    if (!edited) throw new Error("The edited text is empty.");
+  }
   p.status = decision; p.decidedAt = new Date().toISOString();
-  audit(s, actor, `proposal.${decision}`, `${p.id}: ${p.title}`);
+  if (decision === "rejected") p.reason = opts.reason ?? { code: "other" };
+  const changed = edited !== undefined && edited !== before!.trim();
+  if (changed) { p.editedFrom = before; p.detail = edited; const d0 = p.action.data as Record<string, unknown>; if (p.action.type === "follow_up" && d0) d0.text = edited; }
+  audit(s, actor, `proposal.${decision}`, `${p.id}: ${p.title}${decision === "rejected" ? ` (reason: ${codeLabel(p.reason?.code)}${p.reason?.text ? `, ${p.reason.text.slice(0, 120)}` : ""})` : changed ? " (edited by the owner before approving)" : ""}`);
+  if (!opts.system) {                                       // the owner's feedback, per agent; system expiry is not feedback
+    if (decision === "rejected") recordFeedback(s, { agent: p.agent, kind: "rejected", proposalId: p.id, code: p.reason!.code, text: p.reason!.text, before });
+    else if (changed) recordFeedback(s, { agent: p.agent, kind: "edited", proposalId: p.id, before, after: edited, similarity: Math.round(similarity(before!, edited!) * 100) / 100 });
+    else if (p.redraftOf) recordFeedback(s, { agent: p.agent, kind: "redraft_approved", proposalId: p.id, after: p.detail });
+  }
   const pd = p.action.data as Record<string, any>;
   if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId, kind: pd?.kind }); return p; }
   const a = p.action; const d = a.data as Record<string, any>;
@@ -56,6 +72,15 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
   }
   emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, orderId: d?.order?.id, kind: d?.kind });
   return p;
+}
+
+/** Proposals nobody decided on for 21 days are closed (rejected, reason "not now") so old drafts with old facts cannot be approved by mistake.
+ *  This is the system, not the owner: it is not counted as the owner's feedback and gets no redraft. Returns the closed ids. */
+export const EXPIRE_DAYS = 21;
+export function expireStale(s: Store, now = Date.now()): string[] {
+  const old = s.proposals.filter((p) => p.status === "pending" && now - Date.parse(p.createdAt) > EXPIRE_DAYS * 86400000);
+  for (const p of old) { decide(s, p.id, "rejected", "system (expired)", { system: true, reason: { code: "timing", text: `No decision in ${EXPIRE_DAYS} days; closed so old facts are not approved by mistake.` } }); p.redraftNote = "Expired, not redrafted. The agent makes a fresh one when it is needed again."; }
+  return old.map((p) => p.id);
 }
 
 export function nextOrderId(s: Store) {

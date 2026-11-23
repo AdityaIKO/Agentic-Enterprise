@@ -5,6 +5,7 @@ import { ProposalCard, ActionButton } from "@/components/Actions";
 import { usd } from "@/lib/format";
 import Link from "next/link";
 import { OrchestratorBox } from "@/components/Forms2";
+import { codeLabel } from "@/lib/feedback-shared";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ export default function Home() {
   const s = load();
   const items = briefing(s);
   const pending = s.proposals.filter((p) => p.status === "pending");
+  const rejected = s.proposals.filter((p) => p.status === "rejected").sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).slice(0, 5);
   const open = s.orders.filter((o) => o.status !== "closed" && o.status !== "shipped");
   const due = receivables(s).reduce((a, r) => a + r.invoice.amountUsd, 0);
   const tag = (p: number) => (p === 1 ? "high" : p === 2 ? "medium" : "low");
@@ -40,6 +42,14 @@ export default function Home() {
       <h3>Approval inbox ({pending.length})</h3>
       {pending.map((p) => <ProposalCard key={p.id} p={p} />)}
       {!pending.length && <p className="mute">No proposals waiting. Run an agent from Inquiries, Orders, Finance or Marketing.</p>}
+
+      {rejected.length > 0 && <>
+        <h3>Recently rejected</h3>
+        <table><tbody>
+          {rejected.map((p) => <tr key={p.id}><td style={{ width: 90 }}>{p.id}</td><td>{p.title}<br /><span className="mute">{codeLabel(p.reason?.code)}{p.reason?.text ? `: ${p.reason.text}` : ""}{p.decidedAt ? ` · ${p.decidedAt.slice(0, 10)}` : ""}</span></td><td className="mute">{p.redraftNote ?? (p.redraftId ? `Redrafted as ${p.redraftId}` : "")}</td></tr>)}
+        </tbody></table>
+        <p className="mute">Your reasons and edits are on <Link href="/feedback">Agent feedback</Link>, where repeated ones become rules you can confirm.</p>
+      </>}
 
       <h3>Demo data</h3>
       <p className="mute">The app starts with illustrative data (not KrakaCoal's real prices). Edit producers and settings to your real numbers, or reset.</p>

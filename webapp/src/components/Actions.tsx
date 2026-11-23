@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import type { Proposal } from "@/lib/types";
+import { REJECT_CODES, editableText, type RejectCode } from "@/lib/feedback-shared";
 
 export function ActionButton({ url, body, label, alt, onDone }: { url: string; body?: unknown; label: string; alt?: boolean; onDone?: (j: any) => void }) {
   const [busy, setBusy] = useState(false);
@@ -20,20 +22,50 @@ export function ActionButton({ url, body, label, alt, onDone }: { url: string; b
   );
 }
 
-export function ProposalCard({ p }: { p: { id: string; agent: string; title: string; summary: string; detail?: string; level: number; large?: boolean } }) {
+type CardP = { id: string; agent: string; title: string; summary: string; detail?: string; level: number; large?: boolean; action: { type: string; data: unknown }; redraftOf?: string };
+/** Approve, edit and approve, or reject with a reason. A rejection with a reason goes back to the agent for one redraft where that makes sense. */
+export function ProposalCard({ p }: { p: CardP }) {
   const [ok, setOk] = useState(false);
+  const [mode, setMode] = useState<"" | "edit" | "reject">("");
+  const editable = editableText(p as Proposal);
+  const [text, setText] = useState(editable ?? "");
+  const [code, setCode] = useState<RejectCode | "">("");
+  const [why, setWhy] = useState("");
+  const [note, setNote] = useState("");
+  const approveBlocked = p.large && !ok;
   return (
     <div className="card pending">
-      <div><span className="tag">{p.agent}</span><span className="tag">needs your approval (level {p.level})</span>{p.large && <span className="tag high">large order</span>}</div>
+      <div><span className="tag">{p.agent}</span><span className="tag">needs your approval (level {p.level})</span>{p.large && <span className="tag high">large order</span>}{p.redraftOf && <span className="tag">redraft of {p.redraftOf}</span>}</div>
       <p style={{ margin: "6px 0 2px" }}><b>{p.title}</b></p>
       <p className="mute" style={{ margin: "0 0 6px" }}>{p.summary}</p>
-      {p.detail && <pre>{p.detail}</pre>}
+      {mode === "edit" ? <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 160 }} aria-label="Edit the draft" /> : p.detail && <pre>{p.detail}</pre>}
       {p.large && <label style={{ display: "block", margin: "6px 0" }}><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> Second confirmation: I checked buyer credit, supplier capacity and the down payment.</label>}
+      {mode === "reject" && (
+        <div style={{ margin: "8px 0" }}>
+          <p style={{ margin: "0 0 4px" }}>Why not? The agent learns from it{editable ? " and tries once more" : ""}.</p>
+          <div className="row" role="radiogroup" aria-label="Reason">
+            {REJECT_CODES.map((c) => <label key={c.id} title={c.hint} style={{ marginRight: 10 }}><input type="radio" name={`why-${p.id}`} checked={code === c.id} onChange={() => setCode(c.id)} /> {c.label}</label>)}
+          </div>
+          <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="In a few words (optional, helps the redraft)" style={{ width: "100%", marginTop: 6 }} aria-label="Reason in your words" />
+        </div>
+      )}
       <p className="mute" style={{ margin: "0 0 6px" }}>Nothing happens until you decide. Agents cannot approve for you.</p>
       <div className="row">
-        {p.large && !ok ? <button className="btn" disabled>Approve</button> : <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok }} label="Approve" />}
-        <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "rejected" }} label="Reject" alt />
+        {mode === "" && <>
+          {approveBlocked ? <button className="btn" disabled>Approve</button> : <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok }} label="Approve" />}
+          {editable !== undefined && <button className="btn alt" onClick={() => setMode("edit")}>Edit and approve</button>}
+          <button className="btn alt" onClick={() => setMode("reject")}>Reject</button>
+        </>}
+        {mode === "edit" && <>
+          <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok, editedText: text }} label="Approve my version" />
+          <button className="btn alt" onClick={() => { setMode(""); setText(editable ?? ""); }}>Cancel</button>
+        </>}
+        {mode === "reject" && <>
+          {code ? <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "rejected", reason: { code, text: why } }} label="Reject" alt onDone={(j) => setNote(j.redraft?.note ?? "")} /> : <button className="btn alt" disabled>Pick a reason</button>}
+          <button className="btn alt" onClick={() => setMode("")}>Cancel</button>
+        </>}
       </div>
+      {note && <p className="mute">{note}</p>}
     </div>
   );
 }
