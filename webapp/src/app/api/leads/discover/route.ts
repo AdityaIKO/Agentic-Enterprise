@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { load, save, uid, audit } from "@/lib/store";
 import { discoverConfigured, searchWeb, candidateFromResult, scoreLead, leadKey, QUERY_TEMPLATES } from "@/lib/agents/leads";
 import type { Lead } from "@/lib/types";
+import { syncLeads } from "@/lib/agents/registry";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
     } catch (e) { errors.push((e as Error).message); if (errors.length > 2) break outer; }
   }
   audit(s, "Lead finder", "leads.discovered", `${added} new leads from ${queries} searches in ${targets.join(", ")}`);
+  syncLeads(s);
   save(s);
   return NextResponse.json({ added, queries, errors });
 }

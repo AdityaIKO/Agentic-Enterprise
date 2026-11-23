@@ -61,6 +61,7 @@ export interface Inquiry {
   createdAt: string;
   parsed: ParsedRfq;
   status: "new" | "quoted" | "won" | "lost";
+  leadId?: string;             // the lead this inquiry belongs to (agents/registry.ts)
   source?: { channel: string; from?: string; messageId?: string; phoneHash?: string; phoneEnc?: string };   // from is masked; phoneEnc is sealed (see contacts.ts)
   ai?: { usedModel: boolean; filledByModel: string[]; conflicts: string[]; flags: string[]; trust: number; trusted: boolean };
   read?: { lang?: string; english?: string; byModel: boolean };
@@ -71,6 +72,9 @@ export interface Inquiry {
 export interface Order {
   id: string;
   buyer: string;
+  buyerId?: string;            // the buyer profile, when known
+  inquiryId?: string;          // the inquiry the order came from
+  leadId?: string;             // the lead this order belongs to (agents/registry.ts)
   country: string;
   destination: string;
   productId: string;
@@ -216,6 +220,7 @@ export interface Store {
   contentAssets?: import("./content/types").ContentAsset[];   // photo, video and music library for content (files under data/media)
   contentDays?: import("./content/types").ContentDay[];       // one content plan per day: brief, versions, reviews, decision
   reliability?: import("./agents/reliability").ReliabilityState;   // Division 7: last check, findings, what was already reported
+  leadRecords?: Record<string, import("./agents/registry").LeadRecord>;   // one record per lead, inbound and outbound, with one ID used everywhere
   feedback?: import("./feedback").Feedback[];   // owner's reasons, edits and changes to suggestions, per agent
   agentRules?: import("./feedback").AgentRule[]; // rules learned from that feedback; active only once the owner confirms
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day

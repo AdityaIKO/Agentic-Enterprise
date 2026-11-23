@@ -5,6 +5,7 @@ import { setModelPause } from "../ai/gateway";
 import { diagnose, proposeFixes, type Diagnosis } from "./fixes";
 import type { Proposal } from "../types";
 import { schedulerState } from "../scheduler";
+import { syncLeads } from "../agents/registry";
 
 export const CHECK_EVERY_MS = 10 * 60000;
 export function runtime(now = Date.now()): Runtime {
@@ -19,7 +20,7 @@ export async function checkReliability(o: { force?: boolean; now?: number; diagn
   setModelPause(s0.settings.aiPausedUntil);                                   // the pause survives a restart
   const verifyDue = Object.values(s0.reliability?.verify ?? {}).some((v) => now - Date.parse(v.at) >= VERIFY_AFTER_MS);
   if (!o.force && !verifyDue && last && now - Date.parse(last) < CHECK_EVERY_MS) return { fresh: [], verified: [] };
-  const r = transact((s) => runReliability(s, runtime(now)));
+  const r = transact((s) => { syncLeads(s, now); return runReliability(s, runtime(now)); });   // the lead registry is brought up to date on the same 10-minute beat
   const found = await Promise.all(r.fresh.map(async (f) => ({ f, d: await (o.diagnose ?? diagnose)(f) })));
   const props = found.length ? transact((s) => proposeFixes(s, found)) : {};
   return { fresh: found.map((x) => ({ ...x, proposal: props[x.f.key] })), verified: r.verified };

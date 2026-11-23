@@ -95,6 +95,7 @@ export function addOwnerMessage(s: Store, b: BuyerProfile, text: string, o: { ch
   b.timeline.push({ t, type: "sent", note: `you sent: ${text.replace(/\s+/g, " ").slice(0, 160)}${text.length > 160 ? "..." : ""}` }); if (b.timeline.length > 100) b.timeline.shift();
   const d = dealOf(b); if (d.stage === "asking" && QUOTE_WORDS.test(text) && /\d/.test(text)) b.deal = { stage: "quoted", why: "you sent a price or terms", t };
   audit(s, "owner", "buyer.sent", `${b.code ?? b.id}: message logged (${text.length} characters)`);
+  syncLeads(s);
 }
 
 /** One line for lists and Telegram: stage, whose turn and for how long, buying interest and follow-up urgency. */
@@ -111,6 +112,7 @@ export function awaitingOwner(s: Store, now = Date.now()) {
 
 export { countryOf } from "../contacts";
 import { interestOf, urgencyOf } from "./interest";
+import { syncLeads } from "../agents/registry";
 
 /** A draft that still has [BLANKS] (price, date, ...) cannot be logged as sent: what went to the buyer had those filled in. */
 export const BLANK = /\[[A-Z][A-Z0-9 /_-]{2,}\]/;

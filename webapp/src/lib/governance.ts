@@ -2,6 +2,8 @@ import type { Order, Store } from "./types";
 import { audit, uid } from "./store";
 import { emit } from "./agents/bus";
 import { applyFix } from "./ops/fixes";
+import { syncLeads, getLead, setStage, mergeLeads, leadOfBuyer } from "./agents/registry";
+import { buyerKey } from "./agents/customer";
 import { editableText, recordFeedback, similarity, codeLabel, type RejectCode } from "./feedback";
 
 export interface DecideOpts { confirmLarge?: boolean; reason?: { code: RejectCode; text?: string }; editedText?: string; system?: boolean }
@@ -28,7 +30,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     else if (p.redraftOf) recordFeedback(s, { agent: p.agent, kind: "redraft_approved", proposalId: p.id, after: p.detail });
   }
   const pd = p.action.data as Record<string, any>;
-  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId, kind: pd?.kind }); return p; }
+  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId, kind: pd?.kind }); syncLeads(s); return p; }
   const a = p.action; const d = a.data as Record<string, any>;
   switch (a.type) {
     case "send_quote": {
@@ -37,6 +39,8 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     }
     case "create_order": {
       const o = d.order as Order;
+      const inq0 = s.inquiries.find((i) => i.id === d.inquiryId);           // one lead ID from inquiry to order, invoice and shipment
+      if (inq0) { o.inquiryId ??= inq0.id; o.buyerId ??= buyerKey(inq0).id; o.leadId ??= inq0.leadId ?? leadOfBuyer(s, o.buyerId)?.id; }
       s.orders.unshift(o);
       s.invoices.push({ id: `INV-${o.id.replace("SO-", "")}-DP`, orderId: o.id, kind: "DP", amountUsd: Math.round(o.qtyT * o.priceUsdT * o.dpPercent / 100), due: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10), paid: false });
       const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (inq) inq.status = "won";
@@ -68,8 +72,14 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     case "send_reminder": case "publish_content": case "note":
       audit(s, "system", `${a.type}.recorded`, `${p.id} approved. Sending is done by you (copy the text) or by an integration you connect.`);
       break;
+    case "lead_status": {                                    // the owner agreed to move a lead backwards (to lost)
+      const r = getLead(s, d.leadId); if (r) setStage(s, r, d.to, `${d.reason} (you approved ${p.id})`, actor);
+      break;
+    }
+    case "lead_merge": mergeLeads(s, d.keep, d.drop); break;
     default: break;
   }
+  syncLeads(s);
   emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, orderId: d?.order?.id, kind: d?.kind });
   return p;
 }

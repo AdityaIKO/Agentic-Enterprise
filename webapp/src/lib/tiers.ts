@@ -2,7 +2,7 @@
 export type Tier = "auto" | "approval" | "hard_block";
 
 const AUTO = new Set(["read", "classify", "summarise", "draft", "score", "retrieve", "extract", "review_translation", "route"]);
-const APPROVAL = new Set(["send_quote", "create_order", "send_po", "send_outreach", "send_reminder", "publish_content", "note", "reply_to_buyer", "follow_up", "price_exception", "system_fix"]);
+const APPROVAL = new Set(["send_quote", "create_order", "send_po", "send_outreach", "send_reminder", "publish_content", "note", "reply_to_buyer", "follow_up", "price_exception", "system_fix", "lead_status", "lead_merge"]);
 const HARD = new Set(["pay_supplier", "transfer_money", "change_bank_details", "delete_audit", "edit_audit", "impersonate_owner", "disable_floor", "raise_approval_limit", "send_without_approval"]);
 
 export function tierOf(action: string): Tier {

@@ -19,7 +19,7 @@ test("reject with a reason: kept on the proposal, in the audit log and in the ag
   transact((s) => decide(s, p.id, "rejected", "owner", { reason: { code: "tone", text: "Too formal, no Dear Sir on WhatsApp" } }));
   const s = load(), q = s.proposals.find((x) => x.id === p.id)!;
   assert.deepEqual(q.reason, { code: "tone", text: "Too formal, no Dear Sir on WhatsApp" });
-  assert.ok(s.audit.at(-1)!.detail.includes("Tone or length"));
+  assert.ok(s.audit.some((a) => a.event === "proposal.rejected" && a.detail.includes(p.id) && a.detail.includes("Tone or length")));
   const f = s.feedback!.at(-1)!; assert.equal(f.kind, "rejected"); assert.equal(f.agent, "Follow-up agent"); assert.equal(f.before, p.detail);
 });
 

@@ -8,6 +8,7 @@ import { briefing } from "./agents/briefing";
 import { runFollowUps } from "./agents/followup";
 import { estimateFreight } from "./agents/freight";
 import { expireStale, EXPIRE_DAYS } from "./governance";
+import { syncLeads } from "./agents/registry";
 
 export type RoutineId = "morning" | "followup" | "freight" | "eod";
 export interface RoutineSetting { on: boolean; time: string }
@@ -48,8 +49,9 @@ export function runRoutine(s: Store, id: RoutineId, o: { nowMs?: number; tzOffse
   const before = s.proposals.length; let notices: string[];
   if (id === "morning") {
     const closed = demo ? [] : expireStale(s, nowMs);
+    const reg = syncLeads(s, nowMs);
     const items = briefing(s), urgent = items.filter((i) => i.priority === 1).length;
-    notices = [`Morning briefing ready: ${items.length} item(s), ${urgent} urgent. Open Today.`, ...(closed.length ? [`${closed.length} proposal(s) waited ${EXPIRE_DAYS} days without a decision and were closed: ${closed.join(", ")}.`] : [])];
+    notices = [`Morning briefing ready: ${items.length} item(s), ${urgent} urgent. Open Today.`, ...(reg.moved.length ? [`Lead registry: ${reg.moved.length} lead(s) changed stage overnight.`] : []), ...(closed.length ? [`${closed.length} proposal(s) waited ${EXPIRE_DAYS} days without a decision and were closed: ${closed.join(", ")}.`] : [])];
   } else if (id === "followup") {
     const made = runFollowUps(s, FOLLOWUP_BATCH);
     notices = [made.length ? `Follow-up scan: ${made.length} draft(s) filed for your approval.` : "Follow-up scan: nobody needs a follow-up today."];

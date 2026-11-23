@@ -16,6 +16,7 @@ import { addBuyerMessage, countryOf } from "../leads/conversation";
 import { audit } from "../store";
 import { readBuyerMessage, type MessageRead } from "../leads/read";
 import { readOpener } from "../leads/openers";
+import { syncLeads } from "./registry";
 
 type Read = ReturnType<typeof addBuyerMessage>;
 export type LeadResult =
@@ -64,11 +65,12 @@ export async function logLeadMessage(s: Store, phoneRaw: string, text: string, o
   const channel = opts.channel ?? "whatsapp";
   if (existing) { existing.phone ??= sealed; existing.country ??= countryOf(ph.digits); }
   const model = await readBuyerMessage(body, { opener: readOpener(body, s.settings.openers).opener?.label });
-  const r = asReply(s, existing, body, messageId, sealed.masked, { channel, force: opts.force, model, at: opts.at }); if (r) return r;
+  const r = asReply(s, existing, body, messageId, sealed.masked, { channel, force: opts.force, model, at: opts.at }); if (r) { syncLeads(s); return r; }
   const inquiry = await intakeMessage(s, body, channel, sealed.masked, messageId, { hash: sealed.hash, enc: sealed.enc }, model, opts.at);
   const buyer = buyers(s)[id]; buyer.country ??= countryOf(ph.digits);
   const read = addBuyerMessage(s, buyer, body, { ref: messageId, channel, t: inquiry.createdAt, model: modelOf(model) });
   if (matchedByName) audit(s, "Customer memory", "buyer.number_added", `${matchedByName}: matched by name, WhatsApp ${sealed.masked} added`);
+  syncLeads(s);
   return { kind: "inquiry", inquiry, buyer, isNew: !existing, masked: sealed.masked, matchedByName, read, text: body, model };
 }
 
@@ -80,9 +82,10 @@ export async function logKnownBuyerMessage(s: Store, code: string, text: string,
   if (isDup(s, b, messageId) && opts.force !== "inquiry") return { kind: "duplicate", buyer: b, masked };
   const force = opts.force ?? (b.phone ? undefined : "reply");            // without a number an inquiry could not be tied back to this profile, so it is logged as a reply
   const model = await readBuyerMessage(body, { opener: readOpener(body, s.settings.openers).opener?.label });
-  const r = asReply(s, b, body, messageId, masked, { channel, force, model, at: opts.at }); if (r) return r;
+  const r = asReply(s, b, body, messageId, masked, { channel, force, model, at: opts.at }); if (r) { syncLeads(s); return r; }
   const inquiry = await intakeMessage(s, body, channel, masked, messageId, { hash: b.phone!.hash, enc: b.phone!.enc }, model, opts.at);
   const buyer = buyers(s)[b.id] ?? b;
   const read = addBuyerMessage(s, buyer, body, { ref: messageId, channel, t: inquiry.createdAt, model: modelOf(model) });
+  syncLeads(s);
   return { kind: "inquiry", inquiry, buyer, isNew: false, masked, read, text: body, model };
 }
