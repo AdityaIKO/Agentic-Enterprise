@@ -191,5 +191,9 @@ async function main() {
   const out = path.join(DIR, `results-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
   fs.writeFileSync(out, JSON.stringify({ t: new Date().toISOString(), n: set.length, rules, model }, null, 1), { mode: 0o600 });
   console.log(`\nSaved scores (no message text) to ${path.relative(ROOT, out)}`);
+  // The Lead reader's scorecard reads this: percentages only, no lead names or message text.
+  const best = model ?? rules, share = (f: keyof Row["ok"]) => best.filter((r) => r.ok[f]).length / best.length, li = best.filter((r) => r.interestOk !== undefined);
+  fs.writeFileSync(path.join(DIR, "summary.json"), JSON.stringify({ t: new Date().toISOString(), n: best.length, mode: model ? "model" : "rules",
+    product: share("product"), container: share("container"), kind: share("kind"), interest: li.length ? li.filter((r) => r.interestOk).length / li.length : null }), { mode: 0o600 });
 }
 void main();

@@ -5,6 +5,7 @@
 import type { Store } from "../types";
 import { load } from "../store";
 import { activeRules, examplesFor } from "../feedback";
+import { GOALS } from "./goal-defs";
 
 export interface Brief { id: string; names: string[]; job: string; gets: string; always: string[]; never: string[] }
 
@@ -59,6 +60,7 @@ export function briefText(agent: string, s?: Pick<Store, "agentRules" | "feedbac
   const ex = b.names.flatMap((n) => examplesFor(st!, n, 3)).slice(0, 3);
   return [
     `Your role: ${b.job}`, `You get: ${b.gets}`,
+    ...(GOALS[b.id] ? [`Your goal: ${GOALS[b.id].goal}`, `When goals pull apart: ${GOALS[b.id].priority}`, "You propose; the owner decides. Work toward the goal only inside the rules below."] : []),
     `Always: ${b.always.join("; ")}.`, `Never: ${b.never.join("; ")}.`,
     ...(rules.length ? [`Rules the owner confirmed for you: ${rules.map((r) => `- ${r}`).join("\n")}`] : []),
     ...(ex.length ? ["The owner's recent corrections of your drafts (numbers hidden). Learn the style, not the content:",
