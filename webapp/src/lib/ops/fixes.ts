@@ -12,6 +12,7 @@ import type { Proposal, Store } from "../types";
 import { audit, propose } from "../store";
 import { aiJson, obj, str, oneOf, setModelPause, type AiConfig, type Transport } from "../ai/gateway";
 import { backup, UNITS, type Finding } from "../agents/reliability";
+import { withBrief } from "../agents/briefs";
 
 /** Side effects outside the data file. Replaced in tests. Each runs after the approval has been saved. */
 export interface Effects { restartScheduler(): void; restartBot(name: "content" | "leads" | "ops"): void; rerunRoutines(): void; runGuard(): void }
@@ -63,11 +64,11 @@ export async function diagnose(f: Finding, o: { cfg?: AiConfig | null; transport
   if (!allowed.length && f.level !== "critical") return rule;
   const ids = [...allowed.map((x) => x.id), "none"];
   const r = await aiJson<{ cause: string; explanation: string; fixId: string } | null>("reliability.diagnose", {
-    system: ["You are the reliability supervisor of a small export company's agent software. A health or security check reported a problem.",
+    system: withBrief("Division 7", ["You are the reliability supervisor of a small export company's agent software. A health or security check reported a problem.",
       "Explain it to the owner, who is not a programmer, in two or three short sentences: what is wrong and what it means for the business.",
       "Give the most likely cause in one sentence. Do not guess beyond the facts given.",
       `Choose the repair to propose from this list only, or "none" if none of them would help: ${allowed.map((x) => `${x.id} (${x.title}: ${x.changes})`).join("; ") || "no repairs available"}.`,
-      'Return JSON only: {"cause": text, "explanation": text, "fixId": one of the ids or "none"}'].join("\n"),
+      'Return JSON only: {"cause": text, "explanation": text, "fixId": one of the ids or "none"}'].join("\n")),
     user: `Unit: ${f.unit} ${UNITS[f.unit]}\nLevel: ${f.level}\nFinding: ${f.title}\nDetail: ${f.detail}${f.suggest ? `\nUsual advice: ${f.suggest}` : ""}`,
     validate: (x) => obj<{ cause: string; explanation: string; fixId: string }>({ cause: str(400), explanation: str(800), fixId: oneOf(...ids) })(x),
     fallback: null, role: "thinker", cfg: o.cfg, transport: o.transport,

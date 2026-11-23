@@ -13,6 +13,7 @@ import { aiJson, aiConfig, obj, str, arr, oneOf, type AiConfig, type Transport }
 import { detectInjection } from "../ai/guard";
 import { CATEGORY_LABEL, parseRfq } from "../agents/rfq";
 import { STYLE } from "./playbook";
+import { withBrief } from "../agents/briefs";
 
 export type Stance = "ready to order" | "genuine, gathering details" | "testing quality" | "price discovery" | "anchoring low" | "checking reliability" | "stalling or consulting" | "browsing" | "not a buyer";
 export const STANCES: Stance[] = ["ready to order", "genuine, gathering details", "testing quality", "price discovery", "anchoring low", "checking reliability", "stalling or consulting", "browsing", "not a buyer"];
@@ -130,7 +131,7 @@ export async function thinkThrough(b: BuyerProfile, inqs: Inquiry[], o: { cfg?: 
   ].join("\n");
   const user = [`What the rules already found: known order specs ${JSON.stringify(base.known)}; missing ${base.missing.join(", ") || "nothing"}; buyer moves in order: ${base.moves.join(" → ") || "none"}; rules' stance: ${base.stance}.`,
     o.ownerAsk ? `The seller wants to say: ${o.ownerAsk}` : "", `<conversation>\n${convo}\n</conversation>`].filter(Boolean).join("\n");
-  const r = await aiJson<ModelRead | null>("leads.think", { system, user, validate: (x) => schema(x), fallback: null, role: "thinker", cfg, transport: o.transport }).catch(() => ({ value: null }));
+  const r = await aiJson<ModelRead | null>("leads.think", { system: withBrief("Conversation thinker", system), user, validate: (x) => schema(x), fallback: null, role: "thinker", cfg, transport: o.transport }).catch(() => ({ value: null }));
   if (!r.value) return base;
   const ask = r.value.ask.filter((q) => !(SAMPLE.test(q) && /shape|size|grade|pack/i.test(q) && !(o.ownerAsk && SAMPLE.test(o.ownerAsk))));   // order, not sample
   return { ...base, stance: r.value.stance, evidence: r.value.evidence.length ? r.value.evidence : base.evidence, goal: r.value.goal, avoid: [...new Set([...base.avoid, ...r.value.avoid])].slice(0, 7), ask: ask.length ? ask : base.ask, byModel: true };

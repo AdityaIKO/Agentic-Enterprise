@@ -7,6 +7,7 @@ import type { Settings } from "../types";
 import { claimsCheck } from "./marketing";
 import { LANGS, PACKS_FOR_REVIEW, type LangId, type Platform } from "./content";
 import { aiJson, obj, str, num, arr, oneOf, type AiConfig, type Transport } from "../ai/gateway";
+import { withBrief } from "./briefs";
 
 export interface Check { id: string; ok: boolean; detail: string }
 export interface LlmReview { adequacy: number; fluency: number; backTranslation: string; issues: { type: "meaning" | "grammar" | "tone" | "terminology" | "claim"; quote: string; suggestion: string }[] }
@@ -63,14 +64,14 @@ export async function reviewCaption(text: string, lang: LangId, source: string, 
   const run = () => [...ruleChecks(cur, lang, plat, source, s), terminologyCheck(cur, lang)];
   let checks = run();
   for (;;) {
-    const r = await aiJson<LlmReview | null>(`review.${lang}`, { system: SYSTEM_REVIEW(name), user: `English source:\n${source}\n\n${name} text:\n${cur}`, validate: (x) => { const v = validateReview(x); return v.ok ? { ok: true, value: v.value } : v; }, fallback: null, role: "reviewer", cfg: o.cfg, transport: o.transport });
+    const r = await aiJson<LlmReview | null>(`review.${lang}`, { system: withBrief("Content studio agent", SYSTEM_REVIEW(name)), user: `English source:\n${source}\n\n${name} text:\n${cur}`, validate: (x) => { const v = validateReview(x); return v.ok ? { ok: true, value: v.value } : v; }, fallback: null, role: "reviewer", cfg: o.cfg, transport: o.transport });
     if (!r.value) { if (rounds === 0) notes.push("No language model configured or it failed: only the rule checks ran. Meaning and fluency were not verified."); break; }
     llm = r.value;
     const low = Math.min(llm.adequacy, llm.fluency);
     if (low >= bar && llm.issues.length === 0 || rounds >= maxRounds) break;
     // feedback loop: send the reviewer's issues back to the translator model (role main) and re-check
     const fb = llm.issues.map((i) => `- ${i.type}: "${i.quote}" -> "${i.suggestion}"`).join("\n") || "- improve fluency and keep the meaning identical";
-    const rv = await aiJson<{ text: string }>(`revise.${lang}`, { system: SYSTEM_REVISE(name), user: `Text:\n${cur}\n\nCorrections:\n${fb}`, validate: obj<{ text: string }>({ text: str(5000) }), fallback: { text: cur }, role: "writer", cfg: o.cfg, transport: o.transport });
+    const rv = await aiJson<{ text: string }>(`revise.${lang}`, { system: withBrief("Content studio agent", SYSTEM_REVISE(name)), user: `Text:\n${cur}\n\nCorrections:\n${fb}`, validate: obj<{ text: string }>({ text: str(5000) }), fallback: { text: cur }, role: "writer", cfg: o.cfg, transport: o.transport });
     if (rv.value.text === cur) break;
     const before = run().filter((c) => !c.ok).length; const cand = rv.value.text; const prev = cur; cur = cand; const after = run().filter((c) => !c.ok).length;
     if (after > before) { cur = prev; notes.push("A revision made the rule checks worse and was rejected."); break; }     // never accept a "fix" that breaks numbers, claims or terms

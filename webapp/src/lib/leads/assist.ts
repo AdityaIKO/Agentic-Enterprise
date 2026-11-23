@@ -16,6 +16,7 @@ import { detectInjection } from "../ai/guard";
 import { claimsCheck } from "../agents/marketing";
 import { STYLE, SPECS, PLAYS, checkDraft, loadFacts, type Situation } from "./playbook";
 import { orderNotSample, type Read } from "./think";
+import { withBrief } from "../agents/briefs";
 
 export interface Assist { ok: boolean; usedModel: boolean; lang?: string; english?: string; draft?: string; meaning?: string; decide?: string[]; note?: string; warnings?: string[] }
 interface ModelOut { lang: string; english: string; draft: string; meaning: string; decide: string[] }
@@ -63,7 +64,7 @@ export async function assistReply(b: BuyerProfile, settings: Settings, o: { inst
     'Return JSON only: {"lang": the buyer\'s language in English, "english": English translation of the buyer\'s last message, "draft": the reply in the buyer\'s language, "meaning": English meaning of the draft, "decide": [points the seller must fill or decide]}',
   ].join("\n");
   const user = `<conversation>\n${convo}\n</conversation>${owner ? `\nSELLER_SAYS: ${ownerForModel}` : ""}`;
-  const r = await aiJson<ModelOut | null>("leads.reply", { system, user, validate: (x) => schema(x), fallback: null, role: "writer", cfg, transport: o.transport });
+  const r = await aiJson<ModelOut | null>("leads.reply", { system: withBrief("Reply assistant", system), user, validate: (x) => schema(x), fallback: null, role: "writer", cfg, transport: o.transport });
   if (!r.value) return { ok: false, usedModel: false, note: `The model did not answer usefully${r.error ? ` (${r.error})` : ""}. Try again, or write the reply yourself.` };
   const problems = vet(r.value, th.map((m) => m.text).join("\n"), owner, settings);
   const last = th.at(-1), pc = checkDraft(r.value.draft, { buyerText: th.filter((m) => m.from === "buyer").map((m) => m.text).join("\n"), ownerText: owner, followUpRightAway: last?.from === "owner" && Date.now() - Date.parse(last.t) < 3 * 3600000, facts: loadFacts() });

@@ -2,6 +2,7 @@ import type { Category, Incoterm, ParsedRfq, Product } from "../types";
 import { parseRfq } from "../agents/rfq";
 import { aiJson, obj, str, num, nullable, oneOf, type AiConfig, type Transport } from "./gateway";
 import { admit, wrapUntrusted, type SourceInfo } from "./guard";
+import { withBrief } from "../agents/briefs";
 
 /** RFQ extraction in two layers. The rule-based parser (Project 1) always runs. A language model may fill what the rules could not read
  *  (other languages, free wording), but only through a typed schema, only for admitted sources, and only values that pass grounding checks. */
@@ -30,7 +31,7 @@ export async function extractRfq(text: string, products: Product[], src: SourceI
   else if (!gate.trust.readable) res.ownerFlags.push(`Low source trust (${gate.trust.trust}): rule-based reading only.`);   // readable-but-not-yet-trusted sources are not flagged: they are shown as 'not yet trusted'
   if (!gate.toModel) return res;
 
-  const m = await aiJson<ModelRfq>("rfq.extract", { system: SYSTEM(products), user: wrapUntrusted(text), validate: validate(products.map((p) => p.id)),
+  const m = await aiJson<ModelRfq>("rfq.extract", { system: withBrief("RFQ agent", SYSTEM(products)), user: wrapUntrusted(text), validate: validate(products.map((p) => p.id)),
     fallback: { productId: null, qtyT: null, container: null, incoterm: null, country: null, destination: null, targetPriceUsdT: null, language: null }, role: "reader", cfg: opts.cfg, transport: opts.transport });
   if (!m.usedModel) return res;
   res.usedModel = true;

@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import type { BuyerProfile, Inquiry, Store } from "../types";
 import { aiJson, obj, str } from "../ai/gateway";
 import { phoneBuyerId } from "../contacts";
+import { withBrief } from "./briefs";
 
 const H = (t: string) => crypto.createHash("sha1").update(t).digest("hex").slice(0, 8);
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, "").replace(/\s+/g, " ").trim();
@@ -104,7 +105,7 @@ export function onDecision(s: Store, args: { type: string; decision: "approved" 
   if (args.type === "send_quote") note(b, t, "quote-decision", `owner ${args.decision} the quote reply`, args.inquiryId);
   if (args.type === "create_order") {
     if (args.decision === "approved") { b.counts.orders++; b.counts.won++; b.stage = b.counts.orders > 1 ? "repeat" : "won"; note(b, t, "order", `order created ${args.orderId ?? ""}`, args.orderId); }
-    else { b.counts.lost++; if (b.stage !== "won" && b.stage !== "repeat") b.stage = "lost"; note(b, t, "order-rejected", "owner rejected the order proposal", args.inquiryId); }
+    else note(b, t, "order-rejected", "owner rejected the order proposal; the buyer's stage is unchanged (a no to a proposal is not the buyer walking away)", args.inquiryId);
   }
   const r = scoreIntent(b); b.intent = { level: r.level, score: r.score, reasons: r.reasons }; return b;
 }
@@ -145,7 +146,7 @@ export function dossier(b: BuyerProfile, summary?: string) {
 export async function summarise(b: BuyerProfile) {
   const m = summaryLines(b);
   const fallback = `${b.name} is ${b.intent.level} intent (${b.stage}). Interested in ${m.productIntent}; typical volume ${m.volume}; destinations ${m.destinations}; ${m.price}.`;
-  const r = await aiJson<{ summary: string }>("customer.summary", { system: 'Summarise a buyer profile in two sentences for a charcoal exporter. Use only the facts given. JSON {"summary": text}.', user: dossier(b), validate: obj<{ summary: string }>({ summary: str(600) }), fallback: { summary: fallback }, role: "writer" });
+  const r = await aiJson<{ summary: string }>("customer.summary", { system: withBrief("Customer memory", 'Summarise a buyer profile in two sentences for a charcoal exporter. Use only the facts given. JSON {"summary": text}.'), user: dossier(b), validate: obj<{ summary: string }>({ summary: str(600) }), fallback: { summary: fallback }, role: "writer" });
   return r.value.summary;
 }
 export async function writeFiles(s: Store, dir: string) {
