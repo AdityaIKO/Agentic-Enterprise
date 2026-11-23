@@ -12,9 +12,9 @@ const near = (a: Pt, b: Pt, d = 0.3) => Math.hypot(a.x - b.x, a.z - b.z) < d;
 const atBar = (p: Pt) => p.x > COFFEE_STOOL_STRIP.x0 - 0.4 && p.x < COFFEE_STOOL_STRIP.x1 + 0.4 && p.z > COFFEE_STOOL_STRIP.z0 - 0.1 && p.z < COFFEE_STOOL_STRIP.z1 + 0.6;
 const ev = (type: string, source: string, o: Partial<OfficeEvent> = {}): OfficeEvent => ({ id: "EV-1", t: "2026-01-01T03:00:00.000Z", type, source, handledBy: [], notices: [], data: {}, ...o });
 
-test("office: 13 agents with unique ids, each in a known division", () => {
-  assert.equal(AGENTS.length, 13);
-  assert.equal(new Set(AGENTS.map((a) => a.id)).size, 13);
+test("office: 14 agents with unique ids, each in a known division", () => {
+  assert.equal(AGENTS.length, 14);
+  assert.equal(new Set(AGENTS.map((a) => a.id)).size, 14);
   for (const a of AGENTS) assert.ok(ZONES.some((z) => z.id === a.division), a.id);
 });
 
@@ -249,7 +249,7 @@ test("office panel: tier, actions, counts and last recorded actions per agent; a
   assert.ok(q.last.some((l) => l.text === "event quote.proposed")); assert.ok(Date.parse(q.last[0].t) >= Date.parse(q.last[q.last.length - 1].t), "newest first"); assert.ok(q.last.some((l) => l.text.includes("USD ···")) && !JSON.stringify(q).includes("1,234"));
   const m = agentPanel("memory", REC)!; assert.equal(m.tier, "auto"); assert.ok(m.last.some((l) => l.text === "reacted to inquiry.received"));
   const o = agentPanel("owner", REC)!; assert.equal(o.tier, "human"); assert.deepEqual(o.counts, { pending: 3, approved: 1, rejected: 0 }); assert.ok(o.last.some((l) => l.text.startsWith("proposal approved")));
-  assert.equal(agentPanel("nobody", REC), null); assert.equal(PANEL_IDS.length, 14);
+  assert.equal(agentPanel("nobody", REC), null); assert.equal(PANEL_IDS.length, 15);
   for (const id of PANEL_IDS) assert.ok(agentPanel(id, REC));
   assert.equal(maskAmounts("at USD 1,234.50/t and $900, Rp 17.500 or IDR17500"), "at USD ···/t and $ ···, Rp ··· or IDR ···");
 });

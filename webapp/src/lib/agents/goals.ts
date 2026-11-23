@@ -116,6 +116,18 @@ export function measure(s: Store, id: string, agentNames: string[], now = Date.n
       if (sp <= 0) return { id, label: "Qualified inquiries per USD 100 of ads", value: null, shown: "no spend recorded yet", n: 0, target: "rising week on week", status: "no_data" };
       return { id, label: "Qualified inquiries per USD 100 of ads", value: (100 * q) / sp, shown: ((100 * q) / sp).toFixed(2), n: q, target: "rising week on week", status: "ok", note: "The trend matters more than the level; compare with last week on the Marketing page." };
     }
+    case "unlinked_records": {
+      const n = s.inquiries.length + s.orders.length, v = s.inquiries.filter((i) => !i.leadId).length + s.orders.filter((o) => !o.leadId).length;
+      return count(id, "Inquiries and orders not linked to a lead", v, n, 0, "", v ? "Listed on the Lead registry page to link by hand." : undefined);
+    }
+    case "open_duplicates": { const d = s.proposals.filter((p) => p.action.type === "lead_merge" && p.status === "pending").length; return count(id, "Possible duplicate leads waiting for you", d, d, 0); }
+    case "stage_corrections": {
+      const h = Object.values(s.leadRecords ?? {}).flatMap((r) => r.history.filter((x) => x.from && now - Date.parse(x.t) <= 90 * DAY));
+      const fixed = h.filter((x) => x.by.startsWith("owner") && x.reason.startsWith("set by you")).length;
+      if (h.length < MIN) return { id, label: "Stage changes you had to correct by hand", value: null, shown: `not enough data yet (${h.length} of ${MIN})`, n: h.length, target: "10% or less", status: "no_data" };
+      const v = fixed / h.length;
+      return { id, label: "Stage changes you had to correct by hand", value: v, shown: `${pct(v)} (${fixed} of ${h.length})`, n: h.length, target: "10% or less", status: v <= 0.1 ? "ok" : v <= 0.2 ? "watch" : "off" };
+    }
     case "profiles_read": return rate(id, "Buyers with an interest level set", buyers.filter((b) => b.interest).length, buyers.length, 0.9);
     case "fresh_lanes": {
       const lanes = new Map<string, string>(); for (const r of s.freightRates ?? []) { const k = `${r.lane}|${r.container}`; if (!lanes.has(k) || r.quotedOn > lanes.get(k)!) lanes.set(k, r.quotedOn); }

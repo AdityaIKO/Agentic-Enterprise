@@ -35,7 +35,7 @@ export interface OfficeAgent {
   desk: Pt & { dir: Dir };
 }
 
-/** The 13 agents. Desks are standing desks; `dir` is the way the agent faces when working at it. */
+/** The 14 agents. Desks are standing desks; `dir` is the way the agent faces when working at it. */
 export const AGENTS: OfficeAgent[] = [
   { id: "rfq", name: "RFQ", division: "intake", role: "Reads buyer messages and extracts grade, quantity, port and terms", actions: ["read", "extract", "classify"], aliases: ["RFQ agent", "RFQ"], desk: { x: -11.3, z: -5.5, dir: "S" } },
   { id: "memory", name: "Customer memory", division: "intake", role: "Keeps one profile per buyer, updated from events", actions: ["summarise", "score", "retrieve"], aliases: ["Customer memory"], desk: { x: -8.7, z: -5.5, dir: "S" } },
@@ -50,6 +50,7 @@ export const AGENTS: OfficeAgent[] = [
   { id: "content", name: "Content studio", division: "marketing", role: "Pictures, videos and captions from verified claims", actions: ["draft", "review_translation", "publish_content"], aliases: ["Content studio agent", "Content studio", "Linguist agent"], desk: { x: -10.5, z: 2.3, dir: "E" } },
   { id: "marketing", name: "Marketing", division: "marketing", role: "Suggests where to spend the weekly ad budget", actions: ["score", "note"], aliases: ["Marketing agent", "Marketing"], desk: { x: -9.5, z: 1.0, dir: "W" } },
   { id: "orchestrator", name: "Orchestrator", division: "orchestrator", role: "Routes a request to the best specialist; cannot approve or execute", actions: ["route", "send_without_approval"], aliases: ["Orchestrator", "Governance", "Agent updates"], desk: { x: -1.5, z: 0.4, dir: "S" } },
+  { id: "registry", name: "Lead registry", division: "intake", role: "One record and one ID per lead; keeps the stage current from evidence", actions: ["retrieve", "score", "note"], aliases: ["Lead registry"], desk: { x: -12.4, z: -3.6, dir: "W" } },
 ];
 export const agentById = (id: string) => AGENTS.find((a) => a.id === id);
 
@@ -123,7 +124,7 @@ export function agentTier(a: OfficeAgent): Tier { return actionTiers(a).some((t)
 
 /** Plain names for proposal action types (shown on the board instead of proposal titles, which can contain prices). */
 export const ACTION_LABEL: Record<string, string> = { send_quote: "Quote reply", create_order: "Order", send_po: "Purchase order", send_outreach: "Outreach message", follow_up: "Follow-up message",
-  send_reminder: "Payment reminder", publish_content: "Content pack", note: "Note", price_exception: "Price exception", reply_to_buyer: "Reply to buyer" };
+  send_reminder: "Payment reminder", publish_content: "Content pack", note: "Note", price_exception: "Price exception", reply_to_buyer: "Reply to buyer", lead_status: "Lead status", lead_merge: "Lead merge", system_fix: "System repair" };
 export const actionLabel = (type: string) => ACTION_LABEL[type] ?? type.replace(/_/g, " ");
 
 /** Agents that take a request from the Office details card, and what the box says. The request itself is handled on the server (lib/office/ask.ts). */

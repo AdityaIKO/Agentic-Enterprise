@@ -7,6 +7,7 @@ export const GOALS: Record<string, Goal> = {
   reader: { goal: "Every buyer message understood correctly the first time.", priority: "Correct beats complete: an unclear message gets a question, not a guess.", measures: ["eval_reading", "clarify_needed"] },
   thinker: { goal: "Our next message moves the buyer one step closer to an order.", priority: "Holding price and trust beats a quick reply.", measures: ["buyer_replies", "past_first_contact"] },
   reply: { goal: "A draft the owner can send as it is.", priority: "The playbook and the owner's numbers beat sounding persuasive.", measures: ["sent_as_is", "words_kept"] },
+  registry: { goal: "Every lead has one current, correct record that every agent uses.", priority: "Asking the owner beats a wrong link, merge or 'lost'.", measures: ["unlinked_records", "open_duplicates", "stage_corrections"] },
   followup: { goal: "Restart quiet conversations without being pushy.", priority: "Respecting 'stop' and the buyer's pace beats one more reply.", measures: ["followup_replies", "approval"] },
   quote: { goal: "Win orders at the best margin above the floor.", priority: "The floor beats winning the order.", measures: ["quote_to_order", "floor_breaches", "approval"] },
   sales: { goal: "Win orders at the best margin above the floor.", priority: "The floor beats winning the order.", measures: ["avg_discount", "floor_breaches", "approval"] },

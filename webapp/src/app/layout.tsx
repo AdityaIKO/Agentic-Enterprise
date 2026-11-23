@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Kraka Ops Copilot", description: "So
 
 const nav: [string, [string, string][]][] = [
   ["Overview", [["/", "Today"], ["/office", "Office"], ["/assurance", "Assurance"], ["/activity", "Agent activity"], ["/feedback", "Agent goals and feedback"], ["/audit", "Audit log"]]],
-  ["Sell", [["/leads", "Lead finder"], ["/inquiries", "Inquiries (RFQ agent)"], ["/customers", "Customers"], ["/followups", "Follow-ups"], ["/orders", "Orders"], ["/marketing", "Marketing agent"], ["/content", "Content studio"]]],
+  ["Sell", [["/registry", "Lead registry"], ["/leads", "Lead finder"], ["/inquiries", "Inquiries (RFQ agent)"], ["/customers", "Customers"], ["/followups", "Follow-ups"], ["/orders", "Orders"], ["/marketing", "Marketing agent"], ["/content", "Content studio"]]],
   ["Supply", [["/products", "Products and prices"], ["/suppliers", "Suppliers"], ["/freight", "Freight rates"]]],
   ["Money", [["/finance", "Finance agent"]]],
   ["Setup", [["/settings", "Settings"]]],

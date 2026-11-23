@@ -8,6 +8,7 @@ import { recentNotices } from "./bus";
 import { followUpCandidates } from "./followup";
 import { scorecards } from "./goals";
 import { BRIEFS } from "./briefs";
+import { recentChanges, STAGE_NAME } from "./registry";
 
 export interface BriefItem { agent: string; priority: 1 | 2 | 3; text: string; href: string }
 
@@ -22,6 +23,8 @@ export function briefing(s: Store): BriefItem[] {
   const stale = s.proposals.filter((p) => p.status === "pending" && Date.now() - Date.parse(p.createdAt) > 7 * 86400000).length;
   if (stale) out.push({ agent: "Governance", priority: 2, text: `${stale} of them waited more than 7 days: check the facts still hold. Anything left open after 21 days is closed.`, href: "/" });
   const cand = (s.agentRules ?? []).filter((r) => r.status === "candidate").length;
+  const ch = recentChanges(s, new Date().getDay() === 1 ? 7 : 1);
+  if (ch.length) out.push({ agent: "Lead registry", priority: 3, text: `${ch.length} lead stage change(s) ${new Date().getDay() === 1 ? "this past week" : "since yesterday"}: ${ch.slice(0, 4).map(({ r, h }) => `${r.name} ${STAGE_NAME[h.from!]} -> ${STAGE_NAME[h.to]}`).join("; ")}${ch.length > 4 ? "; ..." : ""}.`, href: "/registry" });
   for (const c of scorecards(s, BRIEFS).filter((c) => c.status === "off").slice(0, 3)) {
     const off = c.scores.filter((x) => x.status === "off").map((x) => `${x.label} ${x.shown} (target ${x.target})`).join("; ");
     out.push({ agent: c.agent, priority: 3, text: `Off its goal ("${c.goal.goal}"): ${off}.`, href: "/feedback" });

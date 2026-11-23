@@ -158,6 +158,17 @@ Every proposal can be approved, edited and approved, or rejected with a reason (
 * **Old proposals.** After 7 days the briefing asks you to check them; after 21 days the morning routine closes them (recorded as the system, not as your feedback) so old facts are not approved by mistake.
 * Rejecting an order proposal no longer marks the buyer as lost: a no to a proposal is not the buyer walking away.
 
+## Lead registry: one lead, one ID
+Every lead, inbound (a buyer who wrote to us) or outbound (an importer the Lead finder found), gets one record and one ID (LEAD-0001) that its inquiries, proposals, orders, invoices and shipments carry. Inbound leads are named your way: country, last four digits of the number, product ("Turkey 2399 Shisha").
+
+* **Stages:** new, engaged, specs known, quoted, negotiating, sample, order, paid, shipped, repeat; and beside the line: quiet, lost, do not contact.
+* **Forward by itself, from evidence**, each move kept with its reason: the buyer answers our message (engaged), product and quantity known (specs known), you sent a price or approved a quote (quoted), the buyer pushes on price (negotiating) or asks for a sample, an order is approved, the down payment is marked paid, the shipment sails, a second order (repeat). No message either way for 21 days: quiet. A quiet or lost lead reopens when the buyer writes again.
+* **Backwards only with you:** marking a lead lost is a proposal on Today; so is merging two records that look like the same company (same name and country, or an outbound company that later writes on WhatsApp). Rejecting keeps things as they are.
+* **Your note** sits next to the stage as you write it ("low-balling, don't chase").
+* **Outbound status follows:** a Lead finder prospect that becomes a buyer moves to replied, quote request or won by itself.
+* Page: **Lead registry** (filters by stage and origin, one lead's history and linked records, changes this week, records the registry could not link for you to link). Leads bot: `/status B-005` (or `2399`, or `LEAD-0003`) and `/note B-005 <text>`. The briefing lists stage changes since yesterday, and the week's on Mondays.
+* Goal: every lead has one current, correct record that every agent uses. Measured by records not linked to a lead (0), duplicates waiting for you (0) and stage changes you had to correct by hand (10% or less).
+
 ## Agent goals
 Every agent has one goal, a priority for when goals pull apart, and two or three measures the app computes from its own data (`src/lib/agents/goal-defs.ts`, `goals.ts`). For example the Quote agent: win orders at the best margin above the floor; the floor beats winning the order; measured by quoted inquiries that became orders, FOB orders under the floor (must be 0) and how often you approve its proposals. The goal is in the agent's brief, so every model call knows what it is working toward. The Agent goals and feedback page shows each agent's scorecard, `/goals` in Bot Operasi gives the short version, and an agent off its goal appears in the morning briefing. With too little data a measure says "not enough data yet" instead of a number. The Lead reader's accuracy comes from the last `npm run eval:leads` run (percentages only, in `data/eval/summary.json`). Goals guide how an agent proposes; you still decide everything.
 

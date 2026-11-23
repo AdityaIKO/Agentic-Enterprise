@@ -25,6 +25,7 @@ import { storeRates, RATE_HELP } from "../ops/rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { BuyerProfile, Store } from "../types";
 import { recordSent, type Feedback } from "../feedback";
+import { findLead, linksOf, setNote, leadOfBuyer, STAGE_NAME } from "../agents/registry";
 
 type Btn = { text: string; callback_data: string };
 const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
@@ -78,6 +79,7 @@ export function buyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }
     r.read.stage ? `Stage: ${STAGE_LABEL[r.read.stage.from]} → ${STAGE_LABEL[r.read.stage.to]}` : "",
     r.read.stopped ? "The buyer asked not to be contacted: follow-ups are stopped." : "",
     `Now: ${statusLine(b)}`,
+    ...((lr) => lr ? [`Lead ${lr.id}: ${STAGE_NAME[lr.stage]}${lr.note ? ` · your note: ${lr.note.text}` : ""}`] : [])(leadOfBuyer(load(), b.id)),
     ...(read ? readLines(read) : []),
     ...playLines(b),
     ...(a ? assistLines(a) : []),
@@ -209,6 +211,19 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     }
     if (cmd === "/buyer") { const c = splitCode(arg); return c.code ? buyerStatus(chat, c.code) : needCode(chat, "/buyer"); }
     if (cmd === "/read") { const c = splitCode(arg); if (!c.code) return needCode(chat, "/read"); const b = findByCode(load(), c.code); if (!b) return send(chat, `No buyer ${c.code}.`); const read = await readOf(b); return send(chat, [label(b), ...(read ? readLines(read) : ["Could not read this conversation."]), ...playLines(b)].join("\n")); }
+    if (cmd === "/status") {                                 // the lead's one record: ID, stage, your note, last changes, linked records
+      if (!arg) return send(chat, "Which lead? /status B-005, /status 2399 (last four digits), /status LEAD-0003 or part of the name.");
+      const st = load(), r = findLead(st, arg); if (!r) return send(chat, `No lead matches "${arg}".`);
+      const L = linksOf(st, r);
+      return send(chat, [`${r.id} · ${r.name} · ${r.origin}`, `Stage: ${STAGE_NAME[r.stage]} since ${r.stageSince.slice(0, 10)}`, r.note ? `Your note: ${r.note.text}` : "Your note: none (add one with /note)",
+        "Last changes:", ...[...r.history].reverse().slice(0, 4).map((h) => `- ${h.t.slice(0, 10)} ${h.from ? `${STAGE_NAME[h.from]} -> ` : ""}${STAGE_NAME[h.to]}: ${h.reason}`),
+        `Linked: ${L.inquiries.length} inquiries, ${L.proposals.length} proposals, ${L.orders.length} orders${L.orders.length ? ` (${L.orders.join(", ")})` : ""}`].join("\n"));
+    }
+    if (cmd === "/note") {
+      const m = arg.match(/^(\S+)\s+([\s\S]+)$/); if (!m) return send(chat, "Write: /note B-005 low-balling, don't chase");
+      const r = transact((st) => { const r = findLead(st, m[1]); if (r) setNote(st, r, m[2]); return r; });
+      return send(chat, r ? `Noted for ${r.id} ${r.name}: ${m[2].trim()}` : `No lead matches "${m[1]}".`);
+    }
     if (cmd === "/waiting") {
       const w = awaitingOwner(load()); if (!w.length) return send(chat, "No buyer is waiting for your answer.");
       return send(chat, [`Waiting for your answer (${w.length}):`, ...w.slice(0, 15).map((x) => `- ${label(x.buyer)}: ${x.hours < 48 ? `${x.hours} h` : `${Math.round(x.hours / 24)} days`} · ${STAGE_LABEL[dealOf(x.buyer).stage]}`)].join("\n"));
@@ -229,7 +244,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
   return { handle };
 }
 
-export const HELP = ["Buyers:", "/lead +961 3 123 456 <message>: first message from a buyer", "/in B-005 <message>: the buyer wrote again", "/sent B-005 <message>: what you sent the buyer", "/write B-005 <what to say>: your reply in the buyer's language", "/buyer B-005: where the conversation stands", "/read B-005: my read of the buyer (stance, what is known and missing, goal of your next message)", "/waiting: buyers waiting for your answer", "/followups: who is due for a follow-up", "/stop B-005, /resume B-005: stop or allow follow-ups", "", "Freight (moves to Bot Operasi once it is set up):", "/rate: add forwarder rates, one lane per line", "", "Tip: reply to a buyer card with text and I ask whether it is from the buyer, what you sent, or something to translate."];
+export const HELP = ["Buyers:", "/lead +961 3 123 456 <message>: first message from a buyer", "/in B-005 <message>: the buyer wrote again", "/sent B-005 <message>: what you sent the buyer", "/write B-005 <what to say>: your reply in the buyer's language", "/buyer B-005: where the conversation stands", "/read B-005: my read of the buyer (stance, what is known and missing, goal of your next message)", "/status B-005 (or 2399, or LEAD-0003): the lead's record, stage and history", "/note B-005 <text>: your own status note for the lead", "/waiting: buyers waiting for your answer", "/followups: who is due for a follow-up", "/stop B-005, /resume B-005: stop or allow follow-ups", "", "Freight (moves to Bot Operasi once it is set up):", "/rate: add forwarder rates, one lane per line", "", "Tip: reply to a buyer card with text and I ask whether it is from the buyer, what you sent, or something to translate."];
 
 /** Starts the Leads bot once per server process (only when TELEGRAM_LEADS_BOT_TOKEN is set). */
 export function startLeadsBot() {
