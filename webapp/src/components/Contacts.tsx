@@ -66,14 +66,14 @@ export function LeadsBotCard() {
 /** The conversation box on a buyer's page: log a message either way, or ask for a suggested reply. */
 export function ConversationBox({ id }: { id: string }) {
   const r = useRouter(); const [t, setT] = useState(""); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
-  const [sug, setSug] = useState<{ ok: boolean; english?: string; draft?: string; meaning?: string; decide?: string[]; note?: string; lang?: string } | null>(null);
+  const [sug, setSug] = useState<{ ok: boolean; english?: string; draft?: string; meaning?: string; decide?: string[]; note?: string; lang?: string; warnings?: string[]; read?: string[] } | null>(null);
   const post = async (action: string, text = t) => { setBusy(true); setMsg(""); const res = await fetch(`/api/customers/${id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, text }) }); const j = await res.json().catch(() => ({})); setBusy(false); return { ok: res.ok, j }; };
   return (
     <div className="card">
       <textarea rows={4} style={{ width: "100%" }} value={t} onChange={(e) => setT(e.target.value)} placeholder="Paste a message from the buyer, or what you sent them. For a suggested reply, leave it empty or write what you want to say in English or Indonesian." />
       <p className="row">
         <button className="btn" disabled={busy || t.trim().length < 2} onClick={async () => { const { ok, j } = await post("in"); setMsg(ok ? (j.kind === "duplicate" ? "Already logged." : `Logged from the buyer.${j.signals?.length ? ` Read: ${j.signals.join("; ")}` : ""}${j.inquiry ? ` New inquiry ${j.inquiry}.` : ""}`) : j.error); if (ok) { setT(""); r.refresh(); } }}>From the buyer</button>
-        <button className="btn alt" disabled={busy || t.trim().length < 2} onClick={async () => { const { ok, j } = await post("sent"); setMsg(ok ? "Logged as sent by you." : j.error); if (ok) { setT(""); setSug(null); r.refresh(); } }}>I sent this</button>
+        <button className="btn alt" disabled={busy || t.trim().length < 2} onClick={async () => { const { ok, j } = await post("sent"); setMsg(ok ? (j.feedback === "sent_diff" ? "Logged as sent by you. Your changes to the suggestion are noted for the Reply assistant." : "Logged as sent by you.") : j.error); if (ok) { setT(""); setSug(null); r.refresh(); } }}>I sent this</button>
         <button className="btn alt" disabled={busy} onClick={async () => { const { j } = await post("suggest"); setSug(j); }}>{t.trim() ? "Put it in the buyer's language" : "Suggest a reply"}</button>
         <span className="mute"> {busy ? "Working..." : msg}</span>
       </p>
@@ -81,6 +81,8 @@ export function ConversationBox({ id }: { id: string }) {
         {sug.english && <p><b>Buyer's last message in English:</b> {sug.english}</p>}
         <p><b>Suggested reply{sug.lang ? ` (${sug.lang})` : ""}:</b></p><pre dir="auto" style={{ whiteSpace: "pre-wrap" }}>{sug.draft}</pre>
         <p><b>Meaning:</b> {sug.meaning}</p>{!!sug.decide?.length && <p><b>You decide:</b> {sug.decide.join("; ")}</p>}
+        {!!sug.warnings?.length && <p><b>Check before sending:</b> {sug.warnings.join("; ")}</p>}
+        {!!sug.read?.length && <pre style={{ whiteSpace: "pre-wrap" }}>{sug.read.join("\n")}</pre>}
         <p>{/\[[A-Z][A-Z0-9 /_-]{2,}\]/.test(sug.draft ?? "") ? <span className="mute">Fill the [BLANKS] when you send it, then paste what you actually sent above and press &quot;I sent this&quot;.</span>
           : <button className="btn alt" onClick={async () => { const { ok, j } = await post("sent", sug.draft!); if (ok) { setSug(null); setMsg("Logged as sent by you."); r.refresh(); } else setMsg(j.error); }}>I sent this suggestion</button>}</p>
       </div> : <p className="mute">{sug.english ? `Buyer's last message in English: ${sug.english}. ` : ""}{sug.note}</p>)}

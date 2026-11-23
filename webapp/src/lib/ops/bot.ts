@@ -11,6 +11,8 @@
  *  and nothing here sends a message to a buyer or a supplier. Only the paired chat is answered. */
 import { load, transact, audit } from "../store";
 import { decide } from "../governance";
+import { redraftAfterReject } from "../redraft";
+import { REJECT_CODES, codeLabel, editableText, candidateRules, decideRule, type RejectCode } from "../feedback";
 import { briefing } from "../agents/briefing";
 import { receivables, cashGap } from "../agents/finance";
 import { shipmentRisk } from "../agents/logistics";
@@ -62,7 +64,8 @@ export function reportText(s: Store, now = Date.now()): string {
 }
 export function approvalCard(p: Proposal): { text: string; markup: unknown } {
   const text = [`Approval needed · ${p.agent}`, p.title, "", p.summary, ...(p.detail ? ["", p.detail.slice(0, 1500)] : []), ...(p.large ? ["", "Large order: you will be asked to confirm twice."] : [])].join("\n");
-  return { text, markup: kb([[{ text: "Approve", callback_data: `ap:${p.id}` }, { text: "Reject", callback_data: `rj:${p.id}` }]]) };
+  const row: Btn[] = [{ text: "Approve", callback_data: `ap:${p.id}` }, ...(editableText(p) !== undefined ? [{ text: "Edit", callback_data: `ed:${p.id}` }] : []), { text: "Reject", callback_data: `rj:${p.id}` }];
+  return { text: p.redraftOf ? `Redraft of ${p.redraftOf}\n${text}` : text, markup: kb([row]) };
 }
 export function alertText(f: Finding, d?: Diagnosis, p?: Proposal): string {
   const fix = p?.action.type === "system_fix" ? FIXES.find((x) => x.id === (p.action.data as { fixId?: string }).fixId) : undefined;
@@ -98,11 +101,13 @@ export function healthText(s: Store): string {
     ...shown.slice(0, 10).map((f) => `- ${LEVEL[f.level]} (${f.unit}): ${f.title}`),
     "", "Models by role:", ...route.map((r) => `- ${r.role}: ${r.model ?? "none (rules only)"}${r.provider ? ` at ${r.provider}` : ""}`)].join("\n");
 }
-export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "",
+export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "",
+  "Reject asks why; the agent learns from it and, where it makes sense, tries once more. Edit lets you send your own version and approves it.", "",
   "System problems come with a diagnosis and, where one exists, a repair card. A repair runs only when you approve it; a minute later you hear whether it worked.", "", `By itself: briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, an approval card for each new proposal, and system alerts.`];
 
 export function createOpsBot(api: Api) {
   let wrongPairs = 0; const denied = new Set<number>(), confirm = new Set<string>(); let rate = false;
+  let why: { id: string; code: RejectCode } | undefined, editing: string | undefined;     // waiting for the owner's words after Reject or Edit
   const send = (chat: number, text: string, markup?: unknown) => api.call("sendMessage", { chat_id: chat, text: text.slice(0, 4000), ...(markup ? { reply_markup: markup } : {}), disable_web_page_preview: true });
   const owner = () => slot(load()).chatId;
 
@@ -113,6 +118,33 @@ export function createOpsBot(api: Api) {
     if (d === "approved" && p.large && !second) { confirm.add(id); return send(chat, `${p.title}\n\nLarge order. Did you check the buyer's credit, the supplier's capacity and the down payment?`, kb([[{ text: "Yes, approve", callback_data: `ap2:${id}` }, { text: "Not yet", callback_data: `no:${id}` }]])); }
     try { transact((s) => decide(s, id, d, "owner (Bot Operasi)", { confirmLarge: second })); confirm.delete(id); return send(chat, `${d === "approved" ? "Approved" : "Rejected"}: ${p.title}${d === "approved" && p.action.type === "system_fix" ? "\nRepair started. Division 7 checks again in about a minute and tells you whether it worked." : d === "approved" && /send|publish|follow|reminder/.test(p.action.type) ? "\nNothing was sent: you send it yourself, as on the Today page." : ""}`); }
     catch (e) { return send(chat, `Could not record it: ${(e as Error).message}`); }
+  }
+
+  function askWhy(chat: number, id: string) {
+    const p = load().proposals.find((x) => x.id === id); if (!p) return send(chat, "That proposal is gone."); if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
+    const b = REJECT_CODES.map((c) => ({ text: c.label, callback_data: `rc:${c.id}:${id}` }));
+    return send(chat, `Why not? ${p.title}\nThe agent learns from your reason${editableText(p) !== undefined ? " and tries once more" : ""}.`, kb([b.slice(0, 3), b.slice(3)]));
+  }
+  async function rejectWith(chat: number, id: string, code: RejectCode, text?: string) {
+    why = undefined;
+    const p = load().proposals.find((x) => x.id === id); if (!p) return send(chat, "That proposal is gone."); if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
+    try { transact((s) => decide(s, id, "rejected", "owner (Bot Operasi)", { reason: { code, text } })); } catch (e) { return send(chat, `Could not record it: ${(e as Error).message}`); }
+    await send(chat, `Rejected: ${p.title}\nReason: ${codeLabel(code)}${text ? `, "${text}"` : ""}`);
+    const r = await redraftAfterReject(id);
+    if (!r.proposal) return send(chat, r.note);
+    transact((x) => { x.settings.opsBot = { ...slot(x), notified: [...(slot(x).notified ?? []), r.proposal!.id].slice(-300) }; });
+    const c = approvalCard(r.proposal); return send(chat, c.text, c.markup);
+  }
+  function approveEdited(chat: number, id: string, text: string) {
+    editing = undefined;
+    const p = load().proposals.find((x) => x.id === id); if (!p) return send(chat, "That proposal is gone."); if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
+    try { transact((s) => decide(s, id, "approved", "owner (Bot Operasi)", { editedText: text })); } catch (e) { return send(chat, `Could not record it: ${(e as Error).message}`); }
+    return send(chat, `Approved your version: ${p.title}\nYour changes are noted for the ${p.agent}. Nothing was sent: you send it yourself.`);
+  }
+  async function rulesText(chat: number) {
+    const c = candidateRules(load()); if (!c.length) return send(chat, "No new rules. A rule is suggested when the same reason or the same edit shows up twice.");
+    if (c.length > 5) await send(chat, `${c.length} rules wait; the newest 5 follow. All are on the Agent feedback page.`);
+    for (const r of [...c].reverse().slice(0, 5)) await send(chat, `${r.agent}\n${r.rule}\n${r.basis}`, kb([[{ text: "Use this rule", callback_data: `ru:a:${r.id}` }, { text: "Dismiss", callback_data: `ru:d:${r.id}` }]]));
   }
 
   async function handle(u: any) {
@@ -133,12 +165,29 @@ export function createOpsBot(api: Api) {
       const data: string = cb.data ?? "", id = data.slice(data.indexOf(":") + 1);
       if (data.startsWith("ap:")) return decideFromChat(chat, id, "approved");
       if (data.startsWith("ap2:")) return confirm.has(id) ? decideFromChat(chat, id, "approved", true) : send(chat, "Tap Approve on the card again.");
-      if (data.startsWith("rj:")) return decideFromChat(chat, id, "rejected");
+      if (data.startsWith("rj:")) return askWhy(chat, id);
+      if (data.startsWith("rc:")) {
+        const [, code, pid] = data.split(":") as [string, RejectCode, string];
+        if (code === "timing") return rejectWith(chat, pid, code);
+        why = { id: pid, code }; editing = undefined;
+        return send(chat, `${codeLabel(code)}. In a few words, what was wrong? (It helps the redraft.)`, kb([[{ text: "Skip", callback_data: `rs:${pid}` }]]));
+      }
+      if (data.startsWith("rs:")) return why?.id === id ? rejectWith(chat, id, why.code) : send(chat, "Tap Reject on the card again.");
+      if (data.startsWith("ed:")) {
+        const p = load().proposals.find((x) => x.id === id); const t = p ? editableText(p) : undefined;
+        if (!p || t === undefined) return send(chat, "That one cannot be edited here.");
+        editing = id; why = undefined;
+        await send(chat, "Send your corrected version as one message. I approve it as you write it. Here is the current text to copy:");
+        return send(chat, t);
+      }
+      if (data.startsWith("ru:")) { const [, d, rid] = data.split(":"); try { const r = transact((s) => decideRule(s, rid, d === "a" ? "active" : "dismissed", "owner (Bot Operasi)")); return send(chat, d === "a" ? `Confirmed for the ${r.agent}: ${r.rule}` : "Dismissed."); } catch (e) { return send(chat, (e as Error).message); } }
       if (data.startsWith("no:")) { confirm.delete(id); return send(chat, "Left pending. It stays on Today and in /approvals."); }
       return;
     }
+    if (text && !text.startsWith("/") && why) return rejectWith(chat, why.id, why.code, text.slice(0, 600));
+    if (text && !text.startsWith("/") && editing) return approveEdited(chat, editing, text);
     if (text && !text.startsWith("/")) { if (rate) { rate = false; return send(chat, await storeRates(text, "Bot Operasi")); } return send(chat, "Send a command. /help lists them."); }
-    const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim(); rate = false;
+    const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim(); rate = false; why = undefined; editing = undefined;
     const s = load();
     if (cmd === "/today") return send(chat, briefText(s));
     if (cmd === "/approvals") {
@@ -147,6 +196,7 @@ export function createOpsBot(api: Api) {
       for (const p of [...pend].reverse().slice(0, 5)) { const c = approvalCard(p); await send(chat, c.text, c.markup); }
       return;
     }
+    if (cmd === "/rules") return rulesText(chat);
     if (cmd === "/orders") return send(chat, ordersText(s));
     if (cmd === "/order") return send(chat, orderText(s, arg));
     if (cmd === "/cash") return send(chat, cashText(s));

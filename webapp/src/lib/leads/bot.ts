@@ -24,6 +24,7 @@ import { clarifyInquiry } from "../agents/intake";
 import { storeRates, RATE_HELP } from "../ops/rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { BuyerProfile, Store } from "../types";
+import { recordSent, type Feedback } from "../feedback";
 
 type Btn = { text: string; callback_data: string };
 const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
@@ -59,9 +60,9 @@ export function playLines(b: import("../types").BuyerProfile): string[] {
   const sit = situationsFor(b, inquiriesOf(load(), b)); if (!sit.length) return [];
   return ["", "How you handle this:", ...sit.flatMap((x) => [`${PLAYS[x].title}:`, ...PLAYS[x].how.map((h) => `- ${h}`)])];
 }
-const sitOf = (b: import("../types").BuyerProfile) => situationsFor(b, inquiriesOf(load(), b));
+export const sitOf = (b: import("../types").BuyerProfile) => situationsFor(b, inquiriesOf(load(), b));
 /** Think the conversation through first (thinker model if connected, otherwise rules). */
-const readOf = (b: import("../types").BuyerProfile, ownerAsk?: string) => thinkThrough(b, inquiriesOf(load(), b), { ownerAsk }).catch(() => undefined);
+export const readOf = (b: import("../types").BuyerProfile, ownerAsk?: string) => thinkThrough(b, inquiriesOf(load(), b), { ownerAsk }).catch(() => undefined);
 /** The card the bot sends after a buyer message. */
 export function buyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }>, a?: Assist, read?: Read): string {
   const b = r.buyer, head = r.kind === "inquiry"
@@ -90,6 +91,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
   const chats = new Map<number, St>(); let wrongPairs = 0;
   const send = (chat: number, text: string, markup?: unknown) => api.call("sendMessage", { chat_id: chat, text: text.slice(0, 4000), ...(markup ? { reply_markup: markup } : {}), disable_web_page_preview: true });
   const owner = () => slot(load()).chatId;
+  const remember = (buyerId: string, text: string) => transact((s) => { const x = s.buyers?.[buyerId]; if (x) x.suggestion = { t: new Date().toISOString(), text }; });
   const cardButtons = (b: BuyerProfile, hasDraft: boolean, reply: boolean): Btn[][] => [
     [...(hasDraft ? [{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }] : []), { text: "Write my reply", callback_data: `own:${b.id}` }],
     [...(reply ? [{ text: "It is a new inquiry", callback_data: "asinq" }] : []), { text: b.doNotContact ? "Follow-ups are stopped" : "Stop follow-ups", callback_data: `dnc:${b.id}` }]];
@@ -99,7 +101,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     if (r.kind === "duplicate") return send(chat, `Already logged: this message from ${label(r.buyer, r.masked)} is on file. Nothing changed.`);
     const fresh = load().buyers?.[r.buyer.id] ?? r.buyer, read = r.buyer.doNotContact && r.read.stopped ? undefined : await readOf(fresh);   // think first, then draft
     const a = r.buyer.doNotContact && r.read.stopped ? undefined : await assist(fresh, load().settings, { situations: sitOf(fresh), read }).catch(() => undefined);
-    if (a?.ok && a.draft) st.drafts[r.buyer.id] = a.draft; else delete st.drafts[r.buyer.id];
+    if (a?.ok && a.draft) { st.drafts[r.buyer.id] = a.draft; remember(r.buyer.id, a.draft); } else delete st.drafts[r.buyer.id];
     st.lastReply = r.kind === "reply" ? { code: r.buyer.code, text: r.text } : undefined;
     const rows = cardButtons(r.buyer, !!(a?.ok && a.draft && !blanksIn(a.draft).length), r.kind === "reply");
     if (r.kind === "inquiry" && r.inquiry.clarify?.missing.includes("product")) rows.unshift(PRODUCT_CHOICES.map((c) => ({ text: c.label, callback_data: `cp:${r.inquiry.id}:${c.category}` })));
@@ -110,12 +112,14 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
 
   function runSent(chat: number, st: St, code: string, text: string) {
     const blanks = blanksIn(text); if (blanks.length) return send(chat, `That still has ${blanks.join(", ")}. Paste the message as you actually sent it.`);
-    const b = transact((s) => { const x = findByCode(s, code); if (!x) return null; addOwnerMessage(s, x, text); return x; });
+    let fb: Feedback | null = null;
+    const b = transact((s) => { const x = findByCode(s, code); if (!x) return null; addOwnerMessage(s, x, text); fb = recordSent(s, x.id, text); return x; });
     if (!b) return send(chat, `No buyer ${code}.`);
+    const f = fb as Feedback | null, noted = f?.kind === "sent_diff" ? (f.similarity! >= 0.3 ? "Your changes to the suggestion are noted; the Reply assistant learns from them." : "You wrote your own reply; it is kept as an example for the Reply assistant.") : "";
     delete st.drafts[b.id];
     const prevOwn = (b.thread ?? []).at(-2), pc = checkDraft(text, { buyerText: (b.thread ?? []).filter((m) => m.from === "buyer").map((m) => m.text).join("\n"), followUpRightAway: prevOwn?.from === "owner" && Date.now() - Date.parse(prevOwn.t) < 3 * 3600000, facts: loadFacts() });
     const u = urgencyOf(b, b.interest?.level ?? "none");
-    return send(chat, [`Logged what you sent to ${label(b)}.`, `Now: ${statusLine(b)}`, u.due ? `Follow up on ${u.due} if no answer.` : u.why,
+    return send(chat, [`Logged what you sent to ${label(b)}.`, ...(noted ? [noted] : []), `Now: ${statusLine(b)}`, u.due ? `Follow up on ${u.due} if no answer.` : u.why,
       ...(pc.block.length || pc.warn.length ? [`Playbook check: ${[...pc.block, ...pc.warn].join("; ")}`] : [])].join("\n"));
   }
   async function runWrite(chat: number, st: St, code: string, text: string) {
@@ -123,7 +127,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     const read = await readOf(b, text);
     const a = await assist(b, load().settings, { instruction: text, situations: sitOf(b), read }).catch((e) => ({ ok: false, usedModel: false, note: (e as Error).message } as Assist));
     if (!a.ok || !a.draft) return send(chat, [a.note ?? "No draft.", ...(read ? readLines(read) : [])].join("\n"));
-    st.drafts[b.id] = a.draft;
+    st.drafts[b.id] = a.draft; remember(b.id, a.draft);
     return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.decide?.length ? `Check: ${a.decide.join("; ")}` : "", a.warnings?.length ? `Check before sending: ${a.warnings.join("; ")}` : "", ...(read ? readLines(read) : [])].filter(Boolean).join("\n"), kb([[{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
   }
   async function runRate(chat: number, st: St, text: string) { st.rate = undefined; return send(chat, await storeRates(text, "Leads bot")); }
@@ -161,7 +165,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
         return runSent(chat, st, b.code!, d);
       }
       if (data.startsWith("own:")) { if (!b) return send(chat, "Buyer not found."); st.compose = b.code; return send(chat, `What do you want to tell ${b.code}? Write it in English or Indonesian; I will put it in the buyer's language.`); }
-      if (data.startsWith("sug:")) { if (!b) return send(chat, "Buyer not found."); const read = await readOf(b); const a = await assist(b, load().settings, { situations: sitOf(b), read }); if (a.ok && a.draft) st.drafts[b.id] = a.draft; return send(chat, [label(b), ...(read ? readLines(read) : []), ...assistLines(a)].join("\n"), a.ok ? kb([[{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]) : undefined); }
+      if (data.startsWith("sug:")) { if (!b) return send(chat, "Buyer not found."); const read = await readOf(b); const a = await assist(b, load().settings, { situations: sitOf(b), read }); if (a.ok && a.draft) { st.drafts[b.id] = a.draft; remember(b.id, a.draft); } return send(chat, [label(b), ...(read ? readLines(read) : []), ...assistLines(a)].join("\n"), a.ok ? kb([[{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]) : undefined); }
       if (data.startsWith("dnc:")) return setContact(chat, id, true);
       if (data.startsWith("cp:")) {
         const [, inqId, cat] = data.split(":"); const c = PRODUCT_CHOICES.find((x) => x.category === cat); if (!c) return;

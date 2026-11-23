@@ -3,6 +3,9 @@ import { load, transact, transactAsync, audit } from "@/lib/store";
 import { logKnownBuyerMessage } from "@/lib/agents/leadin";
 import { addOwnerMessage, blanksIn } from "@/lib/leads/conversation";
 import { assistReply } from "@/lib/leads/assist";
+import { readOf, sitOf } from "@/lib/leads/bot";
+import { readLines } from "@/lib/leads/think";
+import { recordSent } from "@/lib/feedback";
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +31,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (b.action === "sent") {
     if (text.length < 2) return NextResponse.json({ error: "Paste what you sent." }, { status: 400 });
     const blanks = blanksIn(text); if (blanks.length) return NextResponse.json({ error: `Still has ${blanks.join(", ")}: fill ${blanks.length > 1 ? "them" : "it"} in, then paste what you actually sent.` }, { status: 400 });
-    transact((s) => { const x = s.buyers?.[id]; if (x) addOwnerMessage(s, x, text.slice(0, 4000)); });
-    return NextResponse.json({ ok: true });
+    const fb = transact((s) => { const x = s.buyers?.[id]; if (!x) return null; addOwnerMessage(s, x, text.slice(0, 4000)); return recordSent(s, x.id, text); });
+    return NextResponse.json({ ok: true, feedback: fb?.kind });
   }
-  if (b.action === "suggest") return NextResponse.json(await assistReply(buyer, load().settings, { instruction: text || undefined }));
+  if (b.action === "suggest") {                              // same as the Leads bot: think the conversation through first, then draft
+    const read = await readOf(buyer, text || undefined);
+    const a = await assistReply(buyer, load().settings, { instruction: text || undefined, situations: sitOf(buyer), read });
+    if (a.ok && a.draft) transact((s) => { const x = s.buyers?.[id]; if (x) x.suggestion = { t: new Date().toISOString(), text: a.draft! }; });
+    return NextResponse.json({ ...a, read: read ? readLines(read) : undefined });
+  }
   return NextResponse.json({ error: "unknown action" }, { status: 400 });
 }

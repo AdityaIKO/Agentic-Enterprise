@@ -40,7 +40,7 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
     if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
   const pend = s.proposals.filter((p) => p.status === "pending" && rt.now - Date.parse(p.createdAt) > 7 * DAY).length;
-  if (pend) out.push(f("7.1", "stale-proposals", "info", `${pend} proposal(s) waiting more than 7 days`, "Old proposals may no longer match the facts.", "Approve or reject them on Today."));
+  if (pend) out.push(f("7.1", "stale-proposals", "info", `${pend} proposal(s) waiting more than 7 days`, "Old proposals may no longer match the facts. Any still open after 21 days is closed by the morning routine.", "Approve, edit or reject them on Today."));
   return out;
 }
 

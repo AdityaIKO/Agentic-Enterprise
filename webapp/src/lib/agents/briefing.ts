@@ -17,6 +17,10 @@ export function briefing(s: Store): BriefItem[] {
   for (const n of recentNotices(s, 5)) out.push({ agent: "Agent updates", priority: n.text.startsWith("Hot buyer") ? 2 : 3, text: n.text, href: "/activity" });
   const pend = s.proposals.filter((p) => p.status === "pending").length;
   if (pend) out.push({ agent: "Governance", priority: 1, text: `${pend} agent proposal(s) wait for your approval.`, href: "/" });
+  const stale = s.proposals.filter((p) => p.status === "pending" && Date.now() - Date.parse(p.createdAt) > 7 * 86400000).length;
+  if (stale) out.push({ agent: "Governance", priority: 2, text: `${stale} of them waited more than 7 days: check the facts still hold. Anything left open after 21 days is closed.`, href: "/" });
+  const cand = (s.agentRules ?? []).filter((r) => r.status === "candidate").length;
+  if (cand) out.push({ agent: "Feedback", priority: 3, text: `${cand} rule(s) learned from your feedback wait for you to confirm or dismiss.`, href: "/feedback" });
   for (const r of receivables(s)) {
     if (r.status === "overdue") out.push({ agent: "Finance", priority: 1, text: `${r.invoice.id} is ${-r.daysToDue} days overdue (USD ${r.invoice.amountUsd.toLocaleString("en-US")}, ${r.order?.buyer}).`, href: "/finance" });
     else if (r.status === "due-soon") out.push({ agent: "Finance", priority: 2, text: `${r.invoice.id} due in ${r.daysToDue} days (USD ${r.invoice.amountUsd.toLocaleString("en-US")}).`, href: "/finance" });
