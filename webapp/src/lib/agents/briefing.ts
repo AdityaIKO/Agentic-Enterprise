@@ -6,6 +6,8 @@ import { marginTable } from "./quote";
 import { budgetPlan } from "./marketing";
 import { recentNotices } from "./bus";
 import { followUpCandidates } from "./followup";
+import { scorecards } from "./goals";
+import { BRIEFS } from "./briefs";
 
 export interface BriefItem { agent: string; priority: 1 | 2 | 3; text: string; href: string }
 
@@ -20,6 +22,10 @@ export function briefing(s: Store): BriefItem[] {
   const stale = s.proposals.filter((p) => p.status === "pending" && Date.now() - Date.parse(p.createdAt) > 7 * 86400000).length;
   if (stale) out.push({ agent: "Governance", priority: 2, text: `${stale} of them waited more than 7 days: check the facts still hold. Anything left open after 21 days is closed.`, href: "/" });
   const cand = (s.agentRules ?? []).filter((r) => r.status === "candidate").length;
+  for (const c of scorecards(s, BRIEFS).filter((c) => c.status === "off").slice(0, 3)) {
+    const off = c.scores.filter((x) => x.status === "off").map((x) => `${x.label} ${x.shown} (target ${x.target})`).join("; ");
+    out.push({ agent: c.agent, priority: 3, text: `Off its goal ("${c.goal.goal}"): ${off}.`, href: "/feedback" });
+  }
   if (cand) out.push({ agent: "Feedback", priority: 3, text: `${cand} rule(s) learned from your feedback wait for you to confirm or dismiss.`, href: "/feedback" });
   for (const r of receivables(s)) {
     if (r.status === "overdue") out.push({ agent: "Finance", priority: 1, text: `${r.invoice.id} is ${-r.daysToDue} days overdue (USD ${r.invoice.amountUsd.toLocaleString("en-US")}, ${r.order?.buyer}).`, href: "/finance" });

@@ -25,6 +25,8 @@ import { checkReliability } from "./runtime";
 import { storeRates, ratesFor, RATE_HELP } from "./rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { Proposal, Store } from "../types";
+import { scorecards } from "../agents/goals";
+import { BRIEFS } from "../agents/briefs";
 
 export interface OpsSlot extends BotSlot { mutedUntil?: string; notified?: string[]; lastBrief?: string; lastReport?: string }
 export const BRIEF_AT = "08:30", REPORT_AT = "17:30";
@@ -101,7 +103,7 @@ export function healthText(s: Store): string {
     ...shown.slice(0, 10).map((f) => `- ${LEVEL[f.level]} (${f.unit}): ${f.title}`),
     "", "Models by role:", ...route.map((r) => `- ${r.role}: ${r.model ?? "none (rules only)"}${r.provider ? ` at ${r.provider}` : ""}`)].join("\n");
 }
-export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "",
+export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "",
   "Reject asks why; the agent learns from it and, where it makes sense, tries once more. Edit lets you send your own version and approves it.", "",
   "System problems come with a diagnosis and, where one exists, a repair card. A repair runs only when you approve it; a minute later you hear whether it worked.", "", `By itself: briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, an approval card for each new proposal, and system alerts.`];
 
@@ -197,6 +199,10 @@ export function createOpsBot(api: Api) {
       return;
     }
     if (cmd === "/rules") return rulesText(chat);
+    if (cmd === "/goals") {
+      const c = scorecards(s, BRIEFS), mark = { ok: "on goal", watch: "watch", off: "OFF GOAL", no_data: "not enough data" } as const;
+      return send(chat, ["Agent goals (details on the Agent goals and feedback page):", ...c.map((x) => `${mark[x.status]}: ${x.agent}. ${x.goal.goal}${x.status === "off" || x.status === "watch" ? `\n   ${x.scores.filter((m) => m.status === "off" || m.status === "watch").map((m) => `${m.label} ${m.shown}, target ${m.target}`).join("; ")}` : ""}`)].join("\n"));
+    }
     if (cmd === "/orders") return send(chat, ordersText(s));
     if (cmd === "/order") return send(chat, orderText(s, arg));
     if (cmd === "/cash") return send(chat, cashText(s));
