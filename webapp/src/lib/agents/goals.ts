@@ -7,6 +7,7 @@ import type { Store } from "../types";
 import { floorFob } from "./quote";
 import { shipmentRisk } from "./logistics";
 import { GOALS, type Goal } from "./goal-defs";
+import { campaignResults } from "./ads";
 export { GOALS, type Goal };
 
 export interface Score { id: string; label: string; value: number | null; shown: string; n: number; target: string; status: "ok" | "watch" | "off" | "no_data"; note?: string }
@@ -112,6 +113,11 @@ export function measure(s: Store, id: string, agentNames: string[], now = Date.n
       return rate(id, "Content days approved without changes", d.filter((x) => !x.feedback.length && x.status !== "changes").length, d.length, 0.6);
     }
     case "rfq_per_100": {
+      if (s.ads?.rows.length) {                              // imported ad results: cost per qualified lead across campaigns
+        const c = campaignResults(s), sp = c.reduce((a, x) => a + x.spend, 0), q = c.reduce((a, x) => a + x.specsKnown, 0), conv = c.reduce((a, x) => a + x.results, 0);
+        if (q < MIN) return { id, label: "Qualified leads per IDR 1 million of ads", value: null, shown: `not enough data yet (${q} of ${MIN} qualified leads; ${conv} conversations so far)`, n: q, target: "rising month on month", status: "no_data" };
+        return { id, label: "Qualified leads per IDR 1 million of ads", value: (1e6 * q) / sp, shown: ((1e6 * q) / sp).toFixed(1), n: q, target: "rising month on month", status: "ok", note: "Compare campaigns on the Marketing page." };
+      }
       const sp = s.channels.reduce((a, c) => a + c.spendUsd, 0), q = s.channels.reduce((a, c) => a + c.qualifiedRfqs, 0);
       if (sp <= 0) return { id, label: "Qualified inquiries per USD 100 of ads", value: null, shown: "no spend recorded yet", n: 0, target: "rising week on week", status: "no_data" };
       return { id, label: "Qualified inquiries per USD 100 of ads", value: (100 * q) / sp, shown: ((100 * q) / sp).toFixed(2), n: q, target: "rising week on week", status: "ok", note: "The trend matters more than the level; compare with last week on the Marketing page." };

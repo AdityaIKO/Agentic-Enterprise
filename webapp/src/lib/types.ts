@@ -221,6 +221,7 @@ export interface Store {
   contentDays?: import("./content/types").ContentDay[];       // one content plan per day: brief, versions, reviews, decision
   reliability?: import("./agents/reliability").ReliabilityState;   // Division 7: last check, findings, what was already reported
   leadRecords?: Record<string, import("./agents/registry").LeadRecord>;   // one record per lead, inbound and outbound, with one ID used everywhere
+  ads?: import("./agents/ads").AdData;            // ad results imported from Ads Manager and Google Ads exports (agents/ads.ts)
   feedback?: import("./feedback").Feedback[];   // owner's reasons, edits and changes to suggestions, per agent
   agentRules?: import("./feedback").AgentRule[]; // rules learned from that feedback; active only once the owner confirms
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
