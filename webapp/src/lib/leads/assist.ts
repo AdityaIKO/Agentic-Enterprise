@@ -11,6 +11,7 @@
  *     (insurance, "traveler", accusing a supplier, a price under his private floor block the draft; too many questions, an assumed port and the like are shown as warnings).
  *  The model's text is a suggestion: nothing is sent, and the owner reads the English meaning before using it. */
 import type { BuyerProfile, Settings } from "../types";
+import { buyerLang, detectLang, LANG_NAME } from "./lang";
 import { aiJson, aiConfig, obj, str, arr, type AiConfig, type Transport } from "../ai/gateway";
 import { detectInjection } from "../ai/guard";
 import { claimsCheck } from "../agents/marketing";
@@ -70,6 +71,9 @@ export async function assistReply(b: BuyerProfile, settings: Settings, o: { inst
   const last = th.at(-1), pc = checkDraft(r.value.draft, { buyerText: th.filter((m) => m.from === "buyer").map((m) => m.text).join("\n"), ownerText: owner, followUpRightAway: last?.from === "owner" && Date.now() - Date.parse(last.t) < 3 * 3600000, facts: loadFacts() });
   const blocks = pc.block.filter((x) => !(owner && /floor/.test(x)));                                   // a price the owner wrote himself is his decision: warn, don't block
   const warnings = [...pc.warn, ...pc.block.filter((x) => owner && /floor/.test(x)).map((x) => `${x} (your own words)`)];
+  const want = buyerLang(th.filter((m) => m.from === "buyer").map((m) => m.text), r.value.lang, b.country), got = detectLang(r.value.draft);
+  if (want !== "und" && got !== "und" && got !== want && !(want === "id" && got === "ms") && !(want === "ms" && got === "id"))
+    problems.push(`it came out in ${LANG_NAME[got] ?? got}, but the buyer writes in ${LANG_NAME[want] ?? want}`);                            // always answer in the buyer's language
   if (problems.length || blocks.length) return { ok: false, usedModel: true, lang: r.value.lang, english: r.value.english, note: `The suggested reply was held back: ${[...problems, ...blocks].join("; ")}.` };
   return { ok: true, usedModel: true, lang: r.value.lang, english: r.value.english, draft: pc.fixed, meaning: r.value.meaning.replace(/\s*[—–]\s*/g, ", "), decide: r.value.decide, ...(warnings.length ? { warnings } : {}) };
 }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { load, save } from "@/lib/store";
-import { intakeMessage } from "@/lib/agents/intake";
-import { verifySignature, extractInbound, notifyOwner } from "@/lib/whatsapp";
+import { verifySignature } from "@/lib/whatsapp";
+import { handleWebhook } from "@/lib/leads/wa-flow";
+import { pushBuyerCard } from "@/lib/leads/bot";
 
 export const dynamic = "force-dynamic";
 
@@ -12,18 +12,13 @@ export function GET(req: Request) {
   return new Response("forbidden", { status: 403 });
 }
 
-/** Inbound messages. Signature must match; duplicates (Meta retries) are ignored; nothing is ever sent back. */
+/** Buyer messages and the owner's own app replies (subscribe the "messages" and "smb_message_echoes" fields).
+ *  The signature must match. The work (reading, the automatic first reply, the Leads bot card) runs after the 200, so Meta does not time out
+ *  and retry; retried ids are skipped anyway (leads/wa-flow.ts). */
 export async function POST(req: Request) {
   const raw = await req.text();
   if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), process.env.WHATSAPP_APP_SECRET ?? "")) return new Response("bad signature", { status: 401 });
   let payload: unknown; try { payload = JSON.parse(raw); } catch { return new Response("bad json", { status: 400 }); }
-  const { texts, ignored } = extractInbound(payload);
-  const s = load(); let created = 0;
-  for (const m of texts) {
-    if (s.inquiries.some((i) => i.source?.messageId === m.id)) continue;
-    const inq = await intakeMessage(s, m.text, "whatsapp", m.fromMasked, m.id); created++;
-    await notifyOwner(`New WhatsApp inquiry ${inq.id}: ${inq.parsed.category ?? "?"} ${inq.parsed.qtyT ?? "?"} t ${inq.parsed.country ?? ""}${inq.ai?.flags.length ? " (flagged)" : ""}`);
-  }
-  if (created) save(s);
-  return NextResponse.json({ received: texts.length, created, ignoredNonText: ignored });          // 200 quickly so Meta does not retry
+  void handleWebhook(payload, { push: pushBuyerCard }).catch(() => undefined);   // errors are written to the audit log and Division 7 inside
+  return NextResponse.json({ ok: true });
 }

@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 // Optional HTTP Basic auth: set APP_PASSWORD (user "admin"). Leave empty for local use.
 export function middleware(req: NextRequest) {
   const pw = process.env.APP_PASSWORD;
-  if (!pw || req.nextUrl.pathname === "/api/health") return NextResponse.next();
+  // Meta cannot log in: the WhatsApp webhook proves itself with its own signature instead (whatsapp.ts verifySignature).
+  if (!pw || req.nextUrl.pathname === "/api/health" || req.nextUrl.pathname === "/api/whatsapp/webhook") return NextResponse.next();
   const h = req.headers.get("authorization") || "";
   if (h.startsWith("Basic ")) {
     const [u, p] = atob(h.slice(6)).split(":");

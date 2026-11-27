@@ -132,6 +132,7 @@ export interface Settings {
   content?: import("./content/types").ContentSettings;                  // content studio schedule, platforms, languages, seasons (see lib/content/plan.ts)
   leadsBot?: import("./telegram-core").BotSlot;                         // the Leads Telegram bot: paired chat, one-time pairing code, polling offset
   aiPausedUntil?: string;
+  waGreet?: import("./leads/greet").GreetSettings;                        // the automatic first WhatsApp reply: on/off and the wording approved per language
   openers?: import("./leads/openers").Opener[];                          // the owner's own pre-filled ad and form openers (Settings)                                               // the model is paused (owner-approved Division 7 repair); calls fall back to rules
   opsBot?: import("./ops/bot").OpsSlot;                                 // the Operations Telegram bot: paired chat, mute, what was already sent
   contactPasskey?: import("./contacts").Passkey;                         // shows full buyer phone numbers on the Customers page (scrypt hash only)
@@ -204,6 +205,7 @@ export interface BuyerProfile {
   followups?: { t: string; kind: string; decision: "approved" | "rejected"; inquiryId?: string }[];   // follow-up drafts the owner decided on
   suggestion?: { t: string; text: string };   // the last reply the Leads bot suggested, compared with what the owner actually sent
   doNotContact?: boolean;       // owner stopped follow-ups for this buyer
+  greetedAt?: string; greetError?: string;   // the automatic first WhatsApp reply (leads/greet.ts): when it went out, or why it failed
   phone?: import("./contacts").SealedPhone;   // WhatsApp number: masked for display, hash for matching, sealed for the owner (see contacts.ts)
   country?: string;             // from the phone's country code (display and language hint only)
   thread?: import("./leads/conversation").ThreadMsg[];   // the conversation both ways (buyer messages and what the owner sent), newest last, capped
@@ -226,6 +228,7 @@ export interface Store {
   feedback?: import("./feedback").Feedback[];   // owner's reasons, edits and changes to suggestions, per agent
   agentRules?: import("./feedback").AgentRule[]; // rules learned from that feedback; active only once the owner confirms
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
+  wa?: { seen: string[]; sent: string[]; lastIn?: string; lastError?: string };   // WhatsApp ids already handled (Meta retries) and sent by the app (to skip their echoes)
   vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
   blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
   leads: Lead[];

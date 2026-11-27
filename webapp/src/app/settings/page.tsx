@@ -4,6 +4,7 @@ import { RoutinesForm } from "@/components/OfficeControls";
 import { ROUTINES, routineConfig } from "@/lib/routines";
 import { OpsBotCard } from "@/components/OpsBot";
 import { OpenersCard } from "@/components/Openers";
+import { GreetingCard } from "@/components/Greeting";
 import { routingTable } from "@/lib/ai/gateway";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,8 @@ export default function Settings() {
       </tbody></table>
       <h3>Lead openers (ads and website form)</h3>
       <OpenersCard />
+      <h3>WhatsApp: automatic first reply</h3>
+      <GreetingCard />
       <h3>Bot Operasi</h3>
       <OpsBotCard />
     </div>

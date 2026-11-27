@@ -40,6 +40,14 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
     if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
+  if (rt.env.WHATSAPP_APP_SECRET || rt.env.WHATSAPP_TOKEN) {          // WhatsApp: the automatic first reply and sending
+    const tok = !!rt.env.WHATSAPP_TOKEN, pid = !!rt.env.WHATSAPP_PHONE_NUMBER_ID;
+    if (tok !== pid) out.push(f("7.1", "wa-config", "warn", "WhatsApp sending half set up", `${tok ? "WHATSAPP_PHONE_NUMBER_ID" : "WHATSAPP_TOKEN"} is missing, so nothing can be sent.`, "Add the missing value to webapp/.env and restart."));
+    if (s.settings.waGreet?.on && !(tok && pid)) out.push(f("7.1", "wa-greet-off", "info", "Automatic first reply is on but cannot send", "Sending is not set up, so new buyers get no automatic reply.", "Set WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID, or turn the reply off on Settings."));
+    for (const b of Object.values(s.buyers ?? {}).filter((x) => x.greetError && !x.greetedAt && rt.now - Date.parse(x.lastSeen) < DAY && !(x.thread ?? []).some((m) => m.from === "owner")))
+      out.push(f("7.1", `wa-greet-${b.id}`, "warn", `${b.code} got no first reply`, `The automatic reply failed: ${b.greetError}`, "Reply from your phone within 24 hours of the buyer's message (it also opens the free window for ad leads)."));
+    if (s.wa?.lastError && rt.now - Date.parse(s.wa.lastError.slice(0, 16) + ":00Z") < DAY) out.push(f("7.1", "wa-error", "warn", "A WhatsApp message could not be processed", s.wa.lastError, "Check the audit log; the buyer may need to be logged by hand with /lead."));
+  }
   const th = trackHealth(s, rt.now);                       // the AIS feed, only while a vessel is tracked
   if (th.live) {
     const a = rt.ais;

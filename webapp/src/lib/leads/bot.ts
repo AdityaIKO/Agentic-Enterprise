@@ -8,7 +8,8 @@
  *   /buyer B-005, /waiting, /followups, /stop B-005, /resume B-005, /rate (only while Bot Operasi is not set up; then rates go there)
  *  Before any suggested reply the bot thinks the conversation through first (think.ts) and the draft follows that read.
  *  Replying (Telegram "reply") to a buyer card with text asks whether it is from the buyer, what you sent, or something to translate.
- *  Only the paired chat is answered. Replies show the masked number only. Nothing here sends anything to a buyer. */
+ *  Only the paired chat is answered. Replies show the masked number only. Nothing is sent to a buyer except when the owner taps
+ *  "Send on WhatsApp" under a draft (Cloud API set up, within 24 hours of the buyer's last message; leads/wa-flow.ts). */
 import { load, transact, transactAsync, audit } from "../store";
 import { logLeadMessage, logKnownBuyerMessage, findByCode, type LeadResult } from "../agents/leadin";
 import { followUpCandidates, runFollowUps } from "../agents/followup";
@@ -26,6 +27,8 @@ import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { BuyerProfile, Store } from "../types";
 import { recordSent, type Feedback } from "../feedback";
 import { findLead, linksOf, setNote, leadOfBuyer, STAGE_NAME } from "../agents/registry";
+import { canSend, windowLeftH, notifyOwner } from "../whatsapp";
+import { sendApproved, lastBuyerAt, noteAfterCall } from "./wa-flow";
 
 type Btn = { text: string; callback_data: string };
 const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
@@ -94,11 +97,13 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
   const send = (chat: number, text: string, markup?: unknown) => api.call("sendMessage", { chat_id: chat, text: text.slice(0, 4000), ...(markup ? { reply_markup: markup } : {}), disable_web_page_preview: true });
   const owner = () => slot(load()).chatId;
   const remember = (buyerId: string, text: string) => transact((s) => { const x = s.buyers?.[buyerId]; if (x) x.suggestion = { t: new Date().toISOString(), text }; });
+  const waBtn = (b: BuyerProfile, ok: boolean): Btn[] => ok && canSend() && b.phone?.enc && !b.doNotContact && windowLeftH(lastBuyerAt(b)) > 0 ? [{ text: "Send on WhatsApp", callback_data: `wa:${b.id}` }] : [];
   const cardButtons = (b: BuyerProfile, hasDraft: boolean, reply: boolean): Btn[][] => [
+    ...(hasDraft && waBtn(b, true).length ? [waBtn(b, true)] : []),
     [...(hasDraft ? [{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }] : []), { text: "Write my reply", callback_data: `own:${b.id}` }],
     [...(reply ? [{ text: "It is a new inquiry", callback_data: "asinq" }] : []), { text: b.doNotContact ? "Follow-ups are stopped" : "Stop follow-ups", callback_data: `dnc:${b.id}` }]];
 
-  async function afterBuyer(chat: number, st: St, r: LeadResult) {
+  async function afterBuyer(chat: number, st: St, r: LeadResult, note?: string) {
     if (r.kind === "error") return send(chat, r.error);
     if (r.kind === "duplicate") return send(chat, `Already logged: this message from ${label(r.buyer, r.masked)} is on file. Nothing changed.`);
     const fresh = load().buyers?.[r.buyer.id] ?? r.buyer, read = r.buyer.doNotContact && r.read.stopped ? undefined : await readOf(fresh);   // think first, then draft
@@ -107,7 +112,13 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     st.lastReply = r.kind === "reply" ? { code: r.buyer.code, text: r.text } : undefined;
     const rows = cardButtons(r.buyer, !!(a?.ok && a.draft && !blanksIn(a.draft).length), r.kind === "reply");
     if (r.kind === "inquiry" && r.inquiry.clarify?.missing.includes("product")) rows.unshift(PRODUCT_CHOICES.map((c) => ({ text: c.label, callback_data: `cp:${r.inquiry.id}:${c.category}` })));
-    return send(chat, buyerCard(r, a, read), kb(rows));
+    return send(chat, `${note ? `${note}\n\n` : ""}${buyerCard(r, a, read)}`, kb(rows));
+  }
+  /** A buyer message that came in through the WhatsApp webhook: the same card as a pasted one, sent to the paired chat. */
+  async function push(r: Exclude<LeadResult, { kind: "duplicate" | "error" }>, note?: string) {
+    const chat = owner(); if (!chat) return notifyOwner(`WhatsApp: ${r.buyer.code} wrote${note ? `. ${note}` : ""} (pair the Leads bot to get cards)`);
+    const st: St = chats.get(chat) ?? { drafts: {} }; chats.set(chat, st);
+    return afterBuyer(chat, st, r, `On WhatsApp${note ? `: ${note}` : ""}`);
   }
   const runLead = async (chat: number, st: St, phone: string, text: string, force?: "inquiry" | "reply") => { st.lead = undefined; try { return afterBuyer(chat, st, await transactAsync((s) => logLeadMessage(s, phone, text, { channel: "whatsapp", force }))); } catch (e) { return send(chat, `Could not log it: ${(e as Error).message}`); } };
   const runIn = async (chat: number, st: St, code: string, text: string, force?: "inquiry" | "reply") => { try { return afterBuyer(chat, st, await transactAsync((s) => logKnownBuyerMessage(s, code, text, { force }))); } catch (e) { return send(chat, `Could not log it: ${(e as Error).message}`); } };
@@ -130,7 +141,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     const a = await assist(b, load().settings, { instruction: text, situations: sitOf(b), read }).catch((e) => ({ ok: false, usedModel: false, note: (e as Error).message } as Assist));
     if (!a.ok || !a.draft) return send(chat, [a.note ?? "No draft.", ...(read ? readLines(read) : [])].join("\n"));
     st.drafts[b.id] = a.draft; remember(b.id, a.draft);
-    return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.decide?.length ? `Check: ${a.decide.join("; ")}` : "", a.warnings?.length ? `Check before sending: ${a.warnings.join("; ")}` : "", ...(read ? readLines(read) : [])].filter(Boolean).join("\n"), kb([[{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
+    return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.decide?.length ? `Check: ${a.decide.join("; ")}` : "", a.warnings?.length ? `Check before sending: ${a.warnings.join("; ")}` : "", ...(read ? readLines(read) : [])].filter(Boolean).join("\n"), kb([...(blanksIn(a.draft).length ? [] : [waBtn(b, true)].filter((x) => x.length)), [{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
   }
   async function runRate(chat: number, st: St, text: string) { st.rate = undefined; return send(chat, await storeRates(text, "Leads bot")); }
   function setContact(chat: number, buyerId: string, stop: boolean) {
@@ -166,8 +177,14 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
         const blanks = blanksIn(d); if (blanks.length) return send(chat, `The suggestion still has ${blanks.join(", ")}. Fill ${blanks.length > 1 ? "them" : "it"} in when you send it, then paste what you actually sent: /sent ${b.code} ...`);
         return runSent(chat, st, b.code!, d);
       }
+      if (data.startsWith("wa:")) {
+        const d = st.drafts[id]; if (!d || !b) return send(chat, "That draft is no longer here. Ask for a new one, or send it from your phone and log it with /sent.");
+        const blanks = blanksIn(d); if (blanks.length) return send(chat, `The draft still has ${blanks.join(", ")}. Use "Write my reply" with the values, or send it from your phone.`);
+        const res = await sendApproved(b.id, d); if (!res.ok) return send(chat, res.error);
+        await send(chat, `Sent to ${label(res.b)} on WhatsApp.`); return runSent(chat, st, b.code!, d);
+      }
       if (data.startsWith("own:")) { if (!b) return send(chat, "Buyer not found."); st.compose = b.code; return send(chat, `What do you want to tell ${b.code}? Write it in English or Indonesian; I will put it in the buyer's language.`); }
-      if (data.startsWith("sug:")) { if (!b) return send(chat, "Buyer not found."); const read = await readOf(b); const a = await assist(b, load().settings, { situations: sitOf(b), read }); if (a.ok && a.draft) { st.drafts[b.id] = a.draft; remember(b.id, a.draft); } return send(chat, [label(b), ...(read ? readLines(read) : []), ...assistLines(a)].join("\n"), a.ok ? kb([[{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]) : undefined); }
+      if (data.startsWith("sug:")) { if (!b) return send(chat, "Buyer not found."); const read = await readOf(b); const a = await assist(b, load().settings, { situations: sitOf(b), read }); if (a.ok && a.draft) { st.drafts[b.id] = a.draft; remember(b.id, a.draft); } return send(chat, [label(b), ...(read ? readLines(read) : []), ...assistLines(a)].join("\n"), a.ok ? kb([...(a.draft && !blanksIn(a.draft).length ? [waBtn(b, true)].filter((x) => x.length) : []), [{ text: "I sent the suggestion", callback_data: `sent:${b.id}` }, { text: "Write my reply", callback_data: `own:${b.id}` }]]) : undefined); }
       if (data.startsWith("dnc:")) return setContact(chat, id, true);
       if (data.startsWith("cp:")) {
         const [, inqId, cat] = data.split(":"); const c = PRODUCT_CHOICES.find((x) => x.category === cat); if (!c) return;
@@ -234,6 +251,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
       if (w.length) lines.push("", `${w.length} buyer(s) are waiting for your answer instead (/waiting).`);
       return send(chat, lines.join("\n"), c.length ? kb([[{ text: "Draft them for approval", callback_data: "fudraft" }]]) : undefined);
     }
+    if (cmd === "/called") { const c = splitCode(arg), b = c.code ? findByCode(load(), c.code) : undefined; if (!b) return needCode(chat, cmd); return send(chat, canSend() ? await noteAfterCall(b.id) : "Sending is not set up (WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID). Tell the buyer from your phone that you handle enquiries by message."); }
     if (cmd === "/stop" || cmd === "/resume") { const c = splitCode(arg), b = c.code ? findByCode(load(), c.code) : undefined; if (!b) return needCode(chat, cmd); return setContact(chat, b.id, cmd === "/stop"); }
     if (cmd === "/rate") {
       if (process.env.TELEGRAM_OPS_BOT_TOKEN) return send(chat, "Freight rates now go to Bot Operasi: send /rate there.");
@@ -241,14 +259,20 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     }
     return send(chat, HELP.join("\n"));
   }
-  return { handle };
+  return { handle, push };
+}
+let active: ReturnType<typeof createLeadsBot> | undefined;
+/** Used by the WhatsApp webhook: show a buyer card in the Leads bot (falls back to NOTIFY_URL when the bot is not running). */
+export async function pushBuyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }>, note?: string) {
+  if (active) return active.push(r, note);
+  return notifyOwner(`WhatsApp: ${r.buyer.code} wrote${note ? `. ${note}` : ""}`);
 }
 
-export const HELP = ["Buyers:", "/lead +961 3 123 456 <message>: first message from a buyer", "/in B-005 <message>: the buyer wrote again", "/sent B-005 <message>: what you sent the buyer", "/write B-005 <what to say>: your reply in the buyer's language", "/buyer B-005: where the conversation stands", "/read B-005: my read of the buyer (stance, what is known and missing, goal of your next message)", "/status B-005 (or 2399, or LEAD-0003): the lead's record, stage and history", "/note B-005 <text>: your own status note for the lead", "/waiting: buyers waiting for your answer", "/followups: who is due for a follow-up", "/stop B-005, /resume B-005: stop or allow follow-ups", "", "Freight (moves to Bot Operasi once it is set up):", "/rate: add forwarder rates, one lane per line", "", "Tip: reply to a buyer card with text and I ask whether it is from the buyer, what you sent, or something to translate."];
+export const HELP = ["Buyers:", "/lead +961 3 123 456 <message>: first message from a buyer", "/in B-005 <message>: the buyer wrote again", "/sent B-005 <message>: what you sent the buyer", "/write B-005 <what to say>: your reply in the buyer's language", "/buyer B-005: where the conversation stands", "/read B-005: my read of the buyer (stance, what is known and missing, goal of your next message)", "/status B-005 (or 2399, or LEAD-0003): the lead's record, stage and history", "/note B-005 <text>: your own status note for the lead", "/waiting: buyers waiting for your answer", "/followups: who is due for a follow-up", "/stop B-005, /resume B-005: stop or allow follow-ups", "/called B-005: the buyer tried to call; send the \"we handle enquiries by message\" note in their language", "", "WhatsApp (when connected): buyer messages arrive here by themselves, and \"Send on WhatsApp\" sends an approved reply within 24 hours of the buyer's last message. Outside that window, send from your phone (free) and log it.", "", "Freight (moves to Bot Operasi once it is set up):", "/rate: add forwarder rates, one lane per line", "", "Tip: reply to a buyer card with text and I ask whether it is from the buyer, what you sent, or something to translate."];
 
 /** Starts the Leads bot once per server process (only when TELEGRAM_LEADS_BOT_TOKEN is set). */
 export function startLeadsBot() {
   const api = makeApi(process.env.TELEGRAM_LEADS_BOT_TOKEN!);
-  const bot = createLeadsBot(api);
+  const bot = createLeadsBot(api); active = bot;
   return runPolling("leads", api, bot.handle, () => slot(load()).offset, (offset) => transact((s) => { if (s.settings.leadsBot?.chatId) s.settings.leadsBot = { ...s.settings.leadsBot, offset }; }));
 }
