@@ -6,7 +6,7 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
-    "test": "tsx --test src/lib/agents/agents.test.ts src/lib/ai/ai.test.ts src/lib/office/office.test.ts src/lib/office/feed.test.ts src/lib/routines.test.ts src/lib/office/ask.test.ts src/lib/content/content.test.ts src/lib/content/telegram.test.ts src/lib/ops.test.ts src/lib/leads/leads.test.ts src/lib/leads/read.test.ts src/lib/ops/ops-bot.test.ts src/lib/leads/interest.test.ts src/lib/leads/playbook.test.ts src/lib/leads/think.test.ts src/lib/feedback.test.ts src/lib/agents/goals.test.ts src/lib/agents/registry.test.ts src/lib/agents/ads.test.ts",
+    "test": "tsx --test src/lib/agents/agents.test.ts src/lib/ai/ai.test.ts src/lib/office/office.test.ts src/lib/office/feed.test.ts src/lib/routines.test.ts src/lib/office/ask.test.ts src/lib/content/content.test.ts src/lib/content/telegram.test.ts src/lib/ops.test.ts src/lib/leads/leads.test.ts src/lib/leads/read.test.ts src/lib/ops/ops-bot.test.ts src/lib/leads/interest.test.ts src/lib/leads/playbook.test.ts src/lib/leads/think.test.ts src/lib/feedback.test.ts src/lib/agents/goals.test.ts src/lib/agents/registry.test.ts src/lib/agents/ads.test.ts src/lib/agents/vessel.test.ts src/lib/agents/blcheck.test.ts",
     "guard": "node scripts/guard.mjs",
     "eval:leads": "tsx scripts/eval-leads.ts"
   },

@@ -22,7 +22,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
   p.status = decision; p.decidedAt = new Date().toISOString();
   if (decision === "rejected") p.reason = opts.reason ?? { code: "other" };
   const changed = edited !== undefined && edited !== before!.trim();
-  if (changed) { p.editedFrom = before; p.detail = edited; const d0 = p.action.data as Record<string, unknown>; if (p.action.type === "follow_up" && d0) d0.text = edited; }
+  if (changed) { p.editedFrom = before; p.detail = edited; const d0 = p.action.data as Record<string, unknown>; if (["follow_up", "vessel_update", "bl_review"].includes(p.action.type) && d0) d0.text = edited; }
   audit(s, actor, `proposal.${decision}`, `${p.id}: ${p.title}${decision === "rejected" ? ` (reason: ${codeLabel(p.reason?.code)}${p.reason?.text ? `, ${p.reason.text.slice(0, 120)}` : ""})` : changed ? " (edited by the owner before approving)" : ""}`);
   if (!opts.system) {                                       // the owner's feedback, per agent; system expiry is not feedback
     if (decision === "rejected") recordFeedback(s, { agent: p.agent, kind: "rejected", proposalId: p.id, code: p.reason!.code, text: p.reason!.text, before });
@@ -77,6 +77,19 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
       break;
     }
     case "lead_merge": mergeLeads(s, d.keep, d.drop); break;
+    case "vessel_update": {                                  // the tracker saw a milestone: the owner agrees with the status and sends the buyer update himself
+      const sh = s.shipments.find((x) => x.id === d.shipmentId);
+      if (sh && d.to && sh.status !== d.to) { sh.status = d.to; audit(s, "system", "shipment.status", `${sh.id}: ${d.to} (AIS milestone, you approved ${p.id})`); }
+      if (sh && d.to === "sailed") { const o = s.orders.find((x) => x.id === sh.orderId); if (o && o.status !== "closed") o.status = "shipped"; }
+      audit(s, "system", "vessel_update.recorded", `${p.id} approved. You send the buyer update yourself (copy the text).`);
+      break;
+    }
+    case "bl_review": {                                      // accepted: the B/L counts as done; not accepted: the owner sends the correction request
+      const sh = s.shipments.find((x) => x.id === d.shipmentId);
+      if (sh && d.accept) { if (!sh.docsDone.some((x) => /^bill of lading/i.test(x))) sh.docsDone.push("Bill of lading"); if (d.blNo) sh.blNo = d.blNo; const v = s.vessels?.[sh.id]; if (v && d.blNo) v.bl = d.blNo; }
+      audit(s, "system", "bl_review.recorded", d.accept ? `${p.id}: B/L marked done on ${d.shipmentId}` : `${p.id} approved. You send the correction request to the forwarder (copy the text).`);
+      break;
+    }
     default: break;
   }
   syncLeads(s);

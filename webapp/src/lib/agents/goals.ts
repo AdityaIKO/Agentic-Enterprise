@@ -8,6 +8,7 @@ import { floorFob } from "./quote";
 import { shipmentRisk } from "./logistics";
 import { GOALS, type Goal } from "./goal-defs";
 import { campaignResults } from "./ads";
+import { trackHealth } from "./vessel-health";
 export { GOALS, type Goal };
 
 export interface Score { id: string; label: string; value: number | null; shown: string; n: number; target: string; status: "ok" | "watch" | "off" | "no_data"; note?: string }
@@ -138,6 +139,18 @@ export function measure(s: Store, id: string, agentNames: string[], now = Date.n
     case "fresh_lanes": {
       const lanes = new Map<string, string>(); for (const r of s.freightRates ?? []) { const k = `${r.lane}|${r.container}`; if (!lanes.has(k) || r.quotedOn > lanes.get(k)!) lanes.set(k, r.quotedOn); }
       return rate(id, "Lanes with a quote from the last 30 days", [...lanes.values()].filter((t) => now - Date.parse(t) <= 30 * DAY).length, lanes.size, 0.8, undefined, 1);
+    }
+    case "bl_checked": {
+      const sh = s.shipments.filter((x) => x.status === "sailed" || x.status === "arrived");
+      return rate(id, "Sailed shipments whose B/L was checked first", sh.filter((x) => s.blChecks?.[x.id]).length, sh.length, 0.9, undefined, 1);
+    }
+    case "sailed_tracked": {
+      const sh = s.shipments.filter((x) => x.status === "sailed");
+      return rate(id, "Shipments at sea with a vessel linked", sh.filter((x) => s.vessels?.[x.id]?.mmsi).length, sh.length, 0.9, "Link it with /track once the B/L is out.", 1);
+    }
+    case "signal_fresh": {
+      const h = trackHealth(s, now);
+      return rate(id, "Tracked vessels seen on AIS in the last 24 h", h.fresh, h.live, 0.6, "Below target is normal in the open ocean; it should recover near the coast.", 1);
     }
     case "open_critical": { const f = (s.reliability?.findings ?? []).filter((x) => x.level === "critical"); return count(id, "Open critical findings", f.length, f.length, 0); }
     case "repairs_worked": {

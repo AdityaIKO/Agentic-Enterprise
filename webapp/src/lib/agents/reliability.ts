@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Store } from "../types";
 import { audit, auditIntact, dataFile } from "../store";
+import { trackHealth } from "./vessel-health";
 import { aiConfig, aiLog, aiUsage, endpointFor, modelPausedUntil, type AiCall } from "../ai/gateway";
 
 export type Level = "ok" | "info" | "warn" | "critical";
@@ -24,7 +25,7 @@ export interface Finding { key: string; unit: Unit; level: Level; title: string;
 export interface ReliabilityState { lastRun?: string; findings: Finding[]; reported: Record<string, string>; lastBackup?: string; verify?: Record<string, { fixId: string; at: string }> }
 export interface Verified { key: string; fixId: string; ok: boolean; title: string }
 export const VERIFY_AFTER_MS = 60000;
-export interface Runtime { scheduler: boolean; bots: Record<string, boolean>; env: Record<string, string | undefined>; now: number; guardFile?: string; backupDir?: string }
+export interface Runtime { scheduler: boolean; bots: Record<string, boolean>; env: Record<string, string | undefined>; now: number; guardFile?: string; backupDir?: string; ais?: { state: string; since?: string; lastMessage?: string; error?: string } }
 
 const DAY = 86400000;
 const since = (s: Store, ms: number, now: number) => s.audit.filter((a) => now - Date.parse(a.t) < ms);
@@ -39,6 +40,13 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
     if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
+  const th = trackHealth(s, rt.now);                       // the AIS feed, only while a vessel is tracked
+  if (th.live) {
+    const a = rt.ais;
+    if (!rt.env.AISSTREAM_API_KEY) out.push(f("7.1", "ais-off", "info", `${th.live} vessel(s) tracked, AIS feed off`, "AISSTREAM_API_KEY is not set, so no positions come in. The vessels and last positions are kept.", "Get a free key at aisstream.io, put AISSTREAM_API_KEY=... in webapp/.env and restart."));
+    else if (a && a.state !== "connected") out.push(f("7.1", "ais-down", "warn", "AIS feed not connected", `State ${a.state}${a.error ? `: ${a.error}` : ""}. It retries by itself, waiting up to 5 minutes between tries.`, "If it stays down: check the key on aisstream.io and the internet connection, then restart the app."));
+    for (const v of th.silent) out.push(f("7.1", `ais-silent-${v.shipmentId}`, "info", `No AIS position for ${v.vessel} in 48 h`, v.last ? `Last seen ${v.last.at.slice(0, 16).replace("T", " ")} UTC. Normal in the open ocean, where land receivers do not reach.` : "No position since it was linked. The MMSI may be wrong.", v.last ? "Nothing to do unless it lasts past the ETA. /vessels shows the last position." : "Check the MMSI with the carrier and /track again."));
+  }
   const pend = s.proposals.filter((p) => p.status === "pending" && rt.now - Date.parse(p.createdAt) > 7 * DAY).length;
   if (pend) out.push(f("7.1", "stale-proposals", "info", `${pend} proposal(s) waiting more than 7 days`, "Old proposals may no longer match the facts. Any still open after 21 days is closed by the morning routine.", "Approve, edit or reject them on Today."));
   return out;

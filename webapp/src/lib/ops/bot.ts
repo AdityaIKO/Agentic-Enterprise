@@ -6,7 +6,7 @@
  *   at once  an approval card for every new proposal, with Approve and Reject; a large order (3 or more 40ft) asks a second time
  *   at once  Division 7 warnings and critical findings with the diagnosis (critical ones also while muted); a repair card when one fits,
  *            and a minute after an approved repair, whether it worked
- *  On request: /today /approvals /orders /order SO-.. /cash /suppliers /rate /rates <port> /health /mute <hours> /help
+ *  On request: /today /approvals /orders /order SO-.. /cash /suppliers /rate /rates <port> /track /vessels /untrack /bl /health /mute <hours> /help
  *  Approving here is the owner's decision, the same as on the Today page (governance.decide). The bot never approves anything itself,
  *  and nothing here sends a message to a buyer or a supplier. Only the paired chat is answered. */
 import { load, transact, audit } from "../store";
@@ -27,6 +27,9 @@ import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { Proposal, Store } from "../types";
 import { scorecards } from "../agents/goals";
 import { BRIEFS } from "../agents/briefs";
+import { parseTrack, track, untrack, trackText, parseWatch, watchVessel } from "../agents/vessel";
+import { reviewBl, checkText, vesselFromBl } from "../agents/blcheck";
+import { startAis, aisKey, aisStatus } from "./ais";
 
 export interface OpsSlot extends BotSlot { mutedUntil?: string; notified?: string[]; lastBrief?: string; lastReport?: string }
 export const BRIEF_AT = "08:30", REPORT_AT = "17:30";
@@ -103,12 +106,18 @@ export function healthText(s: Store): string {
     ...shown.slice(0, 10).map((f) => `- ${LEVEL[f.level]} (${f.unit}): ${f.title}`),
     "", "Models by role:", ...route.map((r) => `- ${r.role}: ${r.model ?? "none (rules only)"}${r.provider ? ` at ${r.provider}` : ""}`)].join("\n");
 }
-export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "",
+export function vesselsText(s: Store, now = Date.now()): string {
+  const vs = Object.values(s.vessels ?? {}); const a = aisStatus();
+  if (!vs.length) return "No vessel tracked. For an order: /track SO-2402 MV Baltic Star 563012345 BL-123. Any ship: paste its MMSI or IMO, for example 563012345 MV Baltic Star to Mersin.";
+  const feed = !aisKey() ? "AIS feed off (no AISSTREAM_API_KEY)." : a.state === "connected" ? `AIS feed connected, ${a.messages} message(s) since ${a.since?.slice(11, 16) ?? "start"} UTC.` : `AIS feed ${a.state}${a.error ? `: ${a.error}` : ""}.`;
+  return [feed, "", ...vs.map((v) => trackText(s, v, now))].join("\n\n");
+}
+export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "/track SO-2402 MV Baltic Star 563012345 BL-123: follow the vessel on AIS once the B/L is out", "Any ship, no order needed: /track MSC AMEERA III, paste its MMSI or IMO, or paste a B/L (even an old one)", "/vessels: where the tracked vessels are; /untrack SO-2402 or /untrack 563012345 to stop", "/bl SO-2402: check the forwarder's B/L draft (paste it after)", "",
   "Reject asks why; the agent learns from it and, where it makes sense, tries once more. Edit lets you send your own version and approves it.", "",
   "System problems come with a diagnosis and, where one exists, a repair card. A repair runs only when you approve it; a minute later you hear whether it worked.", "", `By itself: briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, an approval card for each new proposal, and system alerts.`];
 
 export function createOpsBot(api: Api) {
-  let wrongPairs = 0; const denied = new Set<number>(), confirm = new Set<string>(); let rate = false;
+  let wrongPairs = 0; const denied = new Set<number>(), confirm = new Set<string>(); let rate = false, blFor: string | undefined;
   let why: { id: string; code: RejectCode } | undefined, editing: string | undefined;     // waiting for the owner's words after Reject or Edit
   const send = (chat: number, text: string, markup?: unknown) => api.call("sendMessage", { chat_id: chat, text: text.slice(0, 4000), ...(markup ? { reply_markup: markup } : {}), disable_web_page_preview: true });
   const owner = () => slot(load()).chatId;
@@ -147,6 +156,23 @@ export function createOpsBot(api: Api) {
     const c = candidateRules(load()); if (!c.length) return send(chat, "No new rules. A rule is suggested when the same reason or the same edit shows up twice.");
     if (c.length > 5) await send(chat, `${c.length} rules wait; the newest 5 follow. All are on the Agent feedback page.`);
     for (const r of [...c].reverse().slice(0, 5)) await send(chat, `${r.agent}\n${r.rule}\n${r.basis}`, kb([[{ text: "Use this rule", callback_data: `ru:a:${r.id}` }, { text: "Dismiss", callback_data: `ru:d:${r.id}` }]]));
+  }
+
+  function watchFromChat(chat: number, text: string, fromBl?: { vessel?: string; imo?: string; dest?: string; blNo?: string }) {
+    const a = fromBl ?? parseWatch(text); if ("error" in a) return send(chat, a.error);
+    if (!a.vessel && !("mmsi" in a && a.mmsi) && !a.imo) return send(chat, "No vessel name or IMO found in that text. Send the vessel name, MMSI or IMO instead.");
+    try {
+      const v = transact((x) => watchVessel(x, a, "owner (Bot Operasi)")); if (aisKey()) startAis();
+      return send(chat, [...(fromBl ? [`From the B/L${fromBl.blNo ? ` ${fromBl.blNo}` : ""}: vessel ${fromBl.vessel ?? "?"}${fromBl.imo ? `, IMO ${fromBl.imo}` : ""}${fromBl.dest ? `, to ${fromBl.dest}` : ""}. (An old B/L is fine: the ship keeps its name and numbers.)`] : []),
+        `Watching ${v.vessel}${v.dest ? ` to ${v.dest}` : ""}. No order is linked, so there are no milestone cards: /vessels shows where it is.`,
+        !v.mmsi ? (aisKey() ? `Looking for its MMSI: ships broadcast their name and IMO every few minutes, so I listen for ${v.imo ? `IMO ${v.imo}` : `"${v.seek?.name}"`} for up to 30 minutes. This works when the ship is within range of land receivers.` : "AIS needs the MMSI, which I can find from the ship's own broadcast once AISSTREAM_API_KEY is set in webapp/.env. Or send the MMSI if you have it.")
+          : aisKey() ? "The first position usually comes within minutes near the coast; in the open ocean it can take longer." : "The AIS feed is off: put AISSTREAM_API_KEY in webapp/.env and restart.",
+        `Stop with /untrack ${v.mmsi ?? v.imo ?? v.vessel}.`].join("\n"));
+    } catch (e) { return send(chat, (e as Error).message); }
+  }
+  function checkBlFromChat(chat: number, id: string, text: string) {
+    try { const c = transact((x) => reviewBl(x, id, text, "owner (Bot Operasi)")); return send(chat, `${checkText(c)}\nThe card follows: ${c.accept ? "approve to mark the B/L as done" : "edit the correction request if you like, approve, then send it to the forwarder yourself"}.`); }
+    catch (e) { return send(chat, (e as Error).message); }
   }
 
   async function handle(u: any) {
@@ -188,8 +214,11 @@ export function createOpsBot(api: Api) {
     }
     if (text && !text.startsWith("/") && why) return rejectWith(chat, why.id, why.code, text.slice(0, 600));
     if (text && !text.startsWith("/") && editing) return approveEdited(chat, editing, text);
+    if (text && !text.startsWith("/") && blFor) { const id = blFor; blFor = undefined; return checkBlFromChat(chat, id, text); }
+    if (text && !text.startsWith("/") && /^(imo|mmsi)?:?\s*(\d{7}|\d{9})\b/i.test(text) && !rate) return watchFromChat(chat, text);   // a vessel number pasted on its own
+    if (text && !text.startsWith("/") && !rate && text.includes("\n") && /bill of lading|\bb\s*\/\s*l\b|port of discharge/i.test(text)) return watchFromChat(chat, text, vesselFromBl(text));   // a B/L pasted with no order
     if (text && !text.startsWith("/")) { if (rate) { rate = false; return send(chat, await storeRates(text, "Bot Operasi")); } return send(chat, "Send a command. /help lists them."); }
-    const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim(); rate = false; why = undefined; editing = undefined;
+    const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim(); rate = false; blFor = undefined; why = undefined; editing = undefined;
     const s = load();
     if (cmd === "/today") return send(chat, briefText(s));
     if (cmd === "/approvals") {
@@ -209,6 +238,20 @@ export function createOpsBot(api: Api) {
     if (cmd === "/suppliers") return send(chat, suppliersText(s));
     if (cmd === "/rate") { if (arg) return send(chat, await storeRates(arg, "Bot Operasi")); rate = true; return send(chat, RATE_HELP); }
     if (cmd === "/rates") return send(chat, ratesFor(arg));
+    if (cmd === "/track") {
+      if (!arg) return send(chat, vesselsText(s));
+      if (!/^so-\d+/i.test(arg)) return watchFromChat(chat, arg);
+      const a = parseTrack(arg); if ("error" in a) return send(chat, a.error);
+      try { const v = transact((x) => track(x, a, "owner (Bot Operasi)")); if (aisKey()) startAis(); return send(chat, [`Tracking ${v.vessel} for ${v.orderId}.`, !v.mmsi ? "AIS follows ships by MMSI: look it up once from the IMO on a public vessel site and /track again with it." : aisKey() ? "Positions come in as the ship reports them. /vessels shows where it is." : "The AIS feed is off: put AISSTREAM_API_KEY in webapp/.env and restart. The vessel is saved meanwhile.", "Milestones (departed, through Suez or round the Cape, near, arrived) come as cards: you approve the status and send the buyer update yourself."].join("\n")); }
+      catch (e) { return send(chat, (e as Error).message); }
+    }
+    if (cmd === "/vessels") return send(chat, vesselsText(s));
+    if (cmd === "/untrack") return send(chat, transact((x) => untrack(x, arg, "owner (Bot Operasi)")) ? `Stopped tracking ${arg.toUpperCase()}.` : `${arg || "That order"} is not tracked.`);
+    if (cmd === "/bl") {
+      const id = arg.split(/\s+/)[0]; if (!id) return send(chat, "Which order? /bl SO-2402, then paste the B/L draft.");
+      const body = arg.slice(id.length).trim(); if (body) return checkBlFromChat(chat, id, body);
+      blFor = id.toUpperCase(); return send(chat, `Paste the B/L draft for ${blFor} as one message (the text, copied from the forwarder's email or PDF).`);
+    }
     if (cmd === "/health") { await checkReliability({ force: true }); return send(chat, healthText(load())); }
     if (cmd === "/model") {
       if (arg.toLowerCase() !== "on") return send(chat, load().settings.aiPausedUntil ? `The model is paused until ${load().settings.aiPausedUntil!.slice(0, 16).replace("T", " ")} UTC. /model on turns it back on.` : "The model is not paused.");

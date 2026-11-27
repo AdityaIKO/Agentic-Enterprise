@@ -6,11 +6,13 @@ import { diagnose, proposeFixes, type Diagnosis } from "./fixes";
 import type { Proposal } from "../types";
 import { schedulerState } from "../scheduler";
 import { syncLeads } from "../agents/registry";
+import { aisStatus } from "./ais";
 
 export const CHECK_EVERY_MS = 10 * 60000;
 export function runtime(now = Date.now()): Runtime {
   const bots = (globalThis as unknown as { __bots?: Record<string, { running: boolean }> }).__bots ?? {};
-  return { scheduler: schedulerState().running, bots: Object.fromEntries(Object.entries(bots).map(([k, v]) => [k, v.running])), env: process.env, now };
+  const a = aisStatus();
+  return { scheduler: schedulerState().running, bots: Object.fromEntries(Object.entries(bots).map(([k, v]) => [k, v.running])), env: process.env, now, ais: { state: a.state, since: a.since, lastMessage: a.lastMessage, error: a.error } };
 }
 export interface CheckResult { fresh: { f: Finding; d: Diagnosis; proposal?: Proposal }[]; verified: Verified[] }
 /** Runs the checks when the last run is older than CHECK_EVERY_MS, when a repair is due to be verified, or when forced.

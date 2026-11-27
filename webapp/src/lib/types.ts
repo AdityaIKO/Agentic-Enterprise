@@ -101,6 +101,7 @@ export interface Shipment {
   eta: string;
   status: "booked" | "docs" | "gated-in" | "sailed" | "arrived";
   docsDone: string[];
+  blNo?: string;               // set when the owner accepts the checked B/L (agents/blcheck.ts)
 }
 
 export interface Invoice {
@@ -225,6 +226,8 @@ export interface Store {
   feedback?: import("./feedback").Feedback[];   // owner's reasons, edits and changes to suggestions, per agent
   agentRules?: import("./feedback").AgentRule[]; // rules learned from that feedback; active only once the owner confirms
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
+  vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
+  blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
   leads: Lead[];
   suppliers: Supplier[];
   products: Product[];

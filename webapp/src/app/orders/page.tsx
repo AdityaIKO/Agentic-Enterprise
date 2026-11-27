@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { load } from "@/lib/store";
 import { usd } from "@/lib/format";
+import { trackText } from "@/lib/agents/vessel";
+import { WatchForm, UntrackButton } from "@/components/Vessel";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,13 @@ export default function Orders() {
           })}
         </tbody>
       </table>
+
+      <h3>Vessel tracker: watch any ship</h3>
+      <p className="mute">For a ship with no order here (an old B/L, a demo): type its name, MMSI (9 digits) or IMO (7 digits), with "to &lt;port&gt;" if you know it, or paste a B/L. A name or IMO is matched to the ship's MMSI from its own broadcast, which takes a few minutes while it is in range of land receivers. You see its position and a rough ETA; no cards or buyer updates are made. Orders are tracked from their own page.</p>
+      <WatchForm />
+      {Object.values(s.vessels ?? {}).filter((v) => v.watch).map((v) => (
+        <div key={v.shipmentId} style={{ marginTop: 10 }}><pre>{trackText(s, v)}</pre><UntrackButton id={v.mmsi ?? v.imo ?? v.vessel} /></div>
+      ))}
     </div>
   );
 }

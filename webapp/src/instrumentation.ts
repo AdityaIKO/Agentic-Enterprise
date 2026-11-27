@@ -7,5 +7,6 @@ export async function register() {
     if (process.env.TELEGRAM_BOT_TOKEN) { const { startTelegram } = await import("./lib/content/telegram"); startTelegram(); }
     if (process.env.TELEGRAM_LEADS_BOT_TOKEN) { const { startLeadsBot } = await import("./lib/leads/bot"); startLeadsBot(); }
     if (process.env.TELEGRAM_OPS_BOT_TOKEN) { const { startOpsBot } = await import("./lib/ops/bot"); startOpsBot(); }
+    if (process.env.AISSTREAM_API_KEY) { const { startAis } = await import("./lib/ops/ais"); startAis(); }
   }
 }

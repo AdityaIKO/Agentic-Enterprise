@@ -6,6 +6,9 @@ import { shipmentRisk } from "@/lib/agents/logistics";
 import { estimateFreight } from "@/lib/agents/freight";
 import { ActionButton, ProposalCard } from "@/components/Actions";
 import { usd } from "@/lib/format";
+import { trackText } from "@/lib/agents/vessel";
+import { MARK } from "@/lib/agents/blcheck";
+import { TrackForm, BlForm } from "@/components/Vessel";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +26,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
   const sh = s.shipments.find((x) => x.orderId === o.id);
   const risk = sh ? shipmentRisk(sh, o, s.today, estimateFreight(s, o.destination, o.container, s.today, undefined, o.country)) : null;
   const inv = s.invoices.filter((i) => i.orderId === o.id);
+  const vt = sh ? s.vessels?.[sh.id] : undefined, bl = sh ? s.blChecks?.[sh.id] : undefined;
   const props = s.proposals.filter((p) => p.status === "pending" && ((p.action.data as any)?.orderId === o.id));
   const sup = s.suppliers.find((x) => x.id === o.supplierId);
   const markup = (100 * (o.priceUsdT - prod.supplierPriceUsdT) / prod.supplierPriceUsdT).toFixed(1);
@@ -71,6 +75,28 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {risk.missingDocs.length > 0 && <p className="mute">Not yet confirmed: {risk.missingDocs.join("; ")}</p>}
         </>
       ) : <p className="mute">No booking yet. Once the supplier confirms and the cargo has a ready date, book the vessel with closing at least 3 days after it.</p>}
+
+      <h3>Documents agent: B/L check</h3>
+      {sh ? (
+        <>
+          {bl ? (
+            <>
+              <p>Last draft checked {bl.at.slice(0, 16).replace("T", " ")} UTC{bl.fields.blNo ? `, B/L ${bl.fields.blNo}` : ""}: <span className={"tag " + (bl.accept ? "ok" : "high")}>{bl.accept ? "matches the order" : "needs corrections"}</span>{sh.blNo ? ` · accepted as ${sh.blNo}` : ""}</p>
+              <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>
+                <tbody>{bl.findings.map((x, i) => <tr key={i}><td>{x.rule}</td><td className={x.level === "ok" ? "ok" : x.level === "warn" ? "warn" : "bad"}>{MARK[x.level]}</td><td className="mute">{x.text}</td></tr>)}</tbody></table>
+            </>
+          ) : <p className="mute">Paste the forwarder's draft before the B/L is issued. A wrong consignee, port, weight or HS code is cheap to fix now and expensive at destination.</p>}
+          <BlForm orderId={o.id} />
+        </>
+      ) : <p className="mute">No booking yet.</p>}
+
+      <h3>Vessel tracker</h3>
+      {sh ? (
+        <>
+          {vt ? <pre>{trackText(s, vt)}</pre> : <p className="mute">Once the B/L is out, link the vessel: name, MMSI (9 digits) or IMO (7 digits), and the B/L number. AIS positions then come in by themselves{process.env.AISSTREAM_API_KEY ? "" : " (the feed starts when AISSTREAM_API_KEY is set in .env)"}.</p>}
+          <TrackForm orderId={o.id} current={vt ? `${vt.vessel} ${vt.mmsi ?? vt.imo ?? ""}${vt.bl ? ` ${vt.bl}` : ""}` : sh.vessel} />
+        </>
+      ) : <p className="mute">No booking yet.</p>}
 
       <h3>Invoices</h3>
       <table><thead><tr><th>Invoice</th><th>Type</th><th className="num">Amount</th><th>Due</th><th>Paid</th></tr></thead>

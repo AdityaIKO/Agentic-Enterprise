@@ -12,11 +12,12 @@ export const REJECT_CODES: { id: RejectCode; label: string; hint: string }[] = [
 export const codeLabel = (c?: RejectCode) => REJECT_CODES.find((x) => x.id === c)?.label ?? "No reason given";
 
 /** Proposals whose whole content is a text the owner can edit. Orders, repairs and content packs have their own fields and flows. */
-const EDITABLE = new Set(["send_quote", "send_po", "send_outreach", "send_reminder", "follow_up", "publish_content"]);
+const EDITABLE = new Set(["send_quote", "send_po", "send_outreach", "send_reminder", "follow_up", "publish_content", "vessel_update", "bl_review"]);
 export function editableText(p: Proposal): string | undefined {
   if (!EDITABLE.has(p.action.type) || !p.detail) return undefined;
   const d = p.action.data as Record<string, unknown> | undefined;
-  if (p.action.type === "publish_content" && (d?.dayId || d?.productId)) return undefined;   // content packs: "request changes" on the Content page
+  if (p.action.type === "publish_content" && (d?.dayId || d?.productId)) return undefined;
+  if (p.action.type === "bl_review" && d?.accept) return undefined;                          // an accepted B/L has nothing to write   // content packs: "request changes" on the Content page
   return p.detail;
 }
 
