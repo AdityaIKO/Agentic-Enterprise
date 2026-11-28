@@ -17,6 +17,7 @@ import { detectInjection } from "../ai/guard";
 import { claimsCheck } from "../agents/marketing";
 import { STYLE, SPECS, PLAYS, checkDraft, loadFacts, type Situation } from "./playbook";
 import { orderNotSample, type Read } from "./think";
+import { needLines } from "./intent";
 import { withBrief } from "../agents/briefs";
 
 export interface Assist { ok: boolean; usedModel: boolean; lang?: string; english?: string; draft?: string; meaning?: string; decide?: string[]; note?: string; warnings?: string[] }
@@ -60,6 +61,7 @@ export async function assistReply(b: BuyerProfile, settings: Settings, o: { inst
     "Facts you may state (catalogue, no prices):", ...SPECS.map((x) => `- ${x}`),
     ...(o.read ? ["Read of the conversation, done before this draft. Follow it: the draft serves this goal, asks only these questions (or fewer), and avoids what is listed.",
       `- Buyer's stance: ${o.read.stance}${o.read.evidence.length ? ` (${o.read.evidence.join("; ")})` : ""}`, `- Order specs known: ${JSON.stringify(o.read.known)}; missing: ${o.read.missing.join(", ") || "nothing"}`,
+      ...(o.read.need ? [`- What he needs (answer this, not only his words): ${needLines(o.read.need).join(" ")}`] : []), ...(o.read.terms?.length ? [`- Trade terms in his words: ${o.read.terms.join("; ")}`] : []),
       `- Goal: ${o.read.goal}`, ...(o.read.ask.length ? [`- Questions: ${o.read.ask.join(" ")}`] : ["- Questions: none"]), ...o.read.avoid.map((x) => `- Avoid: ${x}`)] : []),
     ...((o.situations ?? []).length ? ["What the buyer's latest message is about, and how the seller handles it:", ...o.situations!.flatMap((x) => [`- ${PLAYS[x].title}:`, ...PLAYS[x].how.map((h) => `  - ${h}`)])] : []),
     'Return JSON only: {"lang": the buyer\'s language in English, "english": English translation of the buyer\'s last message, "draft": the reply in the buyer\'s language, "meaning": English meaning of the draft, "decide": [points the seller must fill or decide]}',

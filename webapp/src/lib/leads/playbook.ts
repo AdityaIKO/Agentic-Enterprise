@@ -24,14 +24,21 @@ export const STYLE = [
   "Do not say freight is very high or that it affects all suppliers; say our competitive price helps offset freight.",
   "Quality: use the catalogue ash and burn figures, add that results can vary slightly between batches, never promise a result. Report tests exactly as done (\"one cube\", not \"all cubes\").",
   "Never name partners or customers. Do not accuse another supplier of anything unproven.",
+  "Answer what the buyer needs, not only his words: read trade shorthand and typos (6 gen = altıgen = hexagon).",
+  "When we cannot make what he asks, say so in one line and name what we do make in that form. Do not offer to check with the factory or explain production.",
+  "Do not end with offers or prompts such as \"shall I send photos and specifications?\" or \"which one interests you?\". Answer and stop.",
+  "A buyer back after weeks with only a greeting: welcome him back and ask whether he needs help or has decided to order. Do not repeat earlier quantities, prices or arguments.",
+  "Raw material: say the main raw material plainly (coconut shell charcoal, not mixed with wood). Never say 100% or pure and never describe the binder; if asked, every pressed briquette holds a little natural binder.",
 ];
 
 /** Catalogue facts a draft may state. No prices. */
 export const SPECS = [
   "Coconut shell shisha charcoal, same shell for all grades; the difference is ash. Platinum: ash 1.8-2% (has reached under 1.7%), burn 3 hours, for top shisha venues. Premium: ash 2.1-2.4% (mostly 2.1-2.2%), burn 2.5 hours, the most-ordered grade. Medium: ash 2.5-3%, burn 2 hours, economy grade.",
-  "Shapes: cubes 25-28 mm and other shapes (hexagon, Hexa Flower). Packing: 10 kg full-colour printed master box, optionally with 1 kg inner boxes (other inner sizes possible).",
-  "Coconut shell BBQ charcoal: 10 kg master box, ash 6-10%, burn 4-6 hours, little to no odor. Do not call it low ash.",
-  "Hardwood lump: Halaban, Tamarind, Standard Mixed, 5-15 cm pieces, bags of 10, 15, 20 or 30 kg. Sawdust briquette: grades AB, BC, CD by length and finish.",
+  "Shisha shapes: cubes 25-28 mm and other shapes (hexagon, Hexa Flower). Packing: 10 kg full-colour printed master box, optionally with 1 kg inner boxes (other inner sizes possible).",
+  "Coconut shell BBQ briquette: main raw material coconut shell charcoal, not mixed with wood. Shape: long hexagonal briquette with ridged sides and a hole in the middle. 10 kg master box, ash 6-10%, burn 4-6 hours, little to no odor. Do not call it low ash.",
+  "Hardwood lump: Halaban, Tamarind, Standard Mixed, natural lump only (cannot be pressed into shapes), 5-15 cm pieces, bags of 10, 15, 20 or 30 kg.",
+  "Sawdust briquette: hexagonal with a hole in the middle; grades AB, BC, CD by length and finish.",
+  "The hexagonal briquette with a hole (6 gen, altıgen) comes in two products only: coconut shell BBQ briquette and sawdust briquette.",
   "40ft container: shisha about 27 t with master box only, about 26 t with 1 kg inner boxes; coconut BBQ and sawdust about 27 t; hardwood about 21 t. One product per container; only hardwood types can be mixed.",
   "Loading port: Tanjung Emas, Semarang, Java. Company: PT Kraka Coal Indonesia, production in Central Java.",
   "Samples: DHL and FedEx do not fly charcoal (dangerous goods). Samples go by hand with someone we know to Istanbul or Dubai, about one week. Samples are free; the buyer pays the carrying cost.",
