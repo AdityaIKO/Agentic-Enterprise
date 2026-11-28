@@ -9,6 +9,9 @@ import { runFollowUps } from "./agents/followup";
 import { estimateFreight } from "./agents/freight";
 import { expireStale, EXPIRE_DAYS } from "./governance";
 import { syncLeads } from "./agents/registry";
+import { snapshotScores } from "./platform/history";
+import { saveModelStats } from "./platform/routing";
+import { aiLog } from "./ai/gateway";
 
 export type RoutineId = "morning" | "followup" | "freight" | "eod";
 export interface RoutineSetting { on: boolean; time: string }
@@ -67,6 +70,7 @@ export function runRoutine(s: Store, id: RoutineId, o: { nowMs?: number; tzOffse
     const today = (iso?: string) => !!iso && localClock(Date.parse(iso), tz).date === date;
     const ev = (s.events ?? []).filter((e) => today(e.t)).length, pending = s.proposals.filter((p) => p.status === "pending").length, done = s.proposals.filter((p) => p.status !== "pending" && today(p.decidedAt)).length;
     notices = [`End of day: ${ev} event(s) recorded, ${pending} proposal(s) waiting for you, ${done} decided today.`];
+    if (!demo) { saveModelStats(s, aiLog(), date); const snap = snapshotScores(s, nowMs, date), off = snap.cards.filter((c) => c.status === "off").length; notices.push(`Scorecards saved for ${date}${off ? `: ${off} agent(s) off target` : ""}. See Evaluation.`); }
   }
   if (demo) notices = notices.map((n) => `[Demo run] ${n}`);
   const e = emit(s, "routine.completed", def.agent, { routine: id, demo }); e.notices.push(...notices);

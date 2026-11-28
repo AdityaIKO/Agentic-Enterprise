@@ -50,7 +50,7 @@ test("4 Briefs and goals: every brief has a goal; every measure is computed; eve
   for (const b of BRIEFS) {
     assert.ok(GOALS[b.id], `${b.id} has no goal`);
     assert.ok(b.job && b.gets && b.always.length && b.never.length, `${b.id}: job, inputs, always and never`);
-    for (const m of GOALS[b.id].measures) { const r = measure(load(), m, b.names); assert.ok(r.label && !/unknown measure/i.test(r.label), `${b.id}: measure ${m} is not computed in goals.ts`); }
+    for (const m of GOALS[b.id].measures) { const r = measure(load(), m, b.names); assert.ok(r.shown !== "unknown measure", `${b.id}: measure ${m} is not computed in goals.ts`); }
   }
   const agents = new Set<string>();
   for (const f of FILES) {

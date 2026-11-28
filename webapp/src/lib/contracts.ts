@@ -19,7 +19,7 @@ export const EVENT_NAME = /^[a-z]+(\.[a-z_]+)+$/;
 
 /** 5. The store: required keys never change; every key added after the freeze is optional. */
 export const STORE_REQUIRED = ["version", "leads", "suppliers", "products", "inquiries", "orders", "shipments", "invoices", "channels", "settings", "proposals", "audit", "today"];
-export const STORE_OPTIONAL = ["freightRates", "events", "buyers", "shipmentDecisions", "rev", "contentAssets", "contentDays", "reliability", "leadRecords", "ads", "feedback", "agentRules", "routineRuns", "wa", "vessels", "blChecks"];
+export const STORE_OPTIONAL = ["freightRates", "events", "buyers", "shipmentDecisions", "rev", "contentAssets", "contentDays", "reliability", "leadRecords", "ads", "feedback", "agentRules", "routineRuns", "wa", "vessels", "blChecks", "platform"];
 /** One top-level key per workstream for anything new (the existing keys above stay where they are). */
 export const WORKSTREAM_KEYS: Record<string, string> = { ws1: "content", ws2: "sales", ws3: "ads", ws4: "logistics", ws5: "pricing", ws6: "platform" };
 

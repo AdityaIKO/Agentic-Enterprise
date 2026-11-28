@@ -231,6 +231,7 @@ export interface Store {
   wa?: { seen: string[]; sent: string[]; lastIn?: string; lastError?: string };   // WhatsApp ids already handled (Meta retries) and sent by the app (to skip their echoes)
   vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
   blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
+  platform?: import("./platform/history").PlatformData;              // workstream 6: scorecard history, models per role, weekly reports
   leads: Lead[];
   suppliers: Supplier[];
   products: Product[];
