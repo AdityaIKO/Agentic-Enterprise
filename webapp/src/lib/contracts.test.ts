@@ -74,7 +74,7 @@ test("5 The store: required keys never change; added keys are optional; private 
 test("6 Models: only the gateway talks to model endpoints; every model call carries the agent's brief and a schema", () => {
   for (const f of FILES) {
     if (C.MODEL_TRANSPORT_FILES.includes(f)) continue;
-    assert.ok(!/chat\/completions|audio\/transcriptions|api\.openai\.com|generativelanguage\.googleapis/.test(read(f)), `${f} calls a model endpoint directly: go through ai/gateway.ts`);
+    assert.ok(!/chat\/completions|audio\/transcriptions|api\.openai\.com|\/v1\/messages\b|generativelanguage\.googleapis/.test(read(f)), `${f} calls a model endpoint directly: go through ai/gateway.ts`);
   }
   let calls = 0;
   for (const f of FILES) {
