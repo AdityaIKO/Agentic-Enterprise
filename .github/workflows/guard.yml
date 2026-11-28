@@ -23,6 +23,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx next build
-      - name: dependency audit (reported, does not block: some advisories need a major framework upgrade, which is the owner's decision)
+      # The audit is reported but does not block: some advisories need a major framework upgrade, which is the owner's decision.
+      - name: dependency audit (reported, does not block)
         run: npm audit --omit=dev --audit-level=high
         continue-on-error: true
