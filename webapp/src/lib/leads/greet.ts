@@ -13,6 +13,7 @@ import type { BuyerProfile, Store } from "../types";
 import { canSend } from "../whatsapp";
 import { aiJson, obj, str, aiConfig, type AiConfig, type Transport } from "../ai/gateway";
 import { detectLang, buyerLang, LANG_NAME } from "./lang";
+import { withBrief } from "../agents/briefs";
 
 export interface GreetVariant { lang: string; label: string; text: string; auto?: boolean }
 export interface GreetSettings { on: boolean; variants: GreetVariant[]; approvedAt?: string }
@@ -58,13 +59,13 @@ export async function translateText(baseText: string, code: string, o: { cfg?: A
   const cfg = o.cfg === undefined ? aiConfig() : o.cfg; if (!cfg) return { ok: false, why: `there is no approved ${LANG_NAME[code] ?? code} wording and no model to translate it` };
   const name = LANG_NAME[code] ?? code;
   const t = await aiJson<{ text: string } | null>("wa.greet.translate", { role: "writer", cfg, transport: o.transport, fallback: null, validate: (x) => obj<{ text: string }>({ text: str(1200) })(x),
-    system: `Translate the seller's WhatsApp message into ${name}, as a native speaker would write it to a business buyer. Keep the meaning exactly, sentence by sentence. Add nothing: no numbers, prices, currencies, promises, discounts, guarantees or certificates. Keep the company name "Kraka Coal Indonesia" in Latin letters. Return JSON only: {"text": the translation}.`,
+    system: withBrief("Reply assistant", `Translate the seller's WhatsApp message into ${name}, as a native speaker would write it to a business buyer. Keep the meaning exactly, sentence by sentence. Add nothing: no numbers, prices, currencies, promises, discounts, guarantees or certificates. Keep the company name "Kraka Coal Indonesia" in Latin letters. Return JSON only: {"text": the translation}.`),
     user: base.text });
   if (!t.value) return { ok: false, why: `the translation into ${name} failed${t.error ? ` (${t.error})` : ""}` };
   const text = t.value.text.trim(), bad = checkGreeting(text); if (bad) return { ok: false, why: `the ${name} translation failed a check: ${bad}` };
   const got = detectLang(text); if (got !== "und" && got !== code) return { ok: false, why: `the translation came out in ${LANG_NAME[got] ?? got}, not ${name}` };
   const back = await aiJson<{ text: string } | null>("wa.greet.backtranslate", { role: "reviewer", cfg, transport: o.transport, fallback: null, validate: (x) => obj<{ text: string }>({ text: str(1500) })(x),
-    system: 'Translate this WhatsApp message into plain English, word for word in meaning. Return JSON only: {"text": the English}.', user: text });
+    system: withBrief("Reply assistant", 'Translate this WhatsApp message into plain English, word for word in meaning. Return JSON only: {"text": the English}.'), user: text });
   if (!back.value) return { ok: false, why: "the check of the translation failed" };
   const bad2 = checkGreeting(back.value.text); if (bad2) return { ok: false, why: `read back into English, the ${name} translation says something it may not: ${bad2}` };
   return { ok: true, variant: { lang: code, label: name, text, auto: true } };
