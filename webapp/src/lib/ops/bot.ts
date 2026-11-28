@@ -26,12 +26,15 @@ import { storeRates, ratesFor, RATE_HELP } from "./rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { Proposal, Store } from "../types";
 import { scorecards } from "../agents/goals";
+import { weeklyReport, saveReport } from "../platform/report";
+import { weekOf } from "../platform/history";
 import { BRIEFS } from "../agents/briefs";
 import { parseTrack, track, untrack, trackText, parseWatch, watchVessel } from "../agents/vessel";
 import { reviewBl, checkText, vesselFromBl } from "../agents/blcheck";
 import { startAis, aisKey, aisStatus } from "./ais";
 
-export interface OpsSlot extends BotSlot { mutedUntil?: string; notified?: string[]; lastBrief?: string; lastReport?: string }
+export interface OpsSlot extends BotSlot { mutedUntil?: string; notified?: string[]; lastBrief?: string; lastReport?: string; lastWeekly?: string }
+export const WEEKLY_DAY = 5;   // Friday, after the day report
 export const BRIEF_AT = "08:30", REPORT_AT = "17:30";
 type Btn = { text: string; callback_data: string };
 const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
@@ -112,7 +115,7 @@ export function vesselsText(s: Store, now = Date.now()): string {
   const feed = !aisKey() ? "AIS feed off (no AISSTREAM_API_KEY)." : a.state === "connected" ? `AIS feed connected, ${a.messages} message(s) since ${a.since?.slice(11, 16) ?? "start"} UTC.` : `AIS feed ${a.state}${a.error ? `: ${a.error}` : ""}.`;
   return [feed, "", ...vs.map((v) => trackText(s, v, now))].join("\n\n");
 }
-export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "/track SO-2402 MV Baltic Star 563012345 BL-123: follow the vessel on AIS once the B/L is out", "Any ship, no order needed: /track MSC AMEERA III, paste its MMSI or IMO, or paste a B/L (even an old one)", "/vessels: where the tracked vessels are; /untrack SO-2402 or /untrack 563012345 to stop", "/bl SO-2402: check the forwarder's B/L draft (paste it after)", "",
+export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "/report: the weekly system report now (it also comes by itself on Friday evening)", "/track SO-2402 MV Baltic Star 563012345 BL-123: follow the vessel on AIS once the B/L is out", "Any ship, no order needed: /track MSC AMEERA III, paste its MMSI or IMO, or paste a B/L (even an old one)", "/vessels: where the tracked vessels are; /untrack SO-2402 or /untrack 563012345 to stop", "/bl SO-2402: check the forwarder's B/L draft (paste it after)", "",
   "Reject asks why; the agent learns from it and, where it makes sense, tries once more. Edit lets you send your own version and approves it.", "",
   "System problems come with a diagnosis and, where one exists, a repair card. A repair runs only when you approve it; a minute later you hear whether it worked.", "", `By itself: briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, an approval card for each new proposal, and system alerts.`];
 
@@ -228,6 +231,7 @@ export function createOpsBot(api: Api) {
       return;
     }
     if (cmd === "/rules") return rulesText(chat);
+    if (cmd === "/report") { const rep = await weeklyReport(s); transact((x) => saveReport(x, rep)); return send(chat, `Weekly system report\n\n${rep.text}`); }
     if (cmd === "/goals") {
       const c = scorecards(s, BRIEFS), mark = { ok: "on goal", watch: "watch", off: "OFF GOAL", no_data: "not enough data" } as const;
       return send(chat, ["Agent goals (details on the Agent goals and feedback page):", ...c.map((x) => `${mark[x.status]}: ${x.agent}. ${x.goal.goal}${x.status === "off" || x.status === "watch" ? `\n   ${x.scores.filter((m) => m.status === "off" || m.status === "watch").map((m) => `${m.label} ${m.shown}, target ${m.target}`).join("; ")}` : ""}`)].join("\n"));
@@ -281,6 +285,12 @@ export function createOpsBot(api: Api) {
     if (quiet) return;
     if (c.minutes >= mins(BRIEF_AT) && c.minutes < mins(REPORT_AT) && slot(s).lastBrief !== c.date) { transact((x) => { x.settings.opsBot = { ...slot(x), lastBrief: c.date }; }); await send(chat, briefText(load())).catch(() => undefined); }
     if (c.minutes >= mins(REPORT_AT) && slot(s).lastReport !== c.date) { transact((x) => { x.settings.opsBot = { ...slot(x), lastReport: c.date }; }); await send(chat, reportText(load(), now)).catch(() => undefined); }
+    const wk = weekOf(c.date);
+    if (new Date(c.date + "T00:00:00Z").getUTCDay() === WEEKLY_DAY && c.minutes >= mins(REPORT_AT) && slot(s).lastWeekly !== wk) {
+      transact((x) => { x.settings.opsBot = { ...slot(x), lastWeekly: wk }; });
+      const rep = await weeklyReport(load(), { now }); transact((x) => saveReport(x, rep));
+      await send(chat, `Weekly system report\n\n${rep.text}\n\nAlso on the Evaluation page.`).catch(() => undefined);
+    }
     const seen = new Set(slot(load()).notified ?? []), fresh2 = load().proposals.filter((p) => p.status === "pending" && !seen.has(p.id)).reverse();
     if (!fresh2.length) return;
     transact((x) => { const all = [...(slot(x).notified ?? []), ...fresh2.map((p) => p.id)]; x.settings.opsBot = { ...slot(x), notified: all.slice(-300) }; });
