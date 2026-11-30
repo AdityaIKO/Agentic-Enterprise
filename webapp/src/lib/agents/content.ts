@@ -5,7 +5,7 @@ import { claimsCheck } from "./marketing";
  *  Pure functions. Every sentence comes from fixed, verified-claim templates (no invented claims); the owner approves before anything is used.
  *  Translations are drafts: have a native speaker check them before publishing. */
 
-export type PlatformId = "ig-feed" | "ig-story" | "ig-reel" | "fb-feed" | "fb-story" | "yt-thumb" | "yt-short" | "yt-video" | "linkedin" | "tiktok" | "x-post" | "wa-status";
+export type PlatformId = "ig-feed" | "ig-story" | "ig-reel" | "fb-feed" | "fb-story" | "yt-thumb" | "yt-short" | "yt-video" | "linkedin" | "tiktok" | "x-post" | "wa-status" | "ig-story-video" | "fb-story-video";
 export interface Platform {
   id: PlatformId; name: string; kind: "image" | "video"; w: number; h: number; ratio: string;
   safeTop: number; safeBottom: number;          // px reserved for the app's own interface (story bars, reply box, reel buttons)
@@ -17,8 +17,10 @@ export const PLATFORMS: Platform[] = [
   { id: "ig-feed", name: "Instagram feed post", kind: "image", w: 1080, h: 1350, ratio: "4:5", safeTop: 60, safeBottom: 60, maxCaption: 2200, maxHashtags: 10, note: "Portrait 4:5 uses the most feed space." },
   { id: "ig-story", name: "Instagram story", kind: "image", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, note: "Keep text out of the top and bottom bars." },
   { id: "ig-reel", name: "Instagram reel", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 220, safeBottom: 420, maxCaption: 2200, maxHashtags: 5, secMin: 8, secMax: 30, note: "Vertical, hook in the first 2 seconds." },
+  { id: "ig-story-video", name: "Instagram story (video)", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, secMin: 5, secMax: 15, note: "Up to 15 seconds; keep text out of the top and bottom bars." },
   { id: "fb-feed", name: "Facebook feed post", kind: "image", w: 1200, h: 630, ratio: "1.91:1", safeTop: 40, safeBottom: 40, maxCaption: 500, maxHashtags: 3, note: "Landscape link-style image." },
   { id: "fb-story", name: "Facebook story", kind: "image", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, note: "Same safe zones as Instagram stories." },
+  { id: "fb-story-video", name: "Facebook story (video)", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, secMin: 5, secMax: 15, note: "Up to 15 seconds; same safe zones as Instagram stories." },
   { id: "yt-thumb", name: "YouTube thumbnail", kind: "image", w: 1280, h: 720, ratio: "16:9", safeTop: 40, safeBottom: 90, maxCaption: 100, maxHashtags: 3, note: "Title up to 100 characters; the duration badge covers the lower right." },
   { id: "yt-short", name: "YouTube Short", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 200, safeBottom: 420, maxCaption: 100, maxHashtags: 3, secMin: 8, secMax: 60, note: "Vertical, up to 60 seconds." },
   { id: "yt-video", name: "YouTube video", kind: "video", w: 1920, h: 1080, ratio: "16:9", safeTop: 60, safeBottom: 120, maxCaption: 100, maxHashtags: 3, secMin: 20, secMax: 90, note: "Landscape 16:9, 1080p." },

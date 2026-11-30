@@ -30,9 +30,14 @@ export interface ContentAsset {
 export type AngleId = "close-up" | "burn" | "process" | "packing" | "quality" | "question";
 export type DayStatus = "brief" | "editing" | "in-review" | "awaiting-owner" | "approved" | "changes" | "skipped" | "done" | "failed";
 
-export interface EditSlot { role: "hook" | "body" | "proof" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean }
+export interface EditSlot { role: "hook" | "body" | "proof" | "card" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean }
 export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams }
-export interface EditParams { pace: number; brightness: number; textScale: number; music: boolean; maxSlots?: number; hookSkip?: number; avoid?: string[] }
+export interface EditParams {
+  pace: number; brightness: number; textScale: number; music: boolean; maxSlots?: number; hookSkip?: number; avoid?: string[];
+  frame?: "auto" | "fill" | "framed";   // auto: footage of another shape (landscape in a vertical video) is shown whole on a blurred copy, not cropped thin
+  cards?: boolean;                      // the words of the middle shots get their own short text scene before the shot, instead of sitting on the footage
+  cardSec?: number;                     // how long a text scene stays on screen
+}
 export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean }
 export interface Render { platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string }
 
@@ -49,6 +54,7 @@ export interface ContentDay {
   versions: Version[]; chosen?: string; proposalId?: string; feedback: string[]; params: EditParams;
   packaged: Partial<Record<PlatformId, string>>;      // platform -> time the ready-to-post package went out
   test?: boolean;                                      // made from test footage, not real assets
+  published?: Partial<Record<PlatformId, { t: string; id?: string; url?: string; error?: string }>>;   // what KCMAS posted itself, or why it could not
 }
 
 export interface ContentSettings {
@@ -56,4 +62,6 @@ export interface ContentSettings {
   platforms: PlatformId[]; postTimes: Partial<Record<PlatformId, string>>; lineLangs: Record<LineId, LangId[]>;
   seasons: { name: string; lines: LineId[]; from: string; to: string }[];
   telegram?: { chatId?: number; pairCode?: string; pairedAt?: string; offset?: number };
+  logo?: string;
+  autoPost?: PlatformId[];                           // platforms KCMAS posts to by itself (Facebook, Instagram) after the owner approved the day's final edit                                     // the brand mark put in the corner of every picture and clip (media path); default: public/brand/logomark.png
 }

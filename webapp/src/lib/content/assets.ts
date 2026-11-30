@@ -4,7 +4,7 @@ import type { ContentAsset, ShotType } from "./types";
 import type { LineId } from "./lines";
 
 export const LIMITS = {
-  minShortSide: 720, goodShortSide: 1080,          // px; below 720 the asset is not used, below 1080 it is a warning
+  minShortSide: 480, goodShortSide: 1080,          // px; below 480 the asset is not used, below 1080 it is a warning (low-resolution footage is shown framed, not blown up)
   minClipSec: 1.0, goodClipSec: 2.0,                // a clip shorter than 1 s cannot hold a shot
   blurry: 8, soft: 14,                              // sharpness: edge strength relative to contrast, measured at 640 px. Calibrated on photos blurred on purpose: sharp 24-93, slight blur 10-19, clear blur 3-7
   dark: 45, bright: 215,                            // mean brightness 0-255

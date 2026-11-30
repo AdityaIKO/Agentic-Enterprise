@@ -4,8 +4,8 @@ import type { Settings } from "../types";
 import { platformById, caption, captionCheck, type LangId, type Platform } from "../agents/content";
 import { daysSinceUse } from "./assets";
 import { STYLE } from "./edit";
-import { overlaySvg, endCardSvg } from "./overlay";
-import type { Check, ContentAsset, ContentDay, EditParams, Render, Review, Role, Version } from "./types";
+import { overlaySvg, endCardSvg, cardSvg } from "./overlay";
+import type { Check, ContentAsset, ContentDay, EditParams, EditPlan, Render, Review, Role, Version } from "./types";
 import type { Product } from "../types";
 
 const PRICE = /(usd|us\$|\$|€|idr|rp\.?)\s?\d|\d[\d.,]*\s?(usd|\$|€|idr)\b|\bper (ton|tonne|kg)\b/i;
@@ -21,13 +21,13 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     const p = platformById(r.platform), tag = p.name;
     if (r.error) { out.push(c(`${r.platform}:render`, false, "fail", `${tag}: render failed (${r.error.slice(0, 120)})`)); continue; }
     const m = r.measured; out.push(c(`${r.platform}:size`, !!m && m.w === p.w && m.h === p.h, "fail", `${tag}: size ${m?.w}x${m?.h}, should be ${p.w}x${p.h}`));
-    const boxes = r.plan.slots.flatMap((s) => (s.role === "end" ? endCardSvg(r.plan, s).boxes : s.text.length ? overlaySvg(r.plan, r.kind === "image" ? { ...s, role: "hook", text: [s.text[0]] } : s).boxes : []));
+    const boxes = r.plan.slots.flatMap((s) => (s.role === "end" ? endCardSvg(r.plan, s).boxes : s.role === "card" ? cardSvg(r.plan, s).boxes : s.text.length ? overlaySvg(r.plan, r.kind === "image" ? { ...s, role: "hook", text: [s.text[0]] } : s).boxes : []));
     if (r.kind === "image") boxes.push(...overlaySvg(r.plan, { ...r.plan.slots[0], role: "body", text: r.plan.slots[0].text.slice(1) }).boxes);
     out.push(c(`${r.platform}:safe`, boxes.every((b) => inside(p, b)), "fail", `${tag}: text reaches into the area covered by the app's buttons or bars`));
     out.push(c(`${r.platform}:lines`, boxes.every((b) => b.lines <= STYLE.maxLines), "fail", `${tag}: more than ${STYLE.maxLines} lines of text at once`));
     out.push(c(`${r.platform}:words`, boxes.every((b) => b.words <= STYLE.maxWords), "warn", `${tag}: more than ${STYLE.maxWords} words on screen at once`));
     if (r.kind === "image") { out.push(c(`${r.platform}:photo`, !!r.plan.slots[0].assetId, "warn", `${tag}: no photo for this line yet, plain background used`)); continue; }
-    const shots = r.plan.slots.filter((s) => s.role !== "end"), maxShot = p.w > p.h ? STYLE.maxShotLandscape : STYLE.maxShotVertical;
+    const shots = r.plan.slots.filter((s) => s.role !== "end" && s.role !== "card"), maxShot = p.w > p.h ? STYLE.maxShotLandscape : STYLE.maxShotVertical;
     out.push(c(`${r.platform}:length`, !!m?.duration && m.duration >= (p.secMin ?? 0) - 0.2 && m.duration <= (p.secMax ?? 999) + 0.2, "fail", `${tag}: ${m?.duration?.toFixed(1)} s, the platform takes ${p.secMin}-${p.secMax} s`));
     out.push(c(`${r.platform}:hook`, !!shots[0]?.assetId && shots[0].dur <= STYLE.hookSec + 0.01, "fail", `${tag}: no footage for the opening 2 seconds`));
     out.push(c(`${r.platform}:end`, r.plan.slots.at(-1)?.role === "end" && (r.plan.slots.at(-1)?.dur ?? 0) >= 2, "fail", `${tag}: end card with the call to action is missing`));
@@ -37,11 +37,15 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     out.push(c(`${r.platform}:hold`, r.plan.slots.every((s) => !s.text.length || s.dur >= STYLE.minTextHold), "warn", `${tag}: text shown for less than ${STYLE.minTextHold} s`));
     out.push(c(`${r.platform}:loud`, m?.loudness === undefined || (m.loudness >= -16 && m.loudness <= -12), "warn", `${tag}: loudness ${m?.loudness} LUFS, target ${STYLE.lufs}`));
     out.push(c(`${r.platform}:black`, (m?.blackSec ?? 0) <= 0.4, "warn", `${tag}: ${m?.blackSec} s of black picture`));
-    const crop = shots.filter((s) => { const a = library.find((x) => x.id === s.assetId); return a?.w && a.h && p.h > p.w && a.w > a.h; }).length;
+    const crop = shots.filter((s) => { const a = library.find((x) => x.id === s.assetId); return a?.w && a.h && p.h > p.w && a.w > a.h && !framed(r.plan, a); }).length;
     out.push(c(`${r.platform}:crop`, crop === 0, "warn", `${tag}: ${crop} landscape clip(s) cropped to the middle for a vertical video; film vertical for reels`));
   }
   return review("Editor", variant, out);
 }
+
+/** True when the renderer shows this footage whole on a blurred copy instead of cropping it (see render.ts). */
+export const framed = (plan: Pick<EditPlan, "w" | "h" | "params">, a: Pick<ContentAsset, "w" | "h">) =>
+  plan.params.frame === "framed" || (plan.params.frame !== "fill" && !!a.w && !!a.h && (a.w / a.h) / (plan.w / plan.h) > 1.4);
 
 export function assetReview(rs: Render[], variant: "A" | "B", library: ContentAsset[], today: string): Review {
   const out: Check[] = [], ids = (r: Render) => r.plan.slots.map((s) => s.assetId).filter((x): x is string => !!x).concat(r.plan.musicId ? [r.plan.musicId] : []);

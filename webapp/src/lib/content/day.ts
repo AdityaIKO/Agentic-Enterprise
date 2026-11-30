@@ -11,7 +11,7 @@ import { PLATFORMS, platformById, caption, LANGS, type PlatformId } from "../age
 import { lineProduct, lineById } from "./lines";
 import { makeBrief, contentSettings, needsNow } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
-import { renderPlan } from "./render";
+import { renderPlan, logoFile } from "./render";
 import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore } from "./review";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
@@ -63,8 +63,9 @@ export async function runEdit(dayId: string): Promise<boolean> {
     const vids = d0.platforms.map((p) => p.platform).filter((p) => platformById(p).kind === "video"), imgs = d0.platforms.map((p) => p.platform).filter((p) => platformById(p).kind === "image");
     const leads = [vids[0], imgs[0]].filter((x): x is PlatformId => !!x); if (!leads.length) throw new Error("No platforms chosen");
     let round = start.round; const base = path.join(dirs.renders, dayId);
+    const logo = logoFile(contentSettings(s).logo);
     const cut = async (variant: "A" | "B", params: EditParams, platforms: PlatformId[], tag: string) => {
-      const out: Render[] = []; for (const p of platforms) out.push(await renderPlan(planEdit(d0, prod, p, variant, lib, params), lib, path.join(base, tag))); return out;
+      const out: Render[] = []; for (const p of platforms) out.push(await renderPlan(planEdit(d0, prod, p, variant, lib, params), lib, path.join(base, tag), { logo })); return out;
     };
     // round 1 (or a change round): two versions of the lead video and picture
     const first = round === 1 ? (["A", "B"] as const) : (["A"] as const), tried: Version[] = [];

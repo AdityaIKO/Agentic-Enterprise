@@ -9,6 +9,7 @@ import { SHOT_TYPES, isShot, type ContentDay } from "./types";
 import { contentSettings, angleById } from "./plan";
 import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, onContent, jobRunning } from "./day";
 import { prepare, commit } from "./library";
+import { saveLogo, useLogo } from "./brand";
 import { mediaPath } from "./media";
 import { versionScore } from "./review";
 import { makeApi, runPolling, type Api } from "../telegram-core";
@@ -86,6 +87,12 @@ export function createBot(api: Api) {
       return act(chat, data);
     }
     const file = msg?.document ?? msg?.video ?? msg?.audio ?? (msg?.photo ? msg.photo[msg.photo.length - 1] : null);
+    if (file && /^\/?logo\b/i.test(msg?.caption ?? "")) {                 // a picture captioned "logo" replaces the corner watermark
+      if ((file.file_size ?? 0) > MAX_DOWNLOAD) return send(chat, "That file is over 20 MB; a logo should be far smaller.");
+      const f = await api.call("getFile", { file_id: file.file_id }); const r = await saveLogo(await api.download(f.file_path));
+      if (!r.ok) return send(chat, r.error);
+      transact((s) => useLogo(s, r.file)); return send(chat, `Logo saved. It goes in the corner of every picture and clip from the next edit on.${r.note ? ` ${r.note}` : ""}`);
+    }
     if (file) {
       if ((file.file_size ?? 0) > MAX_DOWNLOAD) return send(chat, "Telegram lets bots download files up to 20 MB. Send a shorter clip, or upload it on the Content page, Library tab.");
       const name = file.file_name ?? (msg.photo ? `telegram-photo-${file.file_unique_id}.jpg` : msg.video ? `telegram-video-${file.file_unique_id}.mp4` : `telegram-audio-${file.file_unique_id}.mp3`);
@@ -99,7 +106,7 @@ export function createBot(api: Api) {
     }
     const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim();
     if (cmd === "/change" && arg) { const d = today(); if (!d) return send(chat, status()); chats.set(chat, { ...st, change: d.id }); return handle({ message: { ...msg, text: arg } }); }
-    if (cmd === "/start" || cmd === "/help") return send(chat, ["Commands:", "/today: what is planned and its status", "/brief: a new content idea for today", "/edit: start editing now", "/ok: approve the final edit", "/change <what>: ask for changes", "/skip: skip today", "/library: what footage you have", "", "Send a photo, video (up to 20 MB) or music file to add it to the library. Send photos as a File for full quality."].join("\n"));
+    if (cmd === "/start" || cmd === "/help") return send(chat, ["Commands:", "/today: what is planned and its status", "/brief: a new content idea for today", "/edit: start editing now", "/ok: approve the final edit", "/change <what>: ask for changes", "/skip: skip today", "/library: what footage you have", "", "Send a photo, video (up to 20 MB) or music file to add it to the library. Send photos as a File for full quality.", "Send a PNG with the caption \"logo\" to change the corner logo."].join("\n"));
     if (cmd === "/library") { const lib = (load().contentAssets ?? []).filter((a) => !a.archived); return send(chat, LINES.map((l) => `${l.name}: ${lib.filter((a) => a.line === l.id && a.kind === "video").length} clip(s), ${lib.filter((a) => a.line === l.id && a.kind === "image").length} photo(s)`).concat(`Music: ${lib.filter((a) => a.kind === "music").length} track(s)`).join("\n")); }
     const map: Record<string, string> = { "/today": "today", "/brief": "brief", "/edit": "edit", "/ok": "ok", "/skip": "skip", "/change": "chg" };
     return act(chat, map[cmd] ?? "today");

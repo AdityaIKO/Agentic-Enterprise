@@ -35,7 +35,8 @@ test("content lines: six lines, specs as ranges from the stored grades, no price
 test("asset manager: quality thresholds, refused types, look-alike hash, duplicates and what the editor may use", () => {
   assert.equal(quality({ kind: "image", w: 1920, h: 1080, sharpness: 30, brightness: 120, rights: true }).level, "good");
   assert.deepEqual(quality({ kind: "image", w: 1280, h: 960, sharpness: 30, brightness: 120, rights: true }).level, "warn");
-  assert.equal(quality({ kind: "image", w: 640, h: 480, sharpness: 30, brightness: 120, rights: true }).level, "bad");
+  assert.equal(quality({ kind: "image", w: 640, h: 360, sharpness: 30, brightness: 120, rights: true }).level, "bad");
+  assert.equal(quality({ kind: "video", w: 848, h: 480, duration: 20, sharpness: 30, brightness: 120, rights: true }).level, "warn", "phone footage at 480p is used, framed, with a warning");
   assert.equal(quality({ kind: "image", w: 1920, h: 1080, sharpness: LIMITS.blurry - 1, brightness: 120, rights: true }).level, "bad");
   assert.deepEqual(quality({ kind: "image", w: 1920, h: 1080, sharpness: 30, brightness: 20, rights: true }).flags, ["Very dark"]);
   assert.equal(quality({ kind: "video", w: 1080, h: 1920, duration: 0.6, sharpness: 30, brightness: 120, rights: true }).level, "bad");

@@ -8,7 +8,7 @@ import { usable } from "./assets";
 import { angleById, angleTexts } from "./plan";
 import type { ContentAsset, ContentDay, EditParams, EditPlan, EditSlot, ShotType } from "./types";
 
-export const STYLE = { hookSec: 2.0, endSec: 2.5, shotVertical: 1.9, shotLandscape: 2.6, minShot: 1.0, maxShotVertical: 3.0, maxShotLandscape: 4.5, maxLines: 2, maxWords: 9, minTextHold: 1.2, skipStart: 0.4, lufs: -14 };
+export const STYLE = { cardSec: 1.9, hookSec: 2.0, endSec: 2.5, shotVertical: 1.9, shotLandscape: 2.6, minShot: 1.0, maxShotVertical: 3.0, maxShotLandscape: 4.5, maxLines: 2, maxWords: 9, minTextHold: 1.2, skipStart: 0.4, lufs: -14 };
 export const DEFAULT_SECONDS: Partial<Record<PlatformId, number>> = { "yt-video": 30, "yt-short": 20 };
 export const videoSeconds = (platform: PlatformId, wanted: number) => { const p = platformById(platform); return Math.min(p.secMax ?? 60, Math.max(p.secMin ?? 5, DEFAULT_SECONDS[platform] ?? wanted)); };
 
@@ -70,8 +70,26 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
     slots.push({ role: last ? "proof" : "body", assetId: p.asset.id, start: p.start, dur: p.dur, still: p.still, text: say });
   }
   const lastShot = slots[slots.length - 1]; if (slots.length > 2 && lastShot.role !== "proof") { lastShot.role = "proof"; lastShot.text = tx.proof; }
+  if (params.cards !== false) withCards(slots, params.cardSec ?? STYLE.cardSec, plat.secMax);
   slots.push({ role: "end", start: 0, dur: STYLE.endSec, text: tx.end });
   return { platform, variant, w: plat.w, h: plat.h, kind: "video", slots, musicId: music?.id, lang, seconds: +slots.reduce((s, x) => s + x.dur, 0).toFixed(2), params };
+}
+/** Text scenes: the words of each middle shot move onto a short full-screen scene right before it, so they can be read and the footage stays clean.
+ *  The hook keeps its words on the footage (the first second must show the product). If the video would run past the platform's limit,
+ *  the last scenes are dropped and their words go back onto the footage. */
+export function withCards(slots: EditSlot[], cardSec: number, secMax?: number) {
+  for (let i = slots.length - 1; i >= 1; i--) {
+    const s = slots[i]; if ((s.role === "body" || s.role === "proof") && s.text.length) { slots.splice(i, 0, { role: "card", start: 0, dur: cardSec, text: s.text }); s.text = []; }
+  }
+  const total = () => slots.reduce((a, x) => a + x.dur, 0) + STYLE.endSec;
+  while (secMax && total() > secMax) {
+    // first a shot without words (keeping at least two shots after the hook), then the last text scene
+    const footage = slots.filter((x) => x.role === "body" || x.role === "proof").length;
+    const quiet = slots.map((x, i) => (x.role === "body" && !x.text.length && slots[i - 1]?.role !== "card" ? i : -1)).filter((i) => i > 0).pop();
+    if (quiet !== undefined && footage > 2) { slots.splice(quiet, 1); continue; }
+    const i = slots.map((x) => x.role).lastIndexOf("card"); if (i < 0) break;
+    slots[i + 1].text = slots[i].text; slots.splice(i, 1);
+  }
 }
 type DayFields = Pick<ContentDay, "line" | "angle" | "screenLang" | "seconds" | "params" | "date">;
 
@@ -88,5 +106,9 @@ export function applyFeedback(params: EditParams, text: string): { params: EditP
   if (/\b(add|with|use) music|pakai musik\b/.test(t)) { p.music = true; u.push("with music"); }
   if (/\b(other|different|another|new) (hook|opening|first shot)|ganti (pembuka|hook)\b/.test(t)) { p.hookSkip = (p.hookSkip ?? 0) + 1; u.push("different opening shot"); }
   if (/\b(fewer shots|less cuts|fewer cuts|lebih sedikit potongan)\b/.test(t)) { p.maxSlots = 5; u.push("fewer shots"); }
+  if (/\b(bigger|larger) (video|footage|picture|frame)|zoom( in)?|fill the screen|full ?screen|crop (it )?(in|to)|(video|gambar) (lebih besar|terlalu kecil)|(video|footage|picture|layout) (is )?too small\b/.test(t)) { p.frame = "fill"; u.push("footage fills the screen (cropped)"); }
+  if (/\b(whole|full|entire) (frame|picture|shot)|don'?t crop|no crop|jangan dipotong\b/.test(t)) { p.frame = "framed"; u.push("footage shown whole, on a blurred background"); }
+  if (/\b(text (scenes?|cards?|only)|scenes? of text|text before|slower text|text too fast|can'?t read|cannot (be )?read|teks terlalu cepat)\b/.test(t)) { p.cards = true; p.cardSec = Math.min(3, +((p.cardSec ?? STYLE.cardSec) + 0.4).toFixed(1)); u.push(`text on its own scenes, ${p.cardSec} s each`); }
+  if (/\bno text (scenes?|cards?)|text on (the )?(video|footage)|tanpa (layar|adegan) teks\b/.test(t)) { p.cards = false; u.push("text on the footage, no text scenes"); }
   return { params: p, understood: u, notUnderstood: u.length === 0 };
 }
