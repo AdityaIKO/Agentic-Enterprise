@@ -39,7 +39,7 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   const failed = since(s, DAY, rt.now).filter((a) => a.event === "routine.failed");
   if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
-    if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
+    if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${name === "content" ? "The content bot token" : tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
   if (rt.env.WHATSAPP_APP_SECRET || rt.env.WHATSAPP_TOKEN) {          // WhatsApp: the automatic first reply and sending
     const tok = !!rt.env.WHATSAPP_TOKEN, pid = !!rt.env.WHATSAPP_PHONE_NUMBER_ID;
     if (tok !== pid) out.push(f("7.1", "wa-config", "warn", "WhatsApp sending half set up", `${tok ? "WHATSAPP_PHONE_NUMBER_ID" : "WHATSAPP_TOKEN"} is missing, so nothing can be sent.`, "Add the missing value to webapp/.env and restart."));

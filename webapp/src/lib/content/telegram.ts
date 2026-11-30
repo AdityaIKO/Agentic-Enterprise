@@ -1,6 +1,6 @@
 /** Telegram bot for the content studio (a separate Leads bot handles buyers and freight: lib/leads/bot.ts). The app asks Telegram for new messages (long polling), so it needs no public address.
  *  Only the paired chat is answered. Pairing: Settings shows a one-time code; the owner sends "/pair <code>" to the bot.
- *  The token comes from TELEGRAM_BOT_TOKEN only; it is never stored or logged. An OK in Telegram is an owner decision through the same governance as Today. */
+ *  The token comes from TELEGRAM_CONTENT_BOT_TOKEN (or the older TELEGRAM_BOT_TOKEN); it is never stored or logged. An OK in Telegram is an owner decision through the same governance as Today. */
 import fs from "node:fs";
 import { load, transact, audit } from "../store";
 import { platformById } from "../agents/content";

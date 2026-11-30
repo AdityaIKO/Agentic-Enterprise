@@ -23,7 +23,7 @@ export default async function Content({ searchParams }: { searchParams: Promise<
       <div className="row" style={{ margin: "8px 0 4px" }}>{TABS.map(([id, name]) => <Link key={id} href={`/content?tab=${id}`} className={"btn" + (tab === id ? "" : " alt")}>{name}</Link>)}</div>
       {tab === "today" && <ContentDayView day={day} captions={captions} job={!!jobRunning()} />}
       {tab === "library" && <ContentLibrary assets={s.contentAssets ?? []} />}
-      {tab === "schedule" && <ContentSchedule settings={{ ...cfg, telegram: undefined }} tokenSet={!!process.env.TELEGRAM_BOT_TOKEN} paired={!!cfg.telegram?.chatId} pairCode={cfg.telegram?.pairCode} />}
+      {tab === "schedule" && <ContentSchedule settings={{ ...cfg, telegram: undefined }} tokenSet={!!(process.env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_CONTENT_BOT_TOKEN)} paired={!!cfg.telegram?.chatId} pairCode={cfg.telegram?.pairCode} />}
       {tab === "quick" && <ContentStudio products={lineProducts(s.products)} verified={s.settings.verifiedClaims} />}
     </div>
   );

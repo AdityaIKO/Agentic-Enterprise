@@ -42,7 +42,7 @@ export function ContentSchedule({ settings, tokenSet, paired, pairCode }: { sett
       <div className="card"><b>Telegram</b>
         {!tokenSet ? <ol style={{ margin: "6px 0" }}>
           <li>In Telegram, open @BotFather, send /newbot and follow the steps. It gives you a token.</li>
-          <li>Put it in <code>webapp/.env</code> as <code>TELEGRAM_BOT_TOKEN=...</code> (never in git), then restart the app.</li>
+          <li>Put it in <code>webapp/.env</code> as <code>TELEGRAM_CONTENT_BOT_TOKEN=...</code> (never in git), then restart the app.</li>
           <li>Come back here and press &quot;Make a pairing code&quot;.</li></ol>
           : paired ? <p>Paired. The daily idea, the final preview and the files come to your Telegram chat. <button className="btn alt" onClick={() => save({ unpair: true })}>Unpair</button></p>
           : <p>Token found. <button className="btn alt" onClick={() => save({ pair: true })}>Make a pairing code</button>{code && <> Send <code>/pair {code}</code> to your bot. The code works once.</>}</p>}
