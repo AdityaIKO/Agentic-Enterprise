@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PLATFORMS, LANGS, type PlatformId } from "@/lib/agents/content";
+const META: PlatformId[] = ["ig-feed", "ig-reel", "ig-story", "ig-story-video", "fb-feed", "fb-story", "fb-story-video"];   // same list as lib/content/publish.ts (kept here: that file is server code)
 import { LINES } from "@/lib/content/lines";
 import type { ContentSettings } from "@/lib/content/types";
 
 export function ContentSchedule({ settings, tokenSet, paired, pairCode }: { settings: ContentSettings; tokenSet: boolean; paired: boolean; pairCode?: string }) {
   const r = useRouter(), [c, setC] = useState(settings), [msg, setMsg] = useState(""), [code, setCode] = useState(pairCode);
   const save = async (body: Record<string, unknown>) => { const res = await fetch("/api/content/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const j = await res.json(); setMsg(res.ok ? "Saved" : j.error ?? "Not saved"); if (j.settings?.telegram) setCode(j.settings.telegram.pairCode); r.refresh(); };
+  const togAuto = (p: PlatformId) => setC({ ...c, autoPost: c.autoPost?.includes(p) ? c.autoPost.filter((x) => x !== p) : [...(c.autoPost ?? []), p] });
   const togPlat = (p: PlatformId) => setC({ ...c, platforms: c.platforms.includes(p) ? c.platforms.filter((x) => x !== p) : [...c.platforms, p] });
   return (
     <div>
@@ -23,7 +25,7 @@ export function ContentSchedule({ settings, tokenSet, paired, pairCode }: { sett
         <p className="mute">Times are the server&apos;s local time (Jakarta by default).</p>
       </div>
       <div className="card"><b>Platforms and posting times</b>
-        <table className="small"><tbody>{PLATFORMS.map((p) => <tr key={p.id}><td><label><input type="checkbox" checked={c.platforms.includes(p.id)} onChange={() => togPlat(p.id)} /> {p.name}</label></td><td><input type="time" value={c.postTimes[p.id] ?? "16:00"} onChange={(e) => setC({ ...c, postTimes: { ...c.postTimes, [p.id]: e.target.value } })} /></td><td className="mute">{p.kind}, {p.w}x{p.h}</td></tr>)}</tbody></table>
+        <table className="small"><tbody>{PLATFORMS.map((p) => <tr key={p.id}><td><label><input type="checkbox" checked={c.platforms.includes(p.id)} onChange={() => togPlat(p.id)} /> {p.name}</label></td><td><input type="time" value={c.postTimes[p.id] ?? "16:00"} onChange={(e) => setC({ ...c, postTimes: { ...c.postTimes, [p.id]: e.target.value } })} /></td><td className="mute">{p.kind}, {p.w}x{p.h}</td><td>{META.includes(p.id) ? <label title="After you approve the day's final edit, KCMAS posts it at this time. Needs META_TOKEN, META_PAGE_ID and PUBLIC_BASE_URL in webapp/.env."><input type="checkbox" checked={!!c.autoPost?.includes(p.id)} onChange={() => togAuto(p.id)} /> post by itself</label> : <span className="mute">you post it</span>}</td></tr>)}</tbody></table>
         <p className="mute">Starting points: midday in the Gulf and morning in Europe while you are awake to post. Change them once you see your own results. LinkedIn is skipped at weekends.</p>
       </div>
       <div className="card"><b>Caption languages per line</b>

@@ -40,6 +40,14 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
     if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${name === "content" ? "The content bot token" : tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
+  const auto = s.settings.content?.autoPost ?? [];
+  if (auto.length) {                                                 // Facebook and Instagram posting: half set up, or a post that failed
+    const miss = [!(rt.env.META_TOKEN || rt.env.META_ADS_TOKEN) && "META_TOKEN", !rt.env.META_PAGE_ID && "META_PAGE_ID", !rt.env.PUBLIC_BASE_URL && "PUBLIC_BASE_URL"].filter(Boolean);
+    if (miss.length) out.push(f("7.1", "meta-config", "warn", "Posting by itself is on but cannot post", `${miss.join(", ")} missing in webapp/.env, so approved posts come to you as packages instead.`, "Add the missing value(s) to webapp/.env and restart."));
+    if (rt.env.META_TOKEN && !rt.env.META_APP_SECRET) out.push(f("7.1", "meta-secret", "info", "Meta calls are not signed", "META_APP_SECRET is empty. With \"Require app secret\" on in the Meta app, every call is refused.", "Copy the App secret from App settings, Basic into webapp/.env."));
+    const failed = since(s, DAY, rt.now).filter((a) => a.event === "content.publish_failed");
+    if (failed.length) out.push(f("7.1", "meta-post", "warn", `${failed.length} post(s) to Facebook or Instagram failed in the last 24 h`, failed.slice(-2).map((a) => a.detail).join(" | "), "The package went to you to post by hand. If Meta mentions permissions, generate the KCMAS token again with the Page and Instagram permissions ticked."));
+  }
   if (rt.env.WHATSAPP_APP_SECRET || rt.env.WHATSAPP_TOKEN) {          // WhatsApp: the automatic first reply and sending
     const tok = !!rt.env.WHATSAPP_TOKEN, pid = !!rt.env.WHATSAPP_PHONE_NUMBER_ID;
     if (tok !== pid) out.push(f("7.1", "wa-config", "warn", "WhatsApp sending half set up", `${tok ? "WHATSAPP_PHONE_NUMBER_ID" : "WHATSAPP_TOKEN"} is missing, so nothing can be sent.`, "Add the missing value to webapp/.env and restart."));

@@ -62,7 +62,7 @@ export function ContentDayView({ day, captions, job }: { day: ContentDay | null;
             {["approved", "done"].includes(day.status) && <a className="btn" href={`/api/content/zip?date=${day.date}`}>Download all (ZIP)</a>}
           </div>
           {day.status === "awaiting-owner" && <div className="row" style={{ marginTop: 8 }}><input style={{ flex: 1, minWidth: 260 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="What should change? e.g. shorter, brighter, no music, bigger text, different opening" /><button className="btn alt" disabled={busy || text.trim().length < 3} onClick={() => post({ action: "changes", text })}>Ask for changes</button></div>}
-          <p className="mute">OK posts nothing by itself. At each posting time the file and its captions are ready here, in the ZIP and in Telegram; you post them.</p>
+          <p className="mute">At each posting time the file and its captions are ready here, in the ZIP and in Telegram, and you post them. Only Facebook and Instagram formats you ticked "post by itself" for on the Schedule tab are posted by KCMAS, and only after your OK.</p>
           <ul>{day.log.filter((l) => l.who === "Supervisor" && !/^Sent to the owner/.test(l.text)).slice(-2).map((l, i) => <li key={i}>{l.text}</li>)}</ul>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(300px,1fr))", gap: 14 }}>
             {final.renders.map((x) => (

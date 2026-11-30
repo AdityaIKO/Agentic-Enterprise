@@ -7,7 +7,7 @@ import { platformById } from "../agents/content";
 import { LINES, lineById, isLine } from "./lines";
 import { SHOT_TYPES, isShot, type ContentDay } from "./types";
 import { contentSettings, angleById } from "./plan";
-import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, onContent, jobRunning } from "./day";
+import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, onContent, jobRunning, autoText } from "./day";
 import { prepare, commit } from "./library";
 import { saveLogo, useLogo } from "./brand";
 import { mediaPath } from "./media";
@@ -28,7 +28,7 @@ export function briefText(d: ContentDay): string {
 export function readyText(d: ContentDay): string {
   const v = d.versions.find((x) => x.id === d.chosen); const notes = (v?.reviews ?? []).flatMap((r) => r.checks.filter((c) => !c.ok).map((c) => `${r.role}${c.level === "fail" ? " (must fix)" : ""}: ${c.note}`));
   return [`Final edit ready: ${d.title}`, v ? `Score ${v.score}, ${versionScore(v.reviews).pass ? "all required checks pass" : "some required checks fail"}.` : "", ...d.log.filter((l) => l.who === "Supervisor").slice(-3).map((l) => l.text),
-    notes.length ? "\nTeam notes:" : "", ...notes.slice(0, 8).map((n) => `- ${n}`), notes.length > 8 ? `- and ${notes.length - 8} more on the Content page` : "", "", "OK posts nothing by itself: you get each file and caption at its posting time."].filter((x) => x !== "").join("\n");
+    notes.length ? "\nTeam notes:" : "", ...notes.slice(0, 8).map((n) => `- ${n}`), notes.length > 8 ? `- and ${notes.length - 8} more on the Content page` : "", "", autoText(load(), d)].filter((x) => x !== "").join("\n");
 }
 
 export function createBot(api: Api) {
@@ -122,6 +122,8 @@ export function createBot(api: Api) {
       if (img) await sendFile(chat, "sendPhoto", img.file, `${platformById(img.platform).name}: final picture`).catch(() => undefined);
       return send(chat, readyText(n.day), kb(dayButtons(n.day)));
     }
+    if (n.kind === "published" && n.platform) return send(chat, `${platformById(n.platform).name}: posted.${n.url ? `\n${n.url}` : ""}`);
+    if (n.kind === "publish_failed" && n.platform) return send(chat, `${platformById(n.platform).name}: I could not post it. Meta said: ${n.error}\nThe ready-to-post file follows, so you can post it yourself.`);
     if (n.kind === "package" && n.platform) {
       const pl = platformById(n.platform), media = (n.files ?? []).find((f) => !f.endsWith(".txt"));
       if (media) await sendFile(chat, "sendDocument", media, `${pl.name}: post now (${n.day.platforms.find((p) => p.platform === n.platform)?.time})`).catch(() => send(chat, `${pl.name}: the file is on the Content page.`));

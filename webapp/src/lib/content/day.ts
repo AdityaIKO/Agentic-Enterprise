@@ -12,6 +12,9 @@ import { lineProduct, lineById } from "./lines";
 import { makeBrief, contentSettings, needsNow } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
 import { renderPlan, logoFile } from "./render";
+import { publishTo, isMetaPlatform } from "./publish";
+import { shareUrl } from "./share";
+import { metaConfig } from "../meta/graph";
 import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore } from "./review";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
@@ -22,7 +25,7 @@ export const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getM
 export const localHHMM = (d = new Date()) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
 // ---------------------------------------------------------------- notifications (the Telegram bot subscribes; the app works without it)
-type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes"; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
+type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes" | "published" | "publish_failed"; url?: string; error?: string; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
 const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number } | null };
 export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= []).push(fn); };
 const notify = (n: Note) => { for (const fn of g.__contentListeners ?? []) { try { fn(n); } catch { /* a listener must never break the pipeline */ } } };
@@ -87,7 +90,7 @@ export async function runEdit(dayId: string): Promise<boolean> {
       const pass = versionScore(final.reviews).pass, files = finals.filter((r) => r.file).length;
       const prop = propose(st, { agent: "Content studio agent", level: 2, title: `Post today's content: ${d.title} (${d.platforms.length} platforms)`,
         summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} ${pick.notes[0]} Captions in ${d.langs.join(", ")}. Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
-        detail: `${files} file(s) ready. Approving makes a ready-to-post package at each time; you post it yourself. Content page: /content`, action: { type: "publish_content", data: { dayId: d.id, versionId: final.id } } });
+        detail: `${files} file(s) ready. ${autoText(st, d)} Content page: /content`, action: { type: "publish_content", data: { dayId: d.id, versionId: final.id } } });
       d.proposalId = prop.id; d.status = "awaiting-owner"; log(d, "Supervisor", `Sent to the owner for approval (${prop.id})`);
       emit(st, "content.ready", "Content studio agent", { date: d.date, proposalId: prop.id });
     });
@@ -148,9 +151,33 @@ export function dayZip(s: Store, d: ContentDay): Buffer {
   return zip(files);
 }
 
+/** What approving the final edit will do, said plainly in the proposal: which platforms KCMAS posts itself and which come to the owner to post. */
+export function autoText(s: Store, d: ContentDay): string {
+  const cfg = contentSettings(s), ready = !!metaConfig() && !!process.env.PUBLIC_BASE_URL;
+  const auto = ready && !d.test ? d.platforms.map((p) => p.platform).filter((p) => cfg.autoPost?.includes(p) && isMetaPlatform(p)) : [], hand = d.platforms.map((p) => p.platform).filter((p) => !auto.includes(p));
+  return [auto.length ? `Approving POSTS it by itself at each time on: ${auto.map((p) => platformById(p).name).join(", ")}.` : "", hand.length ? `${auto.length ? "For the rest, a" : "Approving makes a"} ready-to-post package at each time; you post it yourself.` : ""].filter(Boolean).join(" ");
+}
+
+/** Posts one approved render to Facebook or Instagram. If Meta refuses, the owner gets the ready-to-post package instead, with Meta's reason. */
+async function postOne(p: { dayId: string; platform: PlatformId; file: string; caption: string }) {
+  const name = platformById(p.platform).name;
+  try {
+    const posted = await publishTo(metaConfig()!, p.platform, shareUrl(p.file), p.caption);
+    const day = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!; (d.published ??= {})[p.platform] = { t: new Date().toISOString(), id: posted.id, url: posted.url };
+      log(d, "Asset manager", `${name}: posted${posted.url ? ` ${posted.url}` : ""}`); audit(s, "Content studio agent", "content.published", `${name} ${d.date}${posted.url ? ` ${posted.url}` : ""}`); emit(s, "content.packaged", "Content studio agent", { date: d.date, platform: p.platform, posted: true }); return structuredClone(d); });
+    notify({ kind: "published", day, platform: p.platform, url: posted.url });
+  } catch (e) {
+    const error = (e as Error).message.slice(0, 300);
+    const r = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!; (d.published ??= {})[p.platform] = { t: new Date().toISOString(), error };
+      log(d, "Asset manager", `${name}: could not post (${error}); package sent to post by hand`); audit(s, "Content studio agent", "content.publish_failed", `${name} ${d.date}: ${error}`);
+      return { day: structuredClone(d), files: writePackage(s, d, p.platform), captions: caps(s, d, p.platform) }; });
+    notify({ kind: "publish_failed", day: r.day, platform: p.platform, error }); notify({ kind: "package", day: r.day, platform: p.platform, files: r.files, captions: r.captions });
+  }
+}
+
 /** One scheduler pass. Makes the brief, starts editing, follows decisions, sends packages when their time comes. */
 export async function contentTick(now = new Date()) {
-  const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [];
+  const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [], posts: { dayId: string; platform: PlatformId; file: string; caption: string }[] = [];
   update((s) => {
     const before = JSON.stringify([s.contentDays, s.contentAssets?.map((a) => a.used.length)]);
     const cfg = contentSettings(s); if (!cfg.on) return { result: null, changed: false };
@@ -167,6 +194,12 @@ export async function contentTick(now = new Date()) {
     for (const x of (s.contentDays ?? []).filter((y) => y.status === "approved")) {
       for (const p of x.platforms) {
         if (x.packaged[p.platform] || (x.date === date && hhmm < p.time)) continue;
+        const r0 = x.versions.find((v) => v.id === x.chosen)?.renders.find((v) => v.platform === p.platform);
+        if (cfg.autoPost?.includes(p.platform) && isMetaPlatform(p.platform) && metaConfig() && process.env.PUBLIC_BASE_URL && r0?.file && !x.test) {
+          x.packaged[p.platform] = new Date().toISOString(); log(x, "Asset manager", `${platformById(p.platform).name}: posting it now`);
+          for (const id of new Set(r0.plan.slots.map((sl) => sl.assetId).filter(Boolean) as string[])) s.contentAssets?.find((a) => a.id === id)?.used.push({ date: x.date, platform: p.platform });
+          posts.push({ dayId: x.id, platform: p.platform, file: r0.file, caption: caps(s, x, p.platform)[0]?.text ?? "" }); continue;
+        }
         const files = writePackage(s, x, p.platform); x.packaged[p.platform] = new Date().toISOString();
         const r = x.versions.find((v) => v.id === x.chosen)?.renders.find((v) => v.platform === p.platform);
         for (const id of new Set(r?.plan.slots.map((sl) => sl.assetId).filter(Boolean) as string[])) s.contentAssets?.find((a) => a.id === id)?.used.push({ date: x.date, platform: p.platform });
@@ -178,6 +211,7 @@ export async function contentTick(now = new Date()) {
     return { result: null, changed: JSON.stringify([s.contentDays, s.contentAssets?.map((a) => a.used.length)]) !== before };
   });
   out.forEach(notify);
+  for (const p of posts) void postOne(p);
   if (start && !g.__contentJob) void runEdit(start);
   return { date, started: start };
 }

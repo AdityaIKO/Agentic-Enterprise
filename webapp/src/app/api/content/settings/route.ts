@@ -5,6 +5,7 @@ import { validTime } from "@/lib/routines";
 import { PLATFORMS, LANGS, type LangId, type PlatformId } from "@/lib/agents/content";
 import { LINE_IDS, isLine, type LineId } from "@/lib/content/lines";
 import type { ContentSettings } from "@/lib/content/types";
+import { isMetaPlatform } from "@/lib/content/publish";
 import crypto from "node:crypto";
 
 export const runtime = "nodejs";
@@ -21,6 +22,7 @@ export async function PATCH(req: Request) {
     if (typeof b.seconds === "number") c.seconds = Math.min(60, Math.max(8, Math.round(b.seconds)));
     if (lang(b.screenLang)) c.screenLang = b.screenLang;
     if (Array.isArray(b.platforms)) c.platforms = b.platforms.filter(plat);
+    if (Array.isArray(b.autoPost)) c.autoPost = b.autoPost.filter((p): p is PlatformId => plat(p) && isMetaPlatform(p as PlatformId));
     if (b.postTimes && typeof b.postTimes === "object") for (const [k, v] of Object.entries(b.postTimes)) if (plat(k) && validTime(v)) c.postTimes[k] = v;
     if (b.lineLangs && typeof b.lineLangs === "object") for (const [k, v] of Object.entries(b.lineLangs)) if (isLine(k) && Array.isArray(v)) c.lineLangs[k] = v.filter(lang).length ? v.filter(lang) : ["en"];
     if (Array.isArray(b.seasons)) c.seasons = b.seasons.filter((x) => x && typeof x.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.from) && /^\d{4}-\d{2}-\d{2}$/.test(x.to)).slice(0, 20).map((x) => ({ name: x.name.slice(0, 80), lines: (x.lines ?? []).filter((l): l is LineId => LINE_IDS.includes(l as LineId)), from: x.from, to: x.to }));
