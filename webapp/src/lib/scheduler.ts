@@ -28,7 +28,8 @@ export function startDemo(): { started: boolean; seconds: number } {
 export function startScheduler() {
   const st = state(); if (st.timer) return false;
   const both = () => { try { tick(); } catch { /* next tick tries again */ } void import("./content/day").then((m) => m.contentTick()).catch(() => { /* next tick tries again */ });
-    void import("./ops/bot").then((m) => m.opsTick()).catch(() => { /* next tick tries again */ }); };   // Division 7 checks (every 10 min) and Bot Operasi
+    void import("./ops/bot").then((m) => m.opsTick()).catch(() => { /* next tick tries again */ });
+    void import("./site/tick").then((m) => m.siteTick()).catch(() => { /* next tick tries again */ }); };   // krakacoal.com: leads, blog (every 30 min, only when SITE_* is set)   // Division 7 checks (every 10 min) and Bot Operasi
   st.started = Date.now(); st.timer = setInterval(both, TICK_MS); st.timer.unref?.();
   const first = setTimeout(both, 3000); first.unref?.();
   return true;

@@ -9,7 +9,7 @@ import { BRIEFS, briefOf } from "../agents/briefs";
 
 export const KEEP_DAYS = 180;
 export interface Snapshot { date: string; cards: { id: string; agent: string; status: Score["status"]; scores: Pick<Score, "id" | "label" | "value" | "shown" | "status" | "n">[] }[] }
-export interface PlatformData { snapshots?: Snapshot[]; modelDays?: import("./routing").ModelDay[]; modelSavedTo?: string; reports?: { week: string; t: string; text: string; byModel: boolean }[] }
+export interface PlatformData { site?: import("../site/leads").SiteData; snapshots?: Snapshot[]; modelDays?: import("./routing").ModelDay[]; modelSavedTo?: string; reports?: { week: string; t: string; text: string; byModel: boolean }[] }
 export const platform = (s: Store): PlatformData => (s.platform ??= {});
 
 /** Saves today's scorecards once per date (a second call the same day replaces the first, so the latest numbers win). */

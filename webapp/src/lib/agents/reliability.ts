@@ -40,6 +40,12 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
     if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${name === "content" ? "The content bot token" : tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
+  if (rt.env.SITE_URL || rt.env.SITE_EMAIL) {                       // the krakacoal.com connection
+    const miss = ["SITE_URL", "SITE_FIREBASE_API_KEY", "SITE_EMAIL", "SITE_PASSWORD"].filter((k) => !rt.env[k]);
+    if (miss.length) out.push(f("7.1", "site-config", "warn", "Website connection half set up", `${miss.join(", ")} missing in webapp/.env, so website leads and blog posts are paused.`, "Add the missing value(s) and restart."));
+    const errs = since(s, DAY, rt.now).filter((a) => a.event === "site.error" || a.event === "site.blog_failed");
+    if (errs.length) out.push(f("7.1", "site-error", "warn", `${errs.length} problem(s) talking to krakacoal.com in the last 24 h`, errs.slice(-2).map((a) => a.detail).join(" | "), "If it says login failed, check the KCMAS editor account's email and password on the website's Admin Users page."));
+  }
   const auto = s.settings.content?.autoPost ?? [];
   if (auto.length) {                                                 // Facebook and Instagram posting: half set up, or a post that failed
     const miss = [!(rt.env.META_TOKEN || rt.env.META_ADS_TOKEN) && "META_TOKEN", !rt.env.META_PAGE_ID && "META_PAGE_ID", !rt.env.PUBLIC_BASE_URL && "PUBLIC_BASE_URL"].filter(Boolean);

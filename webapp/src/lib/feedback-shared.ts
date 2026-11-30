@@ -16,7 +16,7 @@ const EDITABLE = new Set(["send_quote", "send_po", "send_outreach", "send_remind
 export function editableText(p: Proposal): string | undefined {
   if (!EDITABLE.has(p.action.type) || !p.detail) return undefined;
   const d = p.action.data as Record<string, unknown> | undefined;
-  if (p.action.type === "publish_content" && (d?.dayId || d?.productId)) return undefined;
+  if (p.action.type === "publish_content" && (d?.dayId || d?.productId || d?.blogDraftId)) return undefined;   // a blog draft is changed by rejecting it with a note
   if (p.action.type === "bl_review" && d?.accept) return undefined;                          // an accepted B/L has nothing to write   // content packs: "request changes" on the Content page
   return p.detail;
 }
