@@ -24,7 +24,7 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     const boxes = r.plan.slots.flatMap((s) => (s.role === "end" ? endCardSvg(r.plan, s).boxes : s.role === "card" ? cardSvg(r.plan, s).boxes : s.text.length ? overlaySvg(r.plan, r.kind === "image" ? { ...s, role: "hook", text: [s.text[0]] } : s).boxes : []));
     if (r.kind === "image") boxes.push(...overlaySvg(r.plan, { ...r.plan.slots[0], role: "body", text: r.plan.slots[0].text.slice(1) }).boxes);
     out.push(c(`${r.platform}:safe`, boxes.every((b) => inside(p, b)), "fail", `${tag}: text reaches into the area covered by the app's buttons or bars`));
-    out.push(c(`${r.platform}:lines`, boxes.every((b) => b.lines <= STYLE.maxLines), "fail", `${tag}: more than ${STYLE.maxLines} lines of text at once`));
+    out.push(c(`${r.platform}:lines`, boxes.every((b) => b.lines <= (b.maxLines ?? STYLE.maxLines)), "fail", `${tag}: more than ${STYLE.maxLines} lines of text on footage, or ${STYLE.cardLines} on a text scene`));
     out.push(c(`${r.platform}:words`, boxes.every((b) => b.words <= STYLE.maxWords), "warn", `${tag}: more than ${STYLE.maxWords} words on screen at once`));
     if (r.kind === "image") { out.push(c(`${r.platform}:photo`, !!r.plan.slots[0].assetId, "warn", `${tag}: no photo for this line yet, plain background used`)); continue; }
     const shots = r.plan.slots.filter((s) => s.role !== "end" && s.role !== "card"), maxShot = p.w > p.h ? STYLE.maxShotLandscape : STYLE.maxShotVertical;
@@ -35,7 +35,8 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     out.push(c(`${r.platform}:short`, shots.every((s) => s.dur >= STYLE.minShot - 0.01), "warn", `${tag}: a shot is shorter than ${STYLE.minShot} s`));
     out.push(c(`${r.platform}:repeat`, shots.every((s, i) => i === 0 || s.assetId !== shots[i - 1].assetId), "warn", `${tag}: the same clip appears twice in a row (more footage would fix it)`));
     out.push(c(`${r.platform}:hold`, r.plan.slots.every((s) => !s.text.length || s.dur >= STYLE.minTextHold), "warn", `${tag}: text shown for less than ${STYLE.minTextHold} s`));
-    out.push(c(`${r.platform}:loud`, m?.loudness === undefined || (m.loudness >= -16 && m.loudness <= -12), "warn", `${tag}: loudness ${m?.loudness} LUFS, target ${STYLE.lufs}`));
+    if (!r.plan.musicId) out.push(c(`${r.platform}:loud`, false, "warn", `${tag}: silent, no music track in the library yet (send an MP3 or M4A to the bot)`));
+    else out.push(c(`${r.platform}:loud`, m?.loudness === undefined || (m.loudness >= -16 && m.loudness <= -12), "warn", `${tag}: loudness ${m?.loudness} LUFS, target ${STYLE.lufs}`));
     out.push(c(`${r.platform}:black`, (m?.blackSec ?? 0) <= 0.4, "warn", `${tag}: ${m?.blackSec} s of black picture`));
     const crop = shots.filter((s) => { const a = library.find((x) => x.id === s.assetId); return a?.w && a.h && p.h > p.w && a.w > a.h && !framed(r.plan, a); }).length;
     out.push(c(`${r.platform}:crop`, crop === 0, "warn", `${tag}: ${crop} landscape clip(s) cropped to the middle for a vertical video; film vertical for reels`));

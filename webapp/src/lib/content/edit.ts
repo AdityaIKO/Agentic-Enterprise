@@ -8,7 +8,7 @@ import { usable } from "./assets";
 import { angleById, angleTexts } from "./plan";
 import type { ContentAsset, ContentDay, EditParams, EditPlan, EditSlot, ShotType } from "./types";
 
-export const STYLE = { cardSec: 1.9, hookSec: 2.0, endSec: 2.5, shotVertical: 1.9, shotLandscape: 2.6, minShot: 1.0, maxShotVertical: 3.0, maxShotLandscape: 4.5, maxLines: 2, maxWords: 9, minTextHold: 1.2, skipStart: 0.4, lufs: -14 };
+export const STYLE = { cardSec: 1.9, hookSec: 2.0, endSec: 2.5, shotVertical: 1.9, shotLandscape: 2.6, minShot: 1.0, maxShotVertical: 3.0, maxShotLandscape: 4.5, maxLines: 2, cardLines: 3, maxCardSec: 3.0, maxEndSec: 3.5, maxWords: 9, minTextHold: 1.2, skipStart: 0.4, lufs: -14 };
 export const DEFAULT_SECONDS: Partial<Record<PlatformId, number>> = { "yt-video": 30, "yt-short": 20 };
 export const videoSeconds = (platform: PlatformId, wanted: number) => { const p = platformById(platform); return Math.min(p.secMax ?? 60, Math.max(p.secMin ?? 5, DEFAULT_SECONDS[platform] ?? wanted)); };
 
@@ -72,6 +72,7 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   const lastShot = slots[slots.length - 1]; if (slots.length > 2 && lastShot.role !== "proof") { lastShot.role = "proof"; lastShot.text = tx.proof; }
   if (params.cards !== false) withCards(slots, params.cardSec ?? STYLE.cardSec, plat.secMax);
   slots.push({ role: "end", start: 0, dur: STYLE.endSec, text: tx.end });
+  fillToMin(slots, plat.secMin, plat.w > plat.h ? STYLE.maxShotLandscape : STYLE.maxShotVertical);
   return { platform, variant, w: plat.w, h: plat.h, kind: "video", slots, musicId: music?.id, lang, seconds: +slots.reduce((s, x) => s + x.dur, 0).toFixed(2), params };
 }
 /** Text scenes: the words of each middle shot move onto a short full-screen scene right before it, so they can be read and the footage stays clean.
@@ -89,6 +90,24 @@ export function withCards(slots: EditSlot[], cardSec: number, secMax?: number) {
     if (quiet !== undefined && footage > 2) { slots.splice(quiet, 1); continue; }
     const i = slots.map((x) => x.role).lastIndexOf("card"); if (i < 0) break;
     slots[i + 1].text = slots[i].text; slots.splice(i, 1);
+  }
+}
+/** When the library runs out before the platform's minimum length, the cut is stretched where it costs nothing: text scenes first
+ *  (more time to read), then photos, then the end card. Clips keep their length; if it is still short, the review says so. */
+export function fillToMin(slots: EditSlot[], secMin: number | undefined, maxShot: number) {
+  if (!secMin) return;
+  const total = () => slots.reduce((a, x) => a + x.dur, 0);
+  const room: [(s: EditSlot) => boolean, number][] = [
+    [(s) => s.role === "card", STYLE.maxCardSec],
+    [(s) => (s.role === "body" || s.role === "proof") && !!s.still, maxShot],
+    [(s) => s.role === "end", STYLE.maxEndSec],
+  ];
+  for (const [pick, cap] of room) {
+    const group = slots.filter(pick);
+    while (total() < secMin + 0.1 && group.some((s) => s.dur < cap - 0.001)) {
+      const open = group.filter((s) => s.dur < cap - 0.001), each = (secMin + 0.1 - total()) / open.length;
+      for (const s of open) s.dur = +Math.min(cap, s.dur + Math.max(0.05, each)).toFixed(2);
+    }
   }
 }
 type DayFields = Pick<ContentDay, "line" | "angle" | "screenLang" | "seconds" | "params" | "date">;

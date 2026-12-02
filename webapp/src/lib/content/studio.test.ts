@@ -2,7 +2,7 @@ import "./test-env";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { withCards, applyFeedback, STYLE } from "./edit";
+import { withCards, applyFeedback, fillToMin, STYLE } from "./edit";
 import { cardSvg, logoSpot } from "./overlay";
 import { framed } from "./review";
 import { saveLogo } from "./brand";
@@ -58,4 +58,19 @@ test("logo upload: too small refused, a picture without transparency accepted wi
   const r = await saveLogo(flat); assert.ok(r.ok); if (r.ok) { assert.match(r.note, /transparent/); assert.equal(r.file, "brand/logo.png"); }
   const clear = await sharp({ create: { width: 512, height: 512, channels: 4, background: { r: 255, g: 100, b: 0, alpha: 0.5 } } }).png().toBuffer();
   const r2 = await saveLogo(clear); assert.ok(r2.ok); if (r2.ok) assert.equal(r2.note, "");
+});
+
+test("short library: the cut is stretched on text scenes and photos to reach the platform minimum, clips keep their length", () => {
+  const slots = [S("hook", 2, ["Hook"]), S("card", 1.9, ["a"]), { ...S("body", 1.9), still: true }, S("card", 1.9, ["b"]), S("proof", 1.9), S("end", 2.5)];
+  fillToMin(slots, 13, STYLE.maxShotVertical);
+  const total = slots.reduce((a, x) => a + x.dur, 0);
+  assert.ok(total >= 13, `total ${total}`);
+  assert.equal(slots[0].dur, 2); assert.equal(slots[4].dur, 1.9);                 // hook and the clip untouched
+  assert.ok(slots.every((x) => x.role !== "card" || x.dur <= STYLE.maxCardSec));
+});
+
+test("a text scene may run to three lines and shrinks before it is cut", () => {
+  const plan = { platform: "tiktok", variant: "A", w: 1080, h: 1920, kind: "video", slots: [], lang: "en", seconds: 10, params: DEFAULT_PARAMS } as unknown as EditPlan;
+  const b = cardSvg(plan, S("card", 1.9, ["Coconut shisha charcoal direct from Indonesia"])).boxes[0];
+  assert.ok(b.lines <= STYLE.cardLines && b.lines <= (b.maxLines ?? 0));
 });
