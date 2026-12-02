@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const plat = (x: unknown): x is PlatformId => PLATFORMS.some((p) => p.id === x), lang = (x: unknown): x is LangId => LANGS.some((l) => l.id === x);
 /** Content schedule and choices. Every field is checked; unknown values are ignored. "pair": a new Telegram pairing code. */
 export async function PATCH(req: Request) {
-  const b = (await req.json().catch(() => ({}))) as Partial<ContentSettings> & { pair?: boolean; unpair?: boolean };
+  const b = (await req.json().catch(() => ({}))) as Partial<ContentSettings> & { pair?: boolean; unpair?: boolean; resetStyle?: boolean };
   const out = transact((s) => {
     const c = contentSettings(s);
     if (typeof b.on === "boolean") c.on = b.on;
@@ -28,6 +28,7 @@ export async function PATCH(req: Request) {
     if (Array.isArray(b.seasons)) c.seasons = b.seasons.filter((x) => x && typeof x.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.from) && /^\d{4}-\d{2}-\d{2}$/.test(x.to)).slice(0, 20).map((x) => ({ name: x.name.slice(0, 80), lines: (x.lines ?? []).filter((l): l is LineId => LINE_IDS.includes(l as LineId)), from: x.from, to: x.to }));
     if (b.pair) c.telegram = { ...c.telegram, pairCode: String(crypto.randomInt(100000, 999999)) };
     if (b.unpair) c.telegram = {};
+    if (b.resetStyle) delete c.style;
     s.settings.content = c; return c;
   });
   return NextResponse.json({ settings: { ...out, telegram: { paired: !!out.telegram?.chatId, pairCode: out.telegram?.pairCode } } });

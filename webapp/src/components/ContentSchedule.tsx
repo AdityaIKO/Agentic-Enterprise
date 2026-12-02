@@ -6,6 +6,7 @@ import { PLATFORMS, LANGS, type PlatformId } from "@/lib/agents/content";
 const META: PlatformId[] = ["ig-feed", "ig-reel", "ig-story", "ig-story-video", "fb-feed", "fb-story", "fb-story-video"];   // same list as lib/content/publish.ts (kept here: that file is server code)
 import { LINES } from "@/lib/content/lines";
 import type { ContentSettings } from "@/lib/content/types";
+import { tasteText } from "@/lib/content/learn";
 
 export function ContentSchedule({ settings, tokenSet, paired, pairCode }: { settings: ContentSettings; tokenSet: boolean; paired: boolean; pairCode?: string }) {
   const r = useRouter(), [c, setC] = useState(settings), [msg, setMsg] = useState(""), [code, setCode] = useState(pairCode);
@@ -30,7 +31,14 @@ export function ContentSchedule({ settings, tokenSet, paired, pairCode }: { sett
       </div>
       <div className="card"><b>Caption languages per line</b>
         <table className="small"><tbody>{LINES.map((l) => <tr key={l.id}><td>{l.name}</td><td>{LANGS.map((g) => <label key={g.id} style={{ marginRight: 8 }}><input type="checkbox" checked={c.lineLangs[l.id]?.includes(g.id)} onChange={() => setC({ ...c, lineLangs: { ...c.lineLangs, [l.id]: c.lineLangs[l.id]?.includes(g.id) ? c.lineLangs[l.id].filter((x) => x !== g.id) : [...(c.lineLangs[l.id] ?? []), g.id] } })} /> {g.id}</label>)}</td></tr>)}</tbody></table>
-        <p className="mute">Captions other than English are drafts: have a native speaker check them.</p>
+        <p className="mute">Captions other than English are checked by the Linguist agent before they reach you; without a language model only its rule checks run, so have a native speaker look.</p>
+      </div>
+      <div className="card"><b>Learned from your change requests</b>
+        {tasteText(c.style).length ? <>
+          <ul className="small">{tasteText(c.style).map((t) => <li key={t}>{t}</li>)}</ul>
+          <p className="mute">Every new day starts from these. {c.style?.notes[0] ? `Last request: "${c.style.notes[0].text}".` : ""}</p>
+          <button className="btn alt" onClick={async () => { await save({ resetStyle: true }); setC({ ...c, style: undefined }); }}>Forget these</button>
+        </> : <p className="mute">Nothing yet. When you ask for a change (for example &quot;text too fast&quot;), it stays for the next days. Telegram: /style.</p>}
       </div>
       <div className="card"><b>Your buying windows</b> <span className="mute">(the topic analysis favours a line inside its window; dates are yours to set)</span>
         <table className="small"><tbody>{c.seasons.map((x, i) => <tr key={i}>
