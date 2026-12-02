@@ -41,3 +41,12 @@ export async function publishTo(cfg: MetaConfig, platform: PlatformId, fileUrl: 
   }
   throw new MetaError(`${platform} cannot be posted automatically`);
 }
+
+/** Reach and interactions of one Instagram post or reel, with the Page token. Needs the instagram_manage_insights permission on the token;
+ *  without it Meta says so and the studio keeps learning from the owner's decisions only. */
+export async function readInsights(cfg: MetaConfig, mediaId: string, o: { transport?: Transport } = {}): Promise<{ reach?: number; interactions?: number }> {
+  const { pageToken } = await pageAccess(cfg, o.transport);
+  const j = await graph<{ data?: { name: string; values?: { value: number }[]; total_value?: { value: number } }[] }>(cfg, "GET", `${mediaId}/insights`, { metric: "reach,total_interactions" }, { token: pageToken, transport: o.transport });
+  const v = (n: string) => { const m = j.data?.find((x) => x.name === n); const x = m?.total_value?.value ?? m?.values?.[0]?.value; return typeof x === "number" ? x : undefined; };
+  return { reach: v("reach"), interactions: v("total_interactions") };
+}

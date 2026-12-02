@@ -24,6 +24,7 @@ export interface ContentAsset {
   uploadedAt: string; source: "upload" | "telegram" | "test";
   quality: { sharpness?: number; brightness?: number; flags: string[]; level: "good" | "warn" | "bad" };
   archived?: boolean;
+  vision?: { at: string; model: string; watermark: boolean; foreignLogo: boolean; blurry: boolean; notes: string };   // the visual check's look at this file, done once
   used: { date: string; platform: PlatformId }[];
 }
 
@@ -41,7 +42,7 @@ export interface EditParams {
 export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean }
 export interface Render { platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string }
 
-export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Supervisor";
+export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Linguist" | "Brand" | "Visual check" | "Supervisor";
 export interface Check { id: string; ok: boolean; level: "fail" | "warn"; note: string }
 export interface Review { role: Role; variant: "A" | "B"; score: number; pass: boolean; checks: Check[]; notes: string[] }
 export interface Version { id: string; variant: "A" | "B"; round: number; renders: Render[]; reviews: Review[]; score: number; createdAt: string }
@@ -55,7 +56,11 @@ export interface ContentDay {
   packaged: Partial<Record<PlatformId, string>>;      // platform -> time the ready-to-post package went out
   test?: boolean;                                      // made from test footage, not real assets
   published?: Partial<Record<PlatformId, { t: string; id?: string; url?: string; error?: string }>>;   // what KCMAS posted itself, or why it could not
+  insights?: Partial<Record<PlatformId, { at: string; reach?: number; interactions?: number; error?: string }>>;   // how a post did, read back from Meta
 }
+
+/** The owner's taste, learned from change requests: edit settings that stay for every new day until changed again. */
+export interface StyleMemory { params: Partial<EditParams>; notes: { t: string; text: string; understood: string[] }[] }
 
 export interface ContentSettings {
   on: boolean; briefTime: string; editTime: string; seconds: number; screenLang: LangId;
@@ -63,5 +68,6 @@ export interface ContentSettings {
   seasons: { name: string; lines: LineId[]; from: string; to: string }[];
   telegram?: { chatId?: number; pairCode?: string; pairedAt?: string; offset?: number };
   logo?: string;
+  style?: StyleMemory;                                 // standing edit preferences learned from the owner's change requests
   autoPost?: PlatformId[];                           // platforms KCMAS posts to by itself (Facebook, Instagram) after the owner approved the day's final edit                                     // the brand mark put in the corner of every picture and clip (media path); default: public/brand/logomark.png
 }

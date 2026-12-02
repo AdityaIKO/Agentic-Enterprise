@@ -78,3 +78,11 @@ test("share links: only renders, signed, and they expire", () => {
   assert.equal(checkShare(f, e, s!.slice(0, -2) + "xx", 1_000_000_000_000), null, "bad signature");
   assert.throws(() => shareUrl(r, 60, ""), /PUBLIC_BASE_URL/);
 });
+
+test("post numbers: reach and interactions read with the Page token, both answer shapes", async () => {
+  clearMetaCache();
+  const { readInsights } = await import("./publish");
+  const f = fake({ "GET PAGE1": { access_token: "PT", instagram_business_account: { id: "IG1" } }, "GET M1/insights": { data: [{ name: "reach", values: [{ value: 400 }] }, { name: "total_interactions", total_value: { value: 22 } }] } });
+  assert.deepEqual(await readInsights(cfg, "M1", { transport: f.t }), { reach: 400, interactions: 22 });
+  const call = f.calls.find((c) => c.path === "M1/insights")!; assert.equal(call.q.get("access_token"), "PT"); assert.equal(call.q.get("metric"), "reach,total_interactions");
+});
