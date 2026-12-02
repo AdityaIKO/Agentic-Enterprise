@@ -132,10 +132,11 @@ test("review team: checklists catch real problems; the supervisor picks a passin
   assert.ok(marketingReview(ok, "A", day, p, ["en", "ar", "tr"]).pass);
   const V = (id: string, variant: "A" | "B", rs: Render[], lib = s.contentAssets!): Version => { const rv = [editorReview(rs, variant, lib), assetReview(rs, variant, lib, day.date), marketingReview(rs, variant, day, p, ["en"]), complianceReview(rs, variant, day, p, s.settings)]; return { id, variant, round: 1, renders: rs, reviews: rv, score: rv.reduce((a, r) => a + r.score, 0), createdAt: "" }; };
   const good = V("V1A", "A", ok), bad = V("V1B", "B", [R("ig-reel", planEdit(day, p, "ig-reel", "B", s.contentAssets!), { duration: 45 })]);
-  bad.score = 99; assert.equal(supervise([bad, good], 1, s.contentAssets!).chosen.id, "V1A", "a passing version wins over a higher score that fails");
+  bad.score = 99; assert.equal(supervise([bad, good], { library: s.contentAssets!, params: day.params, canRevise: true }).chosen.id, "V1A", "a passing version wins over a higher score that fails");
   const weakLib = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, quality: { flags: ["A little soft"], level: "warn" as const } } : a));
-  const sup = supervise([V("V1A", "A", ok, weakLib)], 1, weakLib); assert.deepEqual(sup.revise?.avoid, ["e1"]); assert.ok(sup.notes.some((n) => /revision/.test(n)));
-  assert.equal(supervise([V("V2A", "A", ok, weakLib)], 2, weakLib).revise, undefined, "only one revision round");
+  const sup = supervise([V("V1A", "A", ok, weakLib)], { library: weakLib, params: day.params, canRevise: true }); assert.deepEqual(sup.revise?.avoid, ["e1"]); assert.ok(sup.notes.some((n) => /another cut/.test(n)));
+  assert.equal(supervise([V("V2A", "A", ok, weakLib)], { library: weakLib, params: day.params, canRevise: false }).revise, undefined, "no more revisions once the limit is reached");
+  assert.equal(supervise([V("V2A", "A", ok, weakLib)], { library: weakLib, params: { ...day.params, avoid: ["e1"] }, canRevise: true }).revise, undefined, "nothing new to fix: no revision");
 });
 
 test("zip: standard CRC-32 and a readable archive", () => {
@@ -166,6 +167,10 @@ test("content day end to end with real rendering: brief, two versions, review, p
   const reel = final.renders.find((r) => r.platform === "ig-reel")!; assert.ok(!reel.error, reel.error);
   assert.equal(reel.measured!.w, 1080); assert.equal(reel.measured!.h, 1920); assert.ok(reel.measured!.duration! >= 8 && reel.measured!.duration! <= 30); assert.ok(Math.abs(reel.measured!.loudness! - STYLE.lufs) <= 1.5, `loudness ${reel.measured!.loudness}`);
   assert.ok(final.reviews.some((r) => r.role === "Supervisor")); assert.ok(final.reviews.find((r) => r.role === "Compliance")!.pass);
+  for (const role of ["Linguist", "Brand", "Visual check"] as const) assert.ok(final.reviews.some((r) => r.role === role), `${role} on the board`);
+  assert.ok(final.reviews.find((r) => r.role === "Visual check")!.notes.some((n) => /skipped/.test(n)), "no image model in tests: the visual check says it was skipped");
+  assert.ok(final.reviews.find((r) => r.role === "Brand")!.pass, "bundled logo present, clean test footage");
+  assert.ok(d.log.some((l) => l.who === "Supervisor" && /^Board on the final cut/.test(l.text)));
   const prop = load().proposals.find((p) => p.id === d.proposalId)!; assert.equal(prop.status, "pending"); assert.equal(prop.action.type, "publish_content"); assert.equal(tierOf(prop.action.type), "approval");
   await contentTick(); assert.equal(load().contentDays![0].status, "awaiting-owner", "nothing moves without the owner");
   transact((st) => decideDay(st, d.id, "approved")); assert.equal(load().contentDays![0].status, "approved");
@@ -178,6 +183,8 @@ test("content day end to end with real rendering: brief, two versions, review, p
   // a change request on a later day re-edits; the rejected proposal stays in the audit trail
   const s2 = load(); s2.contentDays![0].status = "awaiting-owner"; const p2 = s2.proposals.find((p) => p.id === s2.contentDays![0].proposalId)!; p2.status = "pending"; save(s2);
   const f = transact((st) => requestChanges(st, `CD-${date}`, "shorter please")); assert.deepEqual(f.understood, ["faster cuts"]);
+  assert.equal(contentSettings(load()).style?.params.pace, 1.2, "the change is remembered for the next days");
+  assert.equal(makeBrief(load(), "2099-01-01", "x").params.pace, 1.2, "a new day starts from it");
   assert.equal(load().contentDays![0].status, "changes"); assert.equal(load().proposals.find((p) => p.id === p2.id)!.status, "rejected");
 });
 

@@ -11,14 +11,16 @@ import { PLATFORMS, platformById, caption, LANGS, type PlatformId } from "../age
 import { lineProduct, lineById } from "./lines";
 import { makeBrief, contentSettings, needsNow } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
+import { learnTaste, insightsDue } from "./learn";
 import { renderPlan, logoFile } from "./render";
-import { publishTo, isMetaPlatform } from "./publish";
+import { publishTo, isMetaPlatform, readInsights } from "./publish";
 import { shareUrl } from "./share";
 import { metaConfig } from "../meta/graph";
-import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore } from "./review";
+import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine } from "./review";
+import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
-import type { ContentDay, EditParams, Render, Version } from "./types";
+import type { ContentDay, EditParams, Render, Review, Version } from "./types";
 
 // ---------------------------------------------------------------- time (server local time; the app sets Jakarta time by default)
 export const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -26,7 +28,7 @@ export const localHHMM = (d = new Date()) => `${String(d.getHours()).padStart(2,
 
 // ---------------------------------------------------------------- notifications (the Telegram bot subscribes; the app works without it)
 type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes" | "published" | "publish_failed"; url?: string; error?: string; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
-const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number } | null };
+const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number } | null; __insightsAt?: number };
 export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= []).push(fn); };
 const notify = (n: Note) => { for (const fn of g.__contentListeners ?? []) { try { fn(n); } catch { /* a listener must never break the pipeline */ } } };
 export const jobRunning = () => g.__contentJob ?? null;
@@ -51,9 +53,20 @@ function reviews(s: Store, d: ContentDay, rs: Render[], variant: "A" | "B") {
   const lib = s.contentAssets ?? [], p = product(s, d), cfg = contentSettings(s);
   return [editorReview(rs, variant, lib), assetReview(rs, variant, lib, d.date), marketingReview(rs, variant, d, p, cfg.lineLangs[d.line] ?? ["en"]), complianceReview(rs, variant, d, p, s.settings)];
 }
-function version(s: Store, d: ContentDay, id: string, variant: "A" | "B", round: number, rs: Render[]): Version {
-  const rv = reviews(s, d, rs, variant); return { id, variant, round, renders: rs, reviews: rv, score: versionScore(rv).score, createdAt: new Date().toISOString() };
+/** The whole board on one version: the four checklists, then the Linguist, Brand and Visual check experts. The visual check first looks at
+ *  any footage it has not seen (stored on the asset), and on the final cut also at frames of the finished video. */
+async function boardFor(d: ContentDay, rs: Render[], variant: "A" | "B", o: { logo?: string; captions: CaptionCache; final?: boolean }): Promise<Review[]> {
+  const looks = await lookAtAssets(rs, load().contentAssets ?? []);
+  const skipped = Array.isArray(looks) ? null : looks.skipped;
+  if (Array.isArray(looks) && looks.length) transact((st) => { for (const l of looks) { const a = st.contentAssets?.find((x) => x.id === l.id); if (a) a.vision = { at: new Date().toISOString(), model: l.model, ...l.look }; } });
+  const s = load(), lib = s.contentAssets ?? [];
+  const fin = o.final && !skipped ? await lookAtFinal(rs) : undefined;
+  return [...reviews(s, d, rs, variant), await linguistReview(rs, variant, d, product(s, d), s.settings, o.captions), brandReview(rs, variant, lib, o.logo), visualReview(rs, variant, lib, skipped, fin)];
 }
+async function version(d: ContentDay, id: string, variant: "A" | "B", round: number, rs: Render[], o: Parameters<typeof boardFor>[3]): Promise<Version> {
+  const rv = await boardFor(d, rs, variant, o); return { id, variant, round, renders: rs, reviews: rv, score: versionScore(rv).score, createdAt: new Date().toISOString() };
+}
+export const MAX_REVISIONS = 2;
 
 /** Edits a day end to end. Safe to call when a job is running (returns false). */
 export async function runEdit(dayId: string): Promise<boolean> {
@@ -70,26 +83,43 @@ export async function runEdit(dayId: string): Promise<boolean> {
     const cut = async (variant: "A" | "B", params: EditParams, platforms: PlatformId[], tag: string) => {
       const out: Render[] = []; for (const p of platforms) out.push(await renderPlan(planEdit(d0, prod, p, variant, lib, params), lib, path.join(base, tag), { logo })); return out;
     };
+    const captions: CaptionCache = new Map(), board = { logo, captions }, paramsOf = new Map<string, EditParams>(), said: string[] = [];
+    const libNow = () => load().contentAssets ?? [];
     // round 1 (or a change round): two versions of the lead video and picture
     const first = round === 1 ? (["A", "B"] as const) : (["A"] as const), tried: Version[] = [];
-    for (const v of first) tried.push(version(s, d0, `V${round}${v}`, v, round, await cut(v, d0.params, leads, `r${round}-${v}`)));
-    let pick = supervise(tried, round === 1 ? 1 : 2, lib), params: EditParams = { ...d0.params };
-    if (pick.revise) {                                                                 // one revision of the chosen version
-      params = { ...params, ...pick.revise }; round++;
-      const again = version(s, d0, `V${round}${pick.chosen.variant}`, pick.chosen.variant, round, await cut(pick.chosen.variant, params, leads, `r${round}-${pick.chosen.variant}`));
-      tried.push(again); pick = supervise([pick.chosen, again], 2, lib);
+    for (const v of first) { const x = await version(d0, `V${round}${v}`, v, round, await cut(v, d0.params, leads, `r${round}-${v}`), board); paramsOf.set(x.id, d0.params); tried.push(x); }
+    let revisions = 0, pick = supervise(tried, { library: libNow(), params: d0.params, canRevise: true });
+    // the Supervisor sends the chosen cut back with the board's fixes, up to MAX_REVISIONS times, and stops when editing cannot fix what is left
+    while (pick.revise && revisions < MAX_REVISIONS) {
+      said.push(...pick.notes.slice(0, -1));
+      const params = { ...paramsOf.get(pick.chosen.id)!, ...pick.revise }; round++; revisions++;
+      const again = await version(d0, `V${round}${pick.chosen.variant}`, pick.chosen.variant, round, await cut(pick.chosen.variant, params, leads, `r${round}-${pick.chosen.variant}`), board);
+      paramsOf.set(again.id, params); tried.push(again);
+      pick = supervise([pick.chosen, again], { library: libNow(), params, canRevise: revisions < MAX_REVISIONS });
     }
-    // the chosen cut, delivered for every platform
-    const variant = pick.chosen.variant, rest = d0.platforms.map((p) => p.platform).filter((p) => !leads.includes(p));
-    const finals = [...pick.chosen.renders, ...(rest.length ? await cut(variant, params, rest, `r${round}-${variant}-all`) : [])].sort((a, b) => d0.platforms.findIndex((x) => x.platform === a.platform) - d0.platforms.findIndex((x) => x.platform === b.platform));
-    s = load(); const final = version(s, d0, `V${round}F`, variant, round, finals), sup = supervise([final], 2, lib);
+    said.push(...pick.notes.slice(0, -1).filter((n) => !/^Asked the editor/.test(n)));
+    // the chosen cut, delivered for every platform, then the board once more on everything (with frames of the finished video)
+    const variant = pick.chosen.variant, rest = d0.platforms.map((p) => p.platform).filter((p) => !leads.includes(p)), order = (r: Render) => d0.platforms.findIndex((x) => x.platform === r.platform);
+    let params = paramsOf.get(pick.chosen.id)!;
+    const all = async (prm: EditParams, renders: Render[], tag: string) => [...renders, ...(rest.length ? await cut(variant, prm, rest, tag) : [])].sort((a, b) => order(a) - order(b));
+    let finals = await all(params, pick.chosen.renders, `r${round}-${variant}-all`);
+    let final = await version(d0, `V${round}F`, variant, round, finals, { ...board, final: true }), sup = supervise([final], { library: libNow(), params, canRevise: revisions < MAX_REVISIONS });
+    if (sup.revise && !versionScore(final.reviews).pass) {                          // a platform-specific failure: one more full cut with the fix
+      said.push(sup.notes[1]); params = { ...params, ...sup.revise }; round++;
+      finals = (await cut(variant, params, d0.platforms.map((p) => p.platform), `r${round}-${variant}-all`)).sort((a, b) => order(a) - order(b));
+      const again = await version(d0, `V${round}F`, variant, round, finals, { ...board, final: true });
+      const better = versionScore(again.reviews).pass || again.score >= final.score;
+      if (better) { tried.push(final); final = again; } else { tried.push(again); finals = final.renders; params = paramsOf.get(pick.chosen.id)!; said.push("The extra cut was not better; kept the earlier one."); }
+      sup = supervise([final], { library: libNow(), params, canRevise: false });
+    }
     final.reviews.push(sup.review);
     transact((st) => {
       const d = st.contentDays!.find((x) => x.id === dayId)!; d.versions.push(...tried, final); d.chosen = final.id; d.params = params;
-      tried.forEach((v) => log(d, "Editor", `Version ${v.id}: score ${v.score}`)); pick.notes.slice(0, -1).forEach((n) => log(d, "Supervisor", n)); sup.notes.slice(1).forEach((n) => log(d, "Supervisor", `Final check, all ${finals.length} platforms: ${n[0].toLowerCase()}${n.slice(1)}`));
+      tried.forEach((v) => log(d, "Editor", `Version ${v.id}: score ${v.score}`)); said.forEach((n) => log(d, "Supervisor", n));
+      log(d, "Supervisor", `Board on the final cut (${finals.length} platforms): ${boardLine(final.reviews)}`); sup.notes.slice(1).forEach((n) => log(d, "Supervisor", `Final check: ${n[0].toLowerCase()}${n.slice(1)}`));
       const pass = versionScore(final.reviews).pass, files = finals.filter((r) => r.file).length;
       const prop = propose(st, { agent: "Content studio agent", level: 2, title: `Post today's content: ${d.title} (${d.platforms.length} platforms)`,
-        summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} ${pick.notes[0]} Captions in ${d.langs.join(", ")}. Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
+        summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} ${said[0] ?? pick.notes[0]} ${boardLine(final.reviews)}. Captions in ${d.langs.join(", ")}. Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
         detail: `${files} file(s) ready. ${autoText(st, d)} Content page: /content`, action: { type: "publish_content", data: { dayId: d.id, versionId: final.id } } });
       d.proposalId = prop.id; d.status = "awaiting-owner"; log(d, "Supervisor", `Sent to the owner for approval (${prop.id})`);
       emit(st, "content.ready", "Content studio agent", { date: d.date, proposalId: prop.id });
@@ -107,7 +137,10 @@ export async function runEdit(dayId: string): Promise<boolean> {
 export function requestChanges(s: Store, dayId: string, text: string, actor = "owner") {
   const d = (s.contentDays ?? []).find((x) => x.id === dayId); if (!d) throw new Error("No content for that day");
   if (!["awaiting-owner", "approved"].includes(d.status)) throw new Error("There is nothing waiting for your decision");
-  const f = applyFeedback(d.params, text); d.params = f.params; d.feedback.push(text.slice(0, 500));
+  const before = d.params, f = applyFeedback(d.params, text); d.params = f.params; d.feedback.push(text.slice(0, 500));
+  // taste: what the owner asked for here stays for the next days (shown with /style on Telegram, cleared with /style reset)
+  const cfg = contentSettings(s), style = learnTaste(cfg.style, before, f.params, text, f.understood);
+  if (style.notes.length !== (cfg.style?.notes.length ?? 0)) { s.settings.content = { ...cfg, style }; log(d, "Supervisor", `Remembered for the next days: ${f.understood.join(", ")}`); }
   const p = s.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", actor, { reason: { code: "other", text: text.slice(0, 600) } });
   d.status = "changes"; log(d, actor === "owner" ? "Owner" : actor, `Change request: ${text.slice(0, 200)}${f.understood.length ? ` (understood: ${f.understood.join(", ")})` : " (not turned into an edit; the editor tries a different cut)"}`);
   if (f.notUnderstood) d.params = { ...d.params, hookSkip: (d.params.hookSkip ?? 0) + 1 };
@@ -147,7 +180,7 @@ export function dayZip(s: Store, d: ContentDay): Buffer {
     files.push({ name: `${pl}/KrakaCoal_${d.line}_${r.platform}_${d.date}.${ext}`, data: fs.readFileSync(mediaPath(r.file)) });
     for (const c of caps(s, d, r.platform)) files.push({ name: `${pl}/caption_${c.lang}.txt`, data: Buffer.from(c.text + "\n") });
   }
-  files.push({ name: "README.txt", data: Buffer.from(`KrakaCoal content for ${d.date}: ${d.title}\nPost each file on its platform with the caption in the same folder. Captions other than English are drafts: have a native speaker check them.\nPosting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}\n`) });
+  files.push({ name: "README.txt", data: Buffer.from(`KrakaCoal content for ${d.date}: ${d.title}\nPost each file on its platform with the caption in the same folder. Captions other than English went through the Linguist agent; its notes on the Content page say whether a language model checked the meaning or only its rules ran.\nPosting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}\n`) });
   return zip(files);
 }
 
@@ -172,6 +205,17 @@ async function postOne(p: { dayId: string; platform: PlatformId; file: string; c
       log(d, "Asset manager", `${name}: could not post (${error}); package sent to post by hand`); audit(s, "Content studio agent", "content.publish_failed", `${name} ${d.date}: ${error}`);
       return { day: structuredClone(d), files: writePackage(s, d, p.platform), captions: caps(s, d, p.platform) }; });
     notify({ kind: "publish_failed", day: r.day, platform: p.platform, error }); notify({ kind: "package", day: r.day, platform: p.platform, files: r.files, captions: r.captions });
+  }
+}
+
+/** Reads back reach and interactions of recent Instagram posts, a few at a time, for the topic analysis. Failures are kept so they are not retried for 3 days. */
+async function readDue() {
+  const cfg = metaConfig(); if (!cfg) return;
+  for (const x of insightsDue(load()).slice(0, 10)) {
+    let r: { reach?: number; interactions?: number; error?: string };
+    try { r = await readInsights(cfg, x.id); } catch (e) { r = { error: (e as Error).message.slice(0, 200) }; }
+    transact((s) => { const d = s.contentDays?.find((y) => y.id === x.dayId); if (d) { (d.insights ??= {})[x.platform] = { at: new Date().toISOString(), ...r };
+      log(d, "Marketing", r.error ? `${platformById(x.platform).name}: could not read numbers (${r.error})` : `${platformById(x.platform).name}: reach ${r.reach ?? "?"}, interactions ${r.interactions ?? "?"}`); } });
   }
 }
 
@@ -212,6 +256,7 @@ export async function contentTick(now = new Date()) {
   });
   out.forEach(notify);
   for (const p of posts) void postOne(p);
+  if (metaConfig() && Date.now() - (g.__insightsAt ?? 0) > 6 * 3600000) { g.__insightsAt = Date.now(); void readDue(); }
   if (start && !g.__contentJob) void runEdit(start);
   return { date, started: start };
 }

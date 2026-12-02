@@ -52,3 +52,17 @@ export async function describeImage(img: Buffer, mime: string, caption: string |
     return { ok: true, description: out.description.trim().slice(0, 600), visibleText: typeof out.visible_text === "string" ? out.visible_text.trim().slice(0, 600) : "" };
   } catch (e) { const er = hide(String((e as Error).message ?? e), ep.apiKey); log("wa.image.describe", ep.model, t0, false, er); return { ok: false, error: er }; }
 }
+
+/** Pictures plus a question, answered as JSON by the image model. For the content studio's visual check; the caller writes the question and reads the answer. */
+export async function askImages(task: string, system: string, images: Buffer[], text: string, o: { ep?: MediaEndpoint | null; fetch?: F } = {}): Promise<{ ok: true; json: Record<string, unknown> } | { ok: false; error: string }> {
+  const ep = o.ep === undefined ? mediaEndpoint("vision") : o.ep; if (!ep) return { ok: false, error: "no image model set (AI_MODEL_VISION in webapp/.env)" };
+  const t0 = Date.now(), f = o.fetch ?? (fetch as unknown as F);
+  try {
+    const r = await f(`${ep.baseUrl}/chat/completions`, { method: "POST", headers: { "content-type": "application/json", ...(ep.apiKey ? { authorization: `Bearer ${ep.apiKey}` } : {}) }, signal: AbortSignal.timeout(90000),
+      body: JSON.stringify({ model: ep.model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text }, ...images.map((b) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${b.toString("base64")}` } }))] }] }) });
+    const j = await r.json().catch(() => ({}));
+    let out: unknown = null; try { out = JSON.parse(String(j?.choices?.[0]?.message?.content ?? "").replace(/^```(?:json)?|```$/g, "").trim()); } catch { /* not JSON */ }
+    if (!r.ok || !out || typeof out !== "object") { const e = hide(String(j?.error?.message ?? (r.ok ? "the image model did not return JSON" : `HTTP ${r.status}`)), ep.apiKey); log(task, ep.model, t0, false, e); return { ok: false, error: e }; }
+    log(task, ep.model, t0, true); return { ok: true, json: out as Record<string, unknown> };
+  } catch (e) { const er = hide(String((e as Error).message ?? e), ep.apiKey); log(task, ep.model, t0, false, er); return { ok: false, error: er }; }
+}

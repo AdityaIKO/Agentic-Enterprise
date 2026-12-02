@@ -1,5 +1,6 @@
 /** The content team's reviews, pure: Editor, Asset manager, Marketing and Compliance each run a fixed checklist on a version; the Supervisor picks
- *  the best version and asks for one revision when a problem can be fixed by re-editing. These are checklists, not opinions from a language model. */
+ *  the best version and asks for revisions when a problem can be fixed by re-editing. These are checklists, not opinions from a language model;
+ *  the Linguist, Brand and Visual check experts are in board.ts. */
 import type { Settings } from "../types";
 import { platformById, caption, captionCheck, type LangId, type Platform } from "../agents/content";
 import { daysSinceUse } from "./assets";
@@ -82,29 +83,53 @@ export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentD
   const claims = [...all, ...caps].map((t) => captionCheck(t, s as Settings)).filter((x) => !x.ok);
   out.push(c("claims", !claims.length, "fail", `Claims check: ${[...new Set(claims.flatMap((x) => x.flags))].join(", ")}`));
   const priced = [...all, ...caps].filter((t) => PRICE.test(t)); out.push(c("prices", !priced.length, "fail", `A price appears: "${priced[0]?.slice(0, 60)}"`));
-  const drafts = day.langs.filter((l) => l !== "en"); out.push(c("translations", !drafts.length, "warn", `Captions in ${drafts.join(", ")} are drafts: have a native speaker check them before posting`));
   return review("Compliance", variant, out);
 }
 
 /** Total score of a version and whether nothing failed. */
 export const versionScore = (reviews: Review[]) => ({ score: +reviews.reduce((s, r) => s + r.score, 0).toFixed(1), pass: reviews.every((r) => r.pass) });
 
-/** Supervisor: picks the best version (passing first, then score) and decides whether one revision would fix what is wrong. */
-export function supervise(versions: Version[], round: number, library: ContentAsset[]): { chosen: Version; revise?: Partial<EditParams>; notes: string[]; review: Review } {
+/** Turns what the board found into edit settings for another cut. Only problems an edit can fix: footage problems need new footage. */
+export function fixesFor(v: Version, library: ContentAsset[], params: EditParams): { revise: Partial<EditParams>; what: string[] } {
+  const bad = v.reviews.flatMap((r) => r.checks.filter((x) => !x.ok).map((x) => ({ ...x, role: r.role }))), has = (f: (x: (typeof bad)[number]) => boolean) => bad.some(f);
+  const revise: Partial<EditParams> = {}, what: string[] = [];
+  const used = new Set(v.renders.flatMap((r) => r.plan.slots.map((s) => s.assetId)).filter((x): x is string => !!x));
+  const avoid = new Set(params.avoid ?? []);
+  if (has((x) => x.role === "Asset manager" && x.id.endsWith(":quality"))) for (const id of used) if (library.find((a) => a.id === id)?.quality.level === "warn") avoid.add(id);
+  for (const x of bad) { const id = x.id.split(":")[0]; if (used.has(id) && ((x.role === "Brand" && /:(watermark|logo)$/.test(x.id)) || (x.role === "Visual check" && x.id.endsWith(":blur")))) avoid.add(id); }
+  if (avoid.size > (params.avoid?.length ?? 0)) { revise.avoid = [...avoid]; what.push("swap footage the board flagged"); }
+  if (has((x) => x.id.endsWith(":length") && /s, the platform/.test(x.note)) && v.renders.some((r) => (r.measured?.duration ?? 0) > (platformById(r.platform).secMax ?? 999))) { revise.maxSlots = 6; what.push("shorter cut"); }
+  if (has((x) => x.id.endsWith(":hook"))) { revise.hookSkip = (params.hookSkip ?? 0) + 1; what.push("another opening shot"); }
+  if (has((x) => /:(lines|safe)$/.test(x.id) || (x.role === "Visual check" && x.id === "final") || (x.role === "Brand" && x.id.endsWith(":logospace"))) && (params.textScale ?? 1) > 0.8) { revise.textScale = Math.max(0.8, +((params.textScale ?? 1) * 0.9).toFixed(2)); what.push("smaller text"); }
+  if (has((x) => x.id.endsWith(":hold")) && (params.cardSec ?? STYLE.cardSec) < STYLE.maxCardSec) { revise.cards = true; revise.cardSec = Math.min(STYLE.maxCardSec, +((params.cardSec ?? STYLE.cardSec) + 0.4).toFixed(1)); what.push("text held longer"); }
+  if (has((x) => x.id.endsWith(":crop")) && params.frame !== "framed") { revise.frame = "framed"; what.push("landscape footage shown whole"); }
+  return { revise, what };
+}
+
+/** Supervisor: picks the best version (passing first, then score) and, while revisions are allowed, asks the editor for another cut with
+ *  the fixes the board's findings point to. It stops when nothing more can be fixed by editing. */
+export function supervise(versions: Version[], o: { library: ContentAsset[]; params: EditParams; canRevise: boolean }): { chosen: Version; revise?: Partial<EditParams>; notes: string[]; review: Review } {
   const ranked = [...versions].sort((a, b) => Number(versionScore(b.reviews).pass) - Number(versionScore(a.reviews).pass) || b.score - a.score), best = ranked[0];
-  const failed = best.reviews.flatMap((r) => r.checks.filter((x) => !x.ok)), notes: string[] = [];
+  const failed = best.reviews.flatMap((r) => r.checks.filter((x) => !x.ok)), notes: string[] = [], max = best.reviews.filter((r) => r.role !== "Supervisor").length * 5;
   const other = ranked[1];
-  notes.push(other && other.variant === best.variant ? `Kept the ${best.round > other.round ? "revised" : "original"} cut of version ${best.variant} (score ${best.score} of 20, the other cut ${other.score}).`
-    : `Picked version ${best.variant} (score ${best.score} of 20${other ? `, version ${other.variant}: ${other.score}` : ""}).`);
+  notes.push(other && other.variant === best.variant ? `Kept the ${best.round > other.round ? "revised" : "earlier"} cut of version ${best.variant} (score ${best.score} of ${max}, the other cut ${other.score}).`
+    : `Picked version ${best.variant} (score ${best.score} of ${max}${other ? `, version ${other.variant}: ${other.score}` : ""}).`);
   let revise: Partial<EditParams> | undefined;
-  if (round === 1) {
-    const avoid = [...new Set(best.reviews.find((r) => r.role === "Asset manager")?.checks.filter((x) => !x.ok && x.id.endsWith(":quality")).length ? best.renders.flatMap((r) => r.plan.slots.map((s) => s.assetId)).filter((id) => library.find((a) => a.id === id)?.quality.level === "warn") as string[] : [])];
-    const tooLong = failed.some((x) => x.id.endsWith(":length") && /s, the platform/.test(x.note) && best.renders.some((r) => (r.measured?.duration ?? 0) > (platformById(r.platform).secMax ?? 999)));
-    const hook = failed.some((x) => x.id.endsWith(":hook"));
-    if (avoid.length || tooLong || hook) { revise = { ...(avoid.length ? { avoid } : {}), ...(tooLong ? { maxSlots: 6 } : {}), ...(hook ? { hookSkip: 1 } : {}) }; notes.push(`Asked the editor for one revision: ${[avoid.length && "replace weaker footage", tooLong && "shorten", hook && "different opening"].filter(Boolean).join(", ")}.`); }
+  if (o.canRevise && failed.length) {
+    const f = fixesFor(best, o.library, o.params);
+    if (f.what.length) { revise = f.revise; notes.push(`Asked the editor for another cut: ${f.what.join(", ")}.`); }
   }
   const fails = failed.filter((x) => x.level === "fail"), warns = failed.filter((x) => x.level === "warn");
   if (!fails.length) notes.push(`All required checks pass${warns.length ? `; ${warns.length} note(s) for you` : ""}.`); else notes.push(`${fails.length} required check(s) still fail: ${fails.map((x) => x.note).join("; ")}`);
   const sup: Check[] = [c("pick", true, "warn", notes[0]), c("required", !fails.length, "fail", `${fails.length} required check(s) fail`)];
   return { chosen: best, revise, notes, review: review("Supervisor", best.variant, sup) };
+}
+
+/** One line per reviewer for the owner: who passed, who has notes, who blocks. */
+export function boardLine(reviews: Review[]): string {
+  return reviews.filter((r) => r.role !== "Supervisor").map((r) => {
+    const f = r.checks.filter((x) => !x.ok && x.level === "fail").length, w = r.checks.filter((x) => !x.ok && x.level === "warn").length;
+    const skipped = r.checks.some((x) => !x.ok && /skipped|not checked by a language model/.test(x.note));
+    return `${r.role} ${f ? `must fix ${f}` : skipped ? "skipped" : w ? `ok, ${w} note${w > 1 ? "s" : ""}` : "ok"}`;
+  }).join(" · ");
 }

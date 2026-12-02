@@ -11,7 +11,8 @@ import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, onC
 import { prepare, commit } from "./library";
 import { saveLogo, useLogo } from "./brand";
 import { mediaPath } from "./media";
-import { versionScore } from "./review";
+import { versionScore, boardLine } from "./review";
+import { tasteText } from "./learn";
 import { makeApi, runPolling, type Api } from "../telegram-core";
 
 type Btn = { text: string; callback_data: string };
@@ -27,7 +28,7 @@ export function briefText(d: ContentDay): string {
 }
 export function readyText(d: ContentDay): string {
   const v = d.versions.find((x) => x.id === d.chosen); const notes = (v?.reviews ?? []).flatMap((r) => r.checks.filter((c) => !c.ok).map((c) => `${r.role}${c.level === "fail" ? " (must fix)" : ""}: ${c.note}`));
-  return [`Final edit ready: ${d.title}`, v ? `Score ${v.score}, ${versionScore(v.reviews).pass ? "all required checks pass" : "some required checks fail"}.` : "", ...d.log.filter((l) => l.who === "Supervisor").slice(-3).map((l) => l.text),
+  return [`Final edit ready: ${d.title}`, v ? `Score ${v.score}, ${versionScore(v.reviews).pass ? "all required checks pass" : "some required checks fail"}.` : "", v ? `Board: ${boardLine(v.reviews)}` : "", ...d.log.filter((l) => l.who === "Supervisor").slice(-3).map((l) => l.text),
     notes.length ? "\nTeam notes:" : "", ...notes.slice(0, 8).map((n) => `- ${n}`), notes.length > 8 ? `- and ${notes.length - 8} more on the Content page` : "", "", autoText(load(), d)].filter((x) => x !== "").join("\n");
 }
 
@@ -106,7 +107,12 @@ export function createBot(api: Api) {
     }
     const cmd = text.split(/\s+/)[0].toLowerCase().replace(/@\w+$/, ""), arg = text.slice(text.split(/\s+/)[0].length).trim();
     if (cmd === "/change" && arg) { const d = today(); if (!d) return send(chat, status()); chats.set(chat, { ...st, change: d.id }); return handle({ message: { ...msg, text: arg } }); }
-    if (cmd === "/start" || cmd === "/help") return send(chat, ["Commands:", "/today: what is planned and its status", "/brief: a new content idea for today", "/edit: start editing now", "/ok: approve the final edit", "/change <what>: ask for changes", "/skip: skip today", "/library: what footage you have", "", "Send a photo, video (up to 20 MB) or music file to add it to the library. Send photos as a File for full quality.", "Send a PNG with the caption \"logo\" to change the corner logo."].join("\n"));
+    if (cmd === "/start" || cmd === "/help") return send(chat, ["Commands:", "/today: what is planned and its status", "/brief: a new content idea for today", "/edit: start editing now", "/ok: approve the final edit", "/change <what>: ask for changes", "/skip: skip today", "/library: what footage you have", "/style: the edit preferences learned from your changes (/style reset to clear)", "", "Send a photo, video (up to 20 MB) or music file to add it to the library. Send photos as a File for full quality.", "Send a PNG with the caption \"logo\" to change the corner logo."].join("\n"));
+    if (cmd === "/style") {
+      if (/^(reset|clear|hapus)$/i.test(arg)) { transact((s) => { const c = contentSettings(s); delete c.style; s.settings.content = c; audit(s, "owner", "content.style.reset", "learned edit preferences cleared"); }); return send(chat, "Cleared. New days start from the standard edit again."); }
+      const st0 = contentSettings(load()).style, t = tasteText(st0);
+      return send(chat, t.length ? ["Every new day starts with what you asked for before:", ...t.map((x) => `- ${x}`), "", ...(st0?.notes.slice(0, 3).map((n) => `From "${n.text}"`) ?? []), "", "/style reset clears it."].join("\n") : "Nothing learned yet. When you ask for a change (for example \"text too fast\"), it stays for the next days.");
+    }
     if (cmd === "/library") { const lib = (load().contentAssets ?? []).filter((a) => !a.archived); return send(chat, LINES.map((l) => `${l.name}: ${lib.filter((a) => a.line === l.id && a.kind === "video").length} clip(s), ${lib.filter((a) => a.line === l.id && a.kind === "image").length} photo(s)`).concat(`Music: ${lib.filter((a) => a.kind === "music").length} track(s)`).join("\n")); }
     const map: Record<string, string> = { "/today": "today", "/brief": "brief", "/edit": "edit", "/ok": "ok", "/skip": "skip", "/change": "chg" };
     return act(chat, map[cmd] ?? "today");

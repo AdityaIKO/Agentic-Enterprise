@@ -1,10 +1,11 @@
 /** Daily topic analysis and the content brief, pure. Picks one product line and one angle for the day and says why.
- *  Inputs are only what the app records: earlier content days, recent inquiries, the asset library and the owner's settings (seasons are the owner's
- *  own dates, editable). Nothing is fetched from the internet and there are no trend guesses. */
+ *  Inputs are only what the app records: earlier content days and how the owner decided on them, post numbers read back from Meta,
+ *  recent inquiries, the asset library and the owner's settings (seasons are the owner's own dates, editable). Nothing is fetched from the internet and there are no trend guesses. */
 import type { Store, Product } from "../types";
 import { PLATFORMS, pack, headline, specLine, SITE, type LangId, type PlatformId } from "../agents/content";
 import { LINES, lineById, lineProduct, type LineId } from "./lines";
 import { usable } from "./assets";
+import { performance } from "./learn";
 import type { AngleId, ContentDay, ContentSettings, EditParams, ShotType } from "./types";
 
 export interface Angle { id: AngleId; name: string; needs: { shots: ShotType[]; min: number }[]; hook: ShotType[]; body: ShotType[]; proof: ShotType[]; trust: boolean; what: string }
@@ -76,10 +77,12 @@ export function analyseTopics(s: Store, date: string, cfg = contentSettings(s)):
     const n = inqBy(line.category); if (n) { base += n / maxInq; lineWhy.push(`${n} inquiry(ies) for ${line.category} in the last 14 days`); }
     const mine = usable(lib, { line: line.id }).filter((a) => a.kind !== "music");
     if (!mine.length) { base -= 1; lineWhy.push("No usable photos or clips for this line yet"); }
+    const lp = performance(s.contentDays ?? [], date, { line: line.id }, line.name); if (lp) { base += lp.score; lineWhy.push(`Results so far for ${lp.why}`); }
     for (const angle of ANGLES) {
       const why = [...lineWhy]; let score = base;
       const lastAngle = hist.filter((d) => d.angle === angle.id).map((d) => d.date).sort().pop(), sinceAngle = lastAngle ? days(date, lastAngle) : 10;
       score += Math.min(sinceAngle, 10) / 5; why.push(lastAngle ? `"${angle.name}" used ${sinceAngle} day(s) ago` : `"${angle.name}" not used yet`);
+      const ap = performance(s.contentDays ?? [], date, { angle: angle.id }, `"${angle.name}"`); if (ap) { score += ap.score; why.push(`Results so far for ${ap.why}`); }
       if (angle.trust && !trustRecent) { score += 0.8; why.push("No trust content (production, packing, quality) in the last 7 days"); }
       const needs = angle.needs.flatMap((nd) => { const have = mine.filter((a) => nd.shots.includes(a.shot)).length; return [{ shot: nd.shots[0], min: nd.min, have }]; });
       const met = needs.filter((x) => x.have >= x.min).length;
@@ -106,6 +109,6 @@ export function makeBrief(s: Store, date: string, nowIso: string, o: { line?: Li
   return {
     id: `CD-${date}`, date, line: line.id, angle: angle.id, title: `${angle.name}: ${line.name}`, why: [...pick.why, angle.what], platforms,
     langs: cfg.lineLangs[line.id] ?? ["en"], screenLang: cfg.screenLang, seconds: cfg.seconds, needs: pick.needs, status: "brief", createdAt: nowIso,
-    log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS }, packaged: {}, test: o.test,
+    log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS, ...(cfg.style?.params ?? {}) }, packaged: {}, test: o.test,
   };
 }
