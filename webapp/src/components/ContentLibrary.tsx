@@ -1,17 +1,29 @@
 "use client";
-/** Asset library: upload photos, clips and music with their product line and shot type; see quality notes; fix tags; archive. */
+/** Asset library: upload photos, clips and music with their product line and shot type; see quality notes; fix tags; archive.
+ *  Tick files to choose today's footage: the editor then cuts only those (or those first), in the order they were ticked. */
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LINES } from "@/lib/content/lines";
-import { SHOT_TYPES, type ContentAsset } from "@/lib/content/types";
+import { SHOT_TYPES, type ContentAsset, type FootagePick } from "@/lib/content/types";
+import { numbers, whyNotUsable, ownerOrder } from "@/lib/content/pick";
 
 const file = (p: string) => `/api/content/file?p=${encodeURIComponent(p)}`;
 const lineName = (id: string) => LINES.find((l) => l.id === id)?.name ?? "All lines";
 
-export function ContentLibrary({ assets }: { assets: ContentAsset[] }) {
+export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAsset[]; picks?: FootagePick; dayStatus?: string }) {
   const r = useRouter(), input = useRef<HTMLInputElement>(null);
   const [line, setLine] = useState(""), [shot, setShot] = useState(""), [note, setNote] = useState(""), [rights, setRights] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string[]>([]);
   const [fLine, setFLine] = useState(""), [fKind, setFKind] = useState("");
+  const nums = useMemo(() => numbers(assets), [assets]);
+  const [sel, setSel] = useState<string[]>(() => picks ? ownerOrder(picks) : []), [pickMsg, setPickMsg] = useState("");
+  const toggle = (id: string) => setSel((x) => x.includes(id) ? x.filter((y) => y !== id) : [...x, id]);
+  const choose = async (mode: "only" | "plus", edit: boolean) => {
+    setBusy(true); const post = (body: Record<string, unknown>) => fetch("/api/content/day", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ error: "Request failed" }));
+    const j = await post({ action: "footage", ids: sel, first: sel[0], mode });
+    let m = j.error ?? j.message ?? ""; if (!j.error && edit) { const e = await post({ action: "edit" }); m += ` ${e.error ?? e.message ?? ""}`; }
+    setBusy(false); setPickMsg(m); r.refresh();
+  };
+  const clear = async () => { setBusy(true); const j = await fetch("/api/content/day", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "footage-clear" }) }).then((x) => x.json()).catch(() => ({})); setBusy(false); setSel([]); setPickMsg(j.error ?? j.message ?? ""); r.refresh(); };
   const shown = useMemo(() => assets.filter((a) => !a.archived && (!fLine || a.line === fLine) && (!fKind || a.kind === fKind)), [assets, fLine, fKind]);
   const upload = async () => {
     const files = input.current?.files; if (!files?.length) return setMsg(["Choose one or more files"]);
@@ -44,11 +56,25 @@ export function ContentLibrary({ assets }: { assets: ContentAsset[] }) {
         <select value={fLine} onChange={(e) => setFLine(e.target.value)}><option value="">All lines</option>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">Shared (all lines)</option></select>
         <select value={fKind} onChange={(e) => setFKind(e.target.value)}><option value="">Photos, clips and music</option><option value="video">Clips</option><option value="image">Photos</option><option value="music">Music</option></select>
         <span className="mute">{shown.length} item(s)</span></div>
+      <div className="card" style={{ position: "sticky", top: 0, zIndex: 2, background: "var(--bg)", boxShadow: "0 2px 6px rgba(0,0,0,.08)" }}>
+        <div className="row"><b>Today&apos;s footage</b>
+          <span className="mute">{sel.length ? `${sel.length} ticked, in this order: ${sel.map((id, i) => `#${nums.get(id)}${i === 0 ? " (opening)" : ""}`).join(", ")}` : "Tick photos and clips (and a music track if you want one). The first one ticked opens the video."}</span></div>
+        <div className="row" style={{ marginTop: 6 }}>
+          <button className="btn" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("only", true)}>Edit with only these</button>
+          <button className="btn alt" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("plus", true)}>Edit with these + library</button>
+          <button className="btn alt" disabled={busy || !sel.length} onClick={() => choose("only", false)} title="Save the choice without starting the edit">Save choice</button>
+          {(picks || sel.length > 0) && <button className="btn alt" disabled={busy} onClick={clear}>Clear (editor chooses)</button>}
+        </div>
+        {picks && <p className="mute" style={{ margin: "6px 0 0" }}>Chosen for today ({picks.mode === "only" ? "only these" : "these first, then the library"}): {ownerOrder(picks).map((id) => `#${nums.get(id) ?? "?"}`).join(", ")}</p>}
+        {pickMsg && <p role="status" style={{ margin: "6px 0 0", whiteSpace: "pre-line" }}>{pickMsg}</p>}
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(220px,1fr))", gap: 12 }}>
         {shown.map((a) => (
           <div key={a.id} className="card" style={{ margin: 0 }}>
             {a.kind === "music" ? <audio src={file(a.file)} controls preload="none" style={{ width: "100%" }} /> : a.thumb && <img src={file(a.thumb)} alt={a.original} style={{ width: "100%", height: 150, objectFit: "cover", background: "#111" }} />}
-            <div style={{ fontSize: 13, marginTop: 4, wordBreak: "break-all" }}><b>{a.original}</b></div>
+            <label className="row" style={{ fontSize: 13, marginTop: 4, wordBreak: "break-all", alignItems: "flex-start" }} title={whyNotUsable(a) ?? "Use this file for today's edit"}>
+              <input type="checkbox" disabled={!!whyNotUsable(a)} checked={sel.includes(a.id)} onChange={() => toggle(a.id)} />
+              <span><b>#{nums.get(a.id)}</b>{sel.includes(a.id) ? <span className="tag ok">{sel.indexOf(a.id) + 1}</span> : null} <b>{a.original}</b></span></label>
             <div className="mute" style={{ fontSize: 12 }}>{a.kind}{a.w ? ` · ${a.w}x${a.h}` : ""}{a.duration ? ` · ${a.duration.toFixed(1)} s` : ""} · used {a.used.length}x{a.source !== "upload" ? ` · from ${a.source}` : ""}</div>
             <span className={"tag " + (a.quality.level === "good" ? "ok" : a.quality.level === "warn" ? "medium" : "high")}>{a.quality.level === "bad" ? "not used" : a.quality.level}</span>
             {a.quality.flags.length > 0 && <ul style={{ margin: "4px 0", paddingLeft: 16, fontSize: 12 }}>{a.quality.flags.map((f, i) => <li key={i}>{f}</li>)}</ul>}

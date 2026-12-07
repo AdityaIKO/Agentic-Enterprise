@@ -11,6 +11,7 @@ import { PLATFORMS, platformById, caption, LANGS, type PlatformId } from "../age
 import { lineProduct, lineById } from "./lines";
 import { makeBrief, contentSettings, needsNow } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
+import { footageChange, flaggedPicks } from "./footage";
 import { learnTaste, insightsDue } from "./learn";
 import { renderPlan, logoFile } from "./render";
 import { publishTo, isMetaPlatform, readInsights } from "./publish";
@@ -42,6 +43,7 @@ export function ensureBrief(s: Store, date: string, o: { force?: boolean; line?:
   if (old && !o.force) return old;
   if (old && !["brief", "failed", "skipped"].includes(old.status)) throw new Error("Editing has started; ask for changes instead");
   const d = makeBrief(s, date, new Date().toISOString(), { line: o.line, angle: o.angle });
+  if (old?.footage) d.footage = old.footage;                                   // the owner's footage stays with the day when the idea changes
   if (old) days.splice(days.indexOf(old), 1, d); else days.unshift(d);
   if (days.length > 120) days.length = 120;
   audit(s, "Marketing", "content.brief", `${d.date}: ${d.title}`); emit(s, "content.brief", "Content studio agent", { date: d.date, line: d.line, angle: d.angle });
@@ -84,18 +86,19 @@ export async function runEdit(dayId: string): Promise<boolean> {
       const out: Render[] = []; for (const p of platforms) out.push(await renderPlan(planEdit(d0, prod, p, variant, lib, params), lib, path.join(base, tag), { logo })); return out;
     };
     const captions: CaptionCache = new Map(), board = { logo, captions }, paramsOf = new Map<string, EditParams>(), said: string[] = [];
-    const libNow = () => load().contentAssets ?? [];
+    const libNow = () => load().contentAssets ?? [], keep = d0.footage?.ids ?? [];
+    if (d0.footage) transact((st) => { const d = st.contentDays!.find((x) => x.id === dayId)!; log(d, "Editor", `Cutting ${d0.footage!.mode === "only" ? "only the footage you chose" : "your footage first, then the library"} (${d0.footage!.ids.length} file(s))`); });
     // round 1 (or a change round): two versions of the lead video and picture
     const first = round === 1 ? (["A", "B"] as const) : (["A"] as const), tried: Version[] = [];
     for (const v of first) { const x = await version(d0, `V${round}${v}`, v, round, await cut(v, d0.params, leads, `r${round}-${v}`), board); paramsOf.set(x.id, d0.params); tried.push(x); }
-    let revisions = 0, pick = supervise(tried, { library: libNow(), params: d0.params, canRevise: true });
+    let revisions = 0, pick = supervise(tried, { library: libNow(), params: d0.params, canRevise: true, keep });
     // the Supervisor sends the chosen cut back with the board's fixes, up to MAX_REVISIONS times, and stops when editing cannot fix what is left
     while (pick.revise && revisions < MAX_REVISIONS) {
       said.push(...pick.notes.slice(0, -1));
       const params = { ...paramsOf.get(pick.chosen.id)!, ...pick.revise }; round++; revisions++;
       const again = await version(d0, `V${round}${pick.chosen.variant}`, pick.chosen.variant, round, await cut(pick.chosen.variant, params, leads, `r${round}-${pick.chosen.variant}`), board);
       paramsOf.set(again.id, params); tried.push(again);
-      pick = supervise([pick.chosen, again], { library: libNow(), params, canRevise: revisions < MAX_REVISIONS });
+      pick = supervise([pick.chosen, again], { library: libNow(), params, canRevise: revisions < MAX_REVISIONS, keep });
     }
     said.push(...pick.notes.slice(0, -1).filter((n) => !/^Asked the editor/.test(n)));
     // the chosen cut, delivered for every platform, then the board once more on everything (with frames of the finished video)
@@ -103,20 +106,21 @@ export async function runEdit(dayId: string): Promise<boolean> {
     let params = paramsOf.get(pick.chosen.id)!;
     const all = async (prm: EditParams, renders: Render[], tag: string) => [...renders, ...(rest.length ? await cut(variant, prm, rest, tag) : [])].sort((a, b) => order(a) - order(b));
     let finals = await all(params, pick.chosen.renders, `r${round}-${variant}-all`);
-    let final = await version(d0, `V${round}F`, variant, round, finals, { ...board, final: true }), sup = supervise([final], { library: libNow(), params, canRevise: revisions < MAX_REVISIONS });
+    let final = await version(d0, `V${round}F`, variant, round, finals, { ...board, final: true }), sup = supervise([final], { library: libNow(), params, canRevise: revisions < MAX_REVISIONS, keep });
     if (sup.revise && !versionScore(final.reviews).pass) {                          // a platform-specific failure: one more full cut with the fix
       said.push(sup.notes[1]); params = { ...params, ...sup.revise }; round++;
       finals = (await cut(variant, params, d0.platforms.map((p) => p.platform), `r${round}-${variant}-all`)).sort((a, b) => order(a) - order(b));
       const again = await version(d0, `V${round}F`, variant, round, finals, { ...board, final: true });
       const better = versionScore(again.reviews).pass || again.score >= final.score;
       if (better) { tried.push(final); final = again; } else { tried.push(again); finals = final.renders; params = paramsOf.get(pick.chosen.id)!; said.push("The extra cut was not better; kept the earlier one."); }
-      sup = supervise([final], { library: libNow(), params, canRevise: false });
+      sup = supervise([final], { library: libNow(), params, canRevise: false, keep });
     }
     final.reviews.push(sup.review);
     transact((st) => {
       const d = st.contentDays!.find((x) => x.id === dayId)!; d.versions.push(...tried, final); d.chosen = final.id; d.params = params;
       tried.forEach((v) => log(d, "Editor", `Version ${v.id}: score ${v.score}`)); said.forEach((n) => log(d, "Supervisor", n));
-      log(d, "Supervisor", `Board on the final cut (${finals.length} platforms): ${boardLine(final.reviews)}`); sup.notes.slice(1).forEach((n) => log(d, "Supervisor", `Final check: ${n[0].toLowerCase()}${n.slice(1)}`));
+      log(d, "Supervisor", `Board on the final cut (${finals.length} platforms): ${boardLine(final.reviews)}`);
+      const flagged = flaggedPicks(st, d); if (flagged.length) log(d, "Supervisor", `Footage you chose that the board flagged (kept in, your call): ${flagged.join(" | ")}. Replace it or say "tanpa klip N".`); sup.notes.slice(1).forEach((n) => log(d, "Supervisor", `Final check: ${n[0].toLowerCase()}${n.slice(1)}`));
       const pass = versionScore(final.reviews).pass, files = finals.filter((r) => r.file).length;
       const prop = propose(st, { agent: "Content studio agent", level: 2, title: `Post today's content: ${d.title} (${d.platforms.length} platforms)`,
         summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} ${said[0] ?? pick.notes[0]} ${boardLine(final.reviews)}. Captions in ${d.langs.join(", ")}. Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
@@ -138,13 +142,18 @@ export function requestChanges(s: Store, dayId: string, text: string, actor = "o
   const d = (s.contentDays ?? []).find((x) => x.id === dayId); if (!d) throw new Error("No content for that day");
   if (!["awaiting-owner", "approved"].includes(d.status)) throw new Error("There is nothing waiting for your decision");
   const before = d.params, f = applyFeedback(d.params, text); d.params = f.params; d.feedback.push(text.slice(0, 500));
+  // clip numbers ("tanpa klip 4", "pakai klip 2 untuk pembuka", "only clip 1 and 3") change the day's footage, not the standing taste
+  const ft = footageChange(s, d, text, actor);
+  if (ft.understood.length) { f.understood.push(...ft.understood); f.notUnderstood = false; } else if (ft.problems.length && f.notUnderstood) f.notUnderstood = false;
+  if (ft.problems.length) log(d, "Asset manager", `Footage request: ${ft.problems.join("; ")}`);
+  (f as typeof f & { problems?: string[] }).problems = ft.problems;
   // taste: what the owner asked for here stays for the next days (shown with /style on Telegram, cleared with /style reset)
-  const cfg = contentSettings(s), style = learnTaste(cfg.style, before, f.params, text, f.understood);
+  const cfg = contentSettings(s), style = learnTaste(cfg.style, before, { ...f.params, avoid: before.avoid }, text, f.understood.filter((u) => !ft.understood.includes(u)));
   if (style.notes.length !== (cfg.style?.notes.length ?? 0)) { s.settings.content = { ...cfg, style }; log(d, "Supervisor", `Remembered for the next days: ${f.understood.join(", ")}`); }
   const p = s.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", actor, { reason: { code: "other", text: text.slice(0, 600) } });
   d.status = "changes"; log(d, actor === "owner" ? "Owner" : actor, `Change request: ${text.slice(0, 200)}${f.understood.length ? ` (understood: ${f.understood.join(", ")})` : " (not turned into an edit; the editor tries a different cut)"}`);
   if (f.notUnderstood) d.params = { ...d.params, hookSkip: (d.params.hookSkip ?? 0) + 1 };
-  return f;
+  return f as typeof f & { problems?: string[] };
 }
 /** Owner decision on the waiting version. Same governance as the Today page. */
 export function decideDay(s: Store, dayId: string, decision: "approved" | "rejected" | "skip", actor = "owner") {
@@ -162,6 +171,7 @@ function sync(s: Store, d: ContentDay) {
   else { d.status = "skipped"; log(d, "Owner", "Rejected without change request: nothing will be posted today"); }
 }
 
+export const captionsFor = (s: Store, d: ContentDay, platform: PlatformId) => caps(s, d, platform);
 const caps = (s: Store, d: ContentDay, platform: PlatformId) => d.langs.map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: caption(product(s, d), l, platformById(platform)) })).filter((c) => c.text);
 /** Writes the ready-to-post package for one platform: the file and one caption file per language. */
 function writePackage(s: Store, d: ContentDay, platform: PlatformId): string[] {

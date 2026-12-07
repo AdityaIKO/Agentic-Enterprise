@@ -5,6 +5,7 @@
 import type { Product } from "../types";
 import { platformById, type LangId, type PlatformId } from "../agents/content";
 import { usable } from "./assets";
+import { ownerOrder, whyNotUsable } from "./pick";
 import { angleById, angleTexts } from "./plan";
 import type { ContentAsset, ContentDay, EditParams, EditPlan, EditSlot, ShotType } from "./types";
 
@@ -16,11 +17,13 @@ interface Choice { asset: ContentAsset; start: number; dur: number; still: boole
 /** Next use of a clip: a different part of it each time it appears, so no frame is shown twice. Stills are used once per video. */
 class Picker {
   private usedAt = new Map<string, number>(); private uses = new Map<string, number>(); private stills = new Set<string>(); private last = "";
-  constructor(private pool: ContentAsset[]) {}
+  /** owner: the owner's picks in their order. They come before anything else, in that order, whatever the shot type. */
+  constructor(private pool: ContentAsset[], private owner: string[] = []) {}
   take(shots: ShotType[], dur: number, skip = 0): Choice | null {
-    const fits = (a: ContentAsset) => shots.includes(a.shot), n = (a: ContentAsset) => this.uses.get(a.id) ?? 0;
+    const fits = (a: ContentAsset) => shots.includes(a.shot), n = (a: ContentAsset) => this.uses.get(a.id) ?? 0, mine = (a: ContentAsset) => this.owner.indexOf(a.id);
+    // the owner's picks first, in their order, the least used first (so each pick appears before any repeats); then the library:
     // wanted shot types first; among them the least used so far; never the clip that was just on screen while another one fits
-    const rank = (a: ContentAsset) => (fits(a) ? 0 : 100) + n(a) * 10 + (a.id === this.last ? 200 : 0);     // a different clip, even of another shot type, beats a jump cut within the same clip
+    const rank = (a: ContentAsset) => (mine(a) >= 0 ? n(a) * 100 + mine(a) : 10000 + (fits(a) ? 0 : 100) + n(a) * 10) + (a.id === this.last ? 20000 : 0);     // a different clip, even of another shot type, beats a jump cut within the same clip
     const order = [...this.pool].sort((a, b) => rank(a) - rank(b) || this.pool.indexOf(a) - this.pool.indexOf(b));
     let seen = 0;
     for (const a of order) {
@@ -41,13 +44,18 @@ class Picker {
 export function planEdit(day: DayFields, product: Product, platform: PlatformId, variant: "A" | "B", library: ContentAsset[], params: EditParams = day.params): EditPlan {
   const plat = platformById(platform), angle = angleById(day.angle)!, lang: LangId = day.screenLang, tx = angleTexts(day.angle, product, lang);
   const avoid = new Set(params.avoid ?? []), all = usable(library, { line: day.line, today: day.date }).filter((a) => a.kind !== "music");
-  const pool = all.filter((a) => !avoid.has(a.id)).length >= 2 ? all.filter((a) => !avoid.has(a.id)) : all;          // avoid flagged footage only while enough is left
+  // footage the owner chose: used as chosen (never swapped for "avoid"), in the owner's order with the opening shot first
+  const fp = day.footage, picked = fp ? ownerOrder(fp).map((id) => library.find((a) => a.id === id)).filter((a): a is ContentAsset => !!a && !whyNotUsable(a)) : [];
+  const mine = picked.filter((a) => a.kind !== "music"), myMusic = picked.find((a) => a.kind === "music");
+  const libPool = all.filter((a) => !avoid.has(a.id)).length >= 2 ? all.filter((a) => !avoid.has(a.id)) : all;          // avoid flagged footage only while enough is left
+  const pool = !fp ? libPool : fp.mode === "only" ? mine : [...mine, ...libPool.filter((a) => !mine.includes(a))];
+  const owner = mine.map((a) => a.id);
   const pacing = (params.pace || 1) * (variant === "B" ? 1.15 : 1);
-  const music = params.music ? usable(library, { line: day.line, kind: "music" })[variant === "B" ? 1 : 0] ?? usable(library, { line: day.line, kind: "music" })[0] : undefined;
+  const music = !params.music ? undefined : myMusic ?? (fp?.mode === "only" && picked.length ? undefined : usable(library, { line: day.line, kind: "music" })[variant === "B" ? 1 : 0] ?? usable(library, { line: day.line, kind: "music" })[0]);
   if (plat.kind === "image") {
     // a real photo first, of a fitting shot type and a similar shape (less cropping); a frame from a clip only when there is no photo
     const shots = [...angle.hook, ...angle.body], ratio = plat.w / plat.h;
-    const cost = (a: ContentAsset) => (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 6) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 4 : 2) + (a.quality.level === "warn" ? 1 : 0);
+    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 6) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 4 : 2) + (a.quality.level === "warn" ? 1 : 0);
     const ranked = [...pool].sort((a, b) => cost(a) - cost(b) || pool.indexOf(a) - pool.indexOf(b)), pick = ranked[variant === "B" && ranked.length > 1 ? 1 : 0];
     const p = pick ? { asset: pick, still: pick.kind === "image" } : null;
     const slot: EditSlot = { role: "hook", assetId: p?.asset.id, start: p && !p.still ? +Math.min((p.asset.duration ?? 2) / 2, (p.asset.duration ?? 2) - 0.2).toFixed(2) : 0, dur: 0, still: true, text: [tx.hook[0], tx.body[0][0], tx.end[1]] };
@@ -57,10 +65,12 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   const total = videoSeconds(platform, day.seconds), landscape = plat.w > plat.h, shot = (landscape ? STYLE.shotLandscape : STYLE.shotVertical) / pacing;
   const middle = Math.max(STYLE.minShot, total - STYLE.hookSec - STYLE.endSec);
   let n = Math.max(1, Math.round(middle / shot)); if (params.maxSlots) n = Math.min(n, Math.max(1, params.maxSlots - 2));
-  const pk = new Picker(pool), slots: EditSlot[] = [];
-  const hook = pk.take(angle.hook, STYLE.hookSec, variant === "B" ? 1 : params.hookSkip ?? 0) ?? pk.take(angle.hook, STYLE.hookSec);
+  const pk = new Picker(pool, owner), slots: EditSlot[] = [];
+  // the owner's opening shot opens both versions; otherwise version B opens on a different shot
+  const hookSkip = fp?.first && owner[0] === fp.first ? 0 : variant === "B" ? 1 : params.hookSkip ?? 0;
+  const hook = pk.take(angle.hook, STYLE.hookSec, hookSkip) ?? pk.take(angle.hook, STYLE.hookSec);
   slots.push({ role: "hook", assetId: hook?.asset.id, start: hook?.start ?? 0, dur: hook?.dur ?? STYLE.hookSec, still: hook?.still, text: tx.hook });
-  const bodyShots = variant === "B" ? [...angle.body].reverse() : angle.body;
+  const bodyShots = variant === "B" && !owner.length ? [...angle.body].reverse() : angle.body;
   for (let i = 0; i < n; i++) {
     const last = i === n - 1 && n > 1, d = +(middle / n).toFixed(2);
     const p = pk.take(last ? angle.proof : bodyShots, d) ?? pk.take([...angle.proof, ...angle.body], d);
@@ -110,7 +120,7 @@ export function fillToMin(slots: EditSlot[], secMin: number | undefined, maxShot
     }
   }
 }
-type DayFields = Pick<ContentDay, "line" | "angle" | "screenLang" | "seconds" | "params" | "date">;
+type DayFields = Pick<ContentDay, "line" | "angle" | "screenLang" | "seconds" | "params" | "date"> & { footage?: ContentDay["footage"] };
 
 /** Applies the owner's change request where it can be turned into an edit. Returns what was understood and what was not. */
 export function applyFeedback(params: EditParams, text: string): { params: EditParams; understood: string[]; notUnderstood: boolean } {

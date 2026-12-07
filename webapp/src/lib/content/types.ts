@@ -40,7 +40,10 @@ export interface EditParams {
   cardSec?: number;                     // how long a text scene stays on screen
 }
 export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean }
-export interface Render { platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string }
+export interface Render {
+  platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string;
+  polished?: { at: string; by: string; original: string; notes: string[] };   // the owner replaced the agents' cut with a file polished in CapCut; original = the agents' file
+}
 
 export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Linguist" | "Brand" | "Visual check" | "Supervisor";
 export interface Check { id: string; ok: boolean; level: "fail" | "warn"; note: string }
@@ -57,7 +60,12 @@ export interface ContentDay {
   test?: boolean;                                      // made from test footage, not real assets
   published?: Partial<Record<PlatformId, { t: string; id?: string; url?: string; error?: string }>>;   // what KCMAS posted itself, or why it could not
   insights?: Partial<Record<PlatformId, { at: string; reach?: number; interactions?: number; error?: string }>>;   // how a post did, read back from Meta
+  footage?: FootagePick;                               // footage the owner chose for this day; without it the editor chooses from the library
 }
+
+/** Footage the owner chose. "only": the edit uses these files and nothing else; "plus": these first, gaps filled from the library.
+ *  ids keep the owner's order (the order of the shots); first is the opening shot. Music among the ids is the track to use. */
+export interface FootagePick { ids: string[]; first?: string; mode: "only" | "plus"; by: string; at: string }
 
 /** The owner's taste, learned from change requests: edit settings that stay for every new day until changed again. */
 export interface StyleMemory { params: Partial<EditParams>; notes: { t: string; text: string; understood: string[] }[] }

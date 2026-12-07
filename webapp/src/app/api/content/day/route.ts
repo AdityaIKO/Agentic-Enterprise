@@ -4,6 +4,7 @@ import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, job
 import { limited, clientKey } from "@/lib/office/limit";
 import { isLine } from "@/lib/content/lines";
 import { angleById } from "@/lib/content/plan";
+import { setFootage, clearFootage, pickSummary } from "@/lib/content/footage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export async function GET(req: Request) {
 /** Owner actions on a content day: new brief, edit now, OK, changes, skip. OK and skip use the same governance as the Today page; nothing is posted by the app. */
 export async function POST(req: Request) {
   const lim = limited(`content:${clientKey(req)}`, 20); if (!lim.ok) return NextResponse.json({ error: `Too many requests. Try again in ${Math.ceil(lim.retryInMs / 1000)} s.` }, { status: 429 });
-  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string };
+  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string; ids?: string[]; first?: string; mode?: string };
   const date = b.date ?? localDate(), id = `CD-${date}`;
   try {
     switch (b.action) {
@@ -29,6 +30,12 @@ export async function POST(req: Request) {
         const f = transact((s) => requestChanges(s, id, text)); void runEdit(id);
         return NextResponse.json({ ok: true, message: f.understood.length ? `Re-editing with: ${f.understood.join(", ")}.` : "Re-editing with a different opening shot. If you meant something else, upload the footage you want in the library." });
       }
+      case "footage": {
+        if (!Array.isArray(b.ids) || !b.ids.length) return NextResponse.json({ error: "Tick the photos and clips to use" }, { status: 400 });
+        const r = transact((s) => setFootage(s, date, { ids: b.ids!.map(String).slice(0, 60), first: b.first ? String(b.first) : undefined, mode: b.mode === "plus" ? "plus" : "only", by: "owner" }));
+        return NextResponse.json({ ok: true, message: [r.switched, r.reopened ? "The version that was waiting is withdrawn." : "", pickSummary(load(), r.day, r.refused)].filter(Boolean).join(" ") });
+      }
+      case "footage-clear": transact((s) => clearFootage(s, date, "owner")); return NextResponse.json({ ok: true, message: "The editor chooses the footage from the library again." });
       default: return NextResponse.json({ error: "unknown action" }, { status: 400 });
     }
   } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }

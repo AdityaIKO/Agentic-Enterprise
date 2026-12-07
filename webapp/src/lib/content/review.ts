@@ -90,10 +90,11 @@ export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentD
 export const versionScore = (reviews: Review[]) => ({ score: +reviews.reduce((s, r) => s + r.score, 0).toFixed(1), pass: reviews.every((r) => r.pass) });
 
 /** Turns what the board found into edit settings for another cut. Only problems an edit can fix: footage problems need new footage. */
-export function fixesFor(v: Version, library: ContentAsset[], params: EditParams): { revise: Partial<EditParams>; what: string[] } {
+export function fixesFor(v: Version, library: ContentAsset[], params: EditParams, keep: string[] = []): { revise: Partial<EditParams>; what: string[] } {
   const bad = v.reviews.flatMap((r) => r.checks.filter((x) => !x.ok).map((x) => ({ ...x, role: r.role }))), has = (f: (x: (typeof bad)[number]) => boolean) => bad.some(f);
   const revise: Partial<EditParams> = {}, what: string[] = [];
-  const used = new Set(v.renders.flatMap((r) => r.plan.slots.map((s) => s.assetId)).filter((x): x is string => !!x));
+  // footage the owner chose is never swapped out by the board (keep); the owner hears about it instead
+  const used = new Set(v.renders.flatMap((r) => r.plan.slots.map((s) => s.assetId)).filter((x): x is string => !!x && !keep.includes(x)));
   const avoid = new Set(params.avoid ?? []);
   if (has((x) => x.role === "Asset manager" && x.id.endsWith(":quality"))) for (const id of used) if (library.find((a) => a.id === id)?.quality.level === "warn") avoid.add(id);
   for (const x of bad) { const id = x.id.split(":")[0]; if (used.has(id) && ((x.role === "Brand" && /:(watermark|logo)$/.test(x.id)) || (x.role === "Visual check" && x.id.endsWith(":blur")))) avoid.add(id); }
@@ -108,7 +109,7 @@ export function fixesFor(v: Version, library: ContentAsset[], params: EditParams
 
 /** Supervisor: picks the best version (passing first, then score) and, while revisions are allowed, asks the editor for another cut with
  *  the fixes the board's findings point to. It stops when nothing more can be fixed by editing. */
-export function supervise(versions: Version[], o: { library: ContentAsset[]; params: EditParams; canRevise: boolean }): { chosen: Version; revise?: Partial<EditParams>; notes: string[]; review: Review } {
+export function supervise(versions: Version[], o: { library: ContentAsset[]; params: EditParams; canRevise: boolean; keep?: string[] }): { chosen: Version; revise?: Partial<EditParams>; notes: string[]; review: Review } {
   const ranked = [...versions].sort((a, b) => Number(versionScore(b.reviews).pass) - Number(versionScore(a.reviews).pass) || b.score - a.score), best = ranked[0];
   const failed = best.reviews.flatMap((r) => r.checks.filter((x) => !x.ok)), notes: string[] = [], max = best.reviews.filter((r) => r.role !== "Supervisor").length * 5;
   const other = ranked[1];
@@ -116,7 +117,7 @@ export function supervise(versions: Version[], o: { library: ContentAsset[]; par
     : `Picked version ${best.variant} (score ${best.score} of ${max}${other ? `, version ${other.variant}: ${other.score}` : ""}).`);
   let revise: Partial<EditParams> | undefined;
   if (o.canRevise && failed.length) {
-    const f = fixesFor(best, o.library, o.params);
+    const f = fixesFor(best, o.library, o.params, o.keep);
     if (f.what.length) { revise = f.revise; notes.push(`Asked the editor for another cut: ${f.what.join(", ")}.`); }
   }
   const fails = failed.filter((x) => x.level === "fail"), warns = failed.filter((x) => x.level === "warn");
