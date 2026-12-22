@@ -34,7 +34,7 @@ export function plan(s: Store, now = Date.now()): Step[] {
   const on = autopilotOf(s), out: Step[] = [], seen = new Set<string>(), from = s.sales?.since ? Date.parse(s.sales.since) - LOOK_BACK : 0;
   for (const inq of [...s.inquiries].sort((a, c) => c.createdAt.localeCompare(a.createdAt))) {               // newest first: an older message of the same buyer does not get a quote of its own
     const b = buyerOf(s, inq), id = b?.id ?? buyerKey(inq).id; if (seen.has(id)) continue; if (inq.status === "new" && !inq.clarify?.needed && inq.parsed.qtyT && inq.parsed.container && inq.parsed.country) seen.add(id); else continue;
-    if (!on.quotes || sampleInquiry(inq) || Date.parse(inq.createdAt) < from || now - Date.parse(inq.createdAt) > FRESH_DAYS * 86400000 || b?.doNotContact || inq.ai?.flags.length || inq.ai?.conflicts.length || filed(s, "send_quote", "inquiryId", inq.id).length) continue;
+    if (!on.quotes || sampleInquiry(inq) || Date.parse(inq.createdAt) < from || now - Date.parse(inq.createdAt) > FRESH_DAYS * 86400000 || b?.doNotContact || inq.ai?.flags.length || inq.ai?.conflicts.some((x) => !x.startsWith("port:")) || filed(s, "send_quote", "inquiryId", inq.id).length) continue;
     const last = b?.thread?.at(-1); if (last && (last.from === "owner" || hoursSince(last.t, now) < WAIT_H) || (b && ["lost", "ready", "won"].includes(dealOf(b).stage))) continue;
     const x = priceFor(s, inq); if (x?.sure && !isExamplePrice(x.product)) out.push({ key: `quote:${inq.id}`, kind: "quote", inq, x, b });
   }

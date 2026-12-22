@@ -58,6 +58,7 @@ const THANKS = /(?:thank(?:s| you)|teşekkür\p{L}*|danke|merci|gracias|obrigad\
  *  without it the keyword rules do. "Stop contacting me" always counts. */
 export function settle<T extends { id: string }>(hits: T[], text = "", modelIds?: string[]): T[] {
   if (hits.some((h) => h.id === "stop")) return hits;
+  if (modelIds && !modelIds.includes("later")) hits = hits.filter((h) => h.id !== "later");               // "nanti", "sonra", "later" are everyday words: with a model reading the message, it decides whether he postpones
   const asks = modelIds ? modelIds.some((id) => ASKING.includes(id)) || !modelIds.some((id) => CLOSING.includes(id)) : hits.some((h) => ASKING.includes(h.id) && !(h.id === "price" && THANKS.test(text)));
   return asks && hits.some((h) => ASKING.includes(h.id)) ? hits.filter((h) => !CLOSING.includes(h.id)) : hits;
 }

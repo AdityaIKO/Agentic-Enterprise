@@ -47,18 +47,18 @@ export const MOQ = { "20ft": { min: 12, max: 17 }, "40ft": { min: 25, max: 27 } 
 // Grade keywords (your price sheet). Hardwood and sawdust names come first: "premium tamarind" is hardwood, not coconut Premium.
 const GRADES: [RegExp, string, Category][] = [
   [/halaban/i, "hard-halaban", "hardwood"], [/tamarind|\basam\b|demirhindi/i, "hard-tamarind", "hardwood"], [/(std\.?|standard)\s*mix(ed)?|mixed hardwood|karışık sert/i, "hard-mixed", "hardwood"],
-  [/(grade\s*ab|\bab\s*grade|\bab\b)/i, "saw-ab", "sawdust"], [/(grade\s*bc|\bbc\s*grade|\bbc\b)/i, "saw-bc", "sawdust"], [/(grade\s*cd|\bcd\s*grade|\bcd\b)/i, "saw-cd", "sawdust"],
+  [/[Gg]rade\s*[Aa][Bb]\b|\b[Aa][Bb]\s*[Gg]rade|\bAB\b/, "saw-ab", "sawdust"], [/[Gg]rade\s*[Bb][Cc]\b|\b[Bb][Cc]\s*[Gg]rade|\bBC\b/, "saw-bc", "sawdust"], [/[Gg]rade\s*[Cc][Dd]\b|\b[Cc][Dd]\s*[Gg]rade|\bCD\b/, "saw-cd", "sawdust"],   // capitals, or with the word grade: a small "ab" is German for "from"
   [/platinum|بلاتين/i, "coco-platinum", "coconut"], [/premium|premiyum|بريميوم/i, "coco-premium", "coconut"], [/\bmedium\b|ميديوم|ميديام/i, "coco-medium", "coconut"],
 ];
 // Product words in the languages buyers write in. Matching is by substring on lower-case text, so Arabic and Turkish suffixes still match.
 export const WORDS: Record<"shisha" | "coconut" | "bbq" | "hardwood" | "sawdust", RegExp> = {
   shisha: /shisha|hookah|narghile|nargile|nargila|شيش|نرجيل|أرجيل|ارجيل|кальян/i,
-  coconut: /coconut|kelapa|batok|hindistan ?cevizi|جوز الهند|кокос/i,
-  bbq: /\bbbq\b|barbe(c|q)ue|barbekü|mangal|grill|شواء|شوي|منقل|şömine|fireplace/i,
+  coconut: /coconut|kelapa|batok|hindistan ?cevizi|جوز الهند|кокос|kokos|cocco|coco\b|noix de coco|c[aá]scara de coco|نارگیل|ناریل|नारियल|椰|ココナ|ヤシ|코코넛|야자/i,
+  bbq: /\bbbq\b|barbe(c|q)ue|barbacoa|churrasco|바베큐|バーベキュー|烧烤|barbekü|mangal|grill|شواء|شوي|منقل|şömine|fireplace/i,
   hardwood: /hardwood|\blump\b|kayu keras|sert ağaç|sert agac|sert odun|parça kömür|خشب صلب|الخشب الصلب|mangrove|acacia/i,
   sawdust: /sawdust|briquet|briket|biriket|piriket|talaş|talas\b|serbuk|نشارة/i,
 };
-const toAscii = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+const toAscii = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x966)).replace(/[０-９]/g, (d) => String(d.charCodeAt(0) - 0xff10));
 
 export function parseRfq(text: string): ParsedRfq {
   const t = toAscii(text).replace(/\s+/g, " ");
@@ -85,10 +85,12 @@ export function parseRfq(text: string): ParsedRfq {
   if (found.length > 1) p.otherCategories = [...new Set(found.slice(1))].filter((c) => c !== p.category);
   if (!p.category && w("bbq")) { p.bbqUnspecified = true; p.warnings.push("BBQ charcoal without the product: ask whether coconut shell, hardwood lump or sawdust briquette."); }
   if (p.productId && !s_has(p.productId, p.category)) p.productId = null;
+  const named = GRADES.filter(([re, , cat]) => cat === p.category && re.test(t)).map(([, id]) => id);
+  if (p.productId && named.length > 1) { p.productId = null; p.warnings.push(`Names more than one grade (${named.join(", ")}): ask which one he wants, or quote them side by side.`); }   // "how do AB and CD differ?" is a question, not a choice
   if (p.category && !p.productId) p.warnings.push(`Grade not stated for ${CATEGORY_LABEL[p.category].toLowerCase()}: ask which grade (see Products), or offer the most-ordered one.`);
   if (p.otherCategories?.length) p.warnings.push(`Also asked about: ${p.otherCategories.map((c) => CATEGORY_LABEL[c].toLowerCase()).join(", ")}. One product per container.`);
 
-  const qty = t.match(/(\d{1,3}(?:[.,]\d+)?)\s*(mt|metric tons?|tonnes?|tons?|t|طن)(?=$|[^\p{L}])/iu);
+  const qty = t.match(/(\d{1,3}(?:[.,]\d+)?)\s*(mt|metric tons?|tonnes?|tons?|tonn?en|tonelad\p{L}*|tonnellat\p{L}*|ton\p{L}{0,3}|тонн\p{L}*|т|تن|टन|ตัน|tấn|톤|トン|吨|噸|t|طن)(?=$|[^\p{L}])/iu);
   const kgs = [...t.matchAll(/(\d{1,3}(?:[.,]\d{3})+|\d{3,6})\s*(?:kgs?|kğ|كغ|كيلو)(?=$|[^\p{L}])/giu)].map((m) => parseInt(m[1].replace(/[.,]/g, ""), 10)).filter((n) => n >= 1000);
   const cont = t.match(/(20|40)\s*(?:'|’|-?\s*(?:ft|foot|feet|fit|fitlik|hc|hq|gp|lık|lik|luk|lük)|\s*قدم)/i) ?? (/عشرين\s*قدم/.test(t) ? ["", "20"] : /(أربعين|اربعين)\s*قدم/.test(t) ? ["", "40"] : null);
   if (cont) p.container = cont[1] === "20" ? "20ft" : "40ft";
