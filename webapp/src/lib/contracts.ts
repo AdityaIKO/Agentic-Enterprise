@@ -24,4 +24,4 @@ export const STORE_OPTIONAL = ["freightRates", "events", "buyers", "shipmentDeci
 export const WORKSTREAM_KEYS: Record<string, string> = { ws1: "content", ws2: "sales", ws3: "ads", ws4: "logistics", ws5: "pricing", ws6: "platform" };
 
 /** 6. Models: only these files talk to a model endpoint directly; everything else goes through the gateway's aiJson with withBrief. */
-export const MODEL_TRANSPORT_FILES = ["src/lib/ai/gateway.ts", "src/lib/ai/media.ts"];
+export const MODEL_TRANSPORT_FILES = ["src/lib/ai/gateway.ts", "src/lib/ai/media.ts", "src/lib/ai/plan.ts"];

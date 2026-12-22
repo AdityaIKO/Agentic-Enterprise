@@ -17,6 +17,7 @@ import type { Store } from "../types";
 import { audit, auditIntact, dataFile } from "../store";
 import { trackHealth } from "./vessel-health";
 import { aiConfig, aiLog, aiUsage, endpointFor, modelPausedUntil, type AiCall } from "../ai/gateway";
+import { planOn, planPaused, planUsage, planCaps } from "../ai/plan";
 
 export type Level = "ok" | "info" | "warn" | "critical";
 export type Unit = "7.1" | "7.2" | "7.3" | "7.4" | "7.5";
@@ -117,9 +118,15 @@ export function releaseChecks(rt: Runtime): Finding[] {
 /** 7.5 */
 export function modelChecks(rt: Runtime, log: AiCall[] = aiLog()): Finding[] {
   const cfg = aiConfig(rt.env), out: Finding[] = [];
-  if (!cfg) return [f("7.5", "offline", "info", "No language model connected", "Everything runs on rules. Translation, Arabic reading and reply drafts are off.", "Add AI_BASE_URL, AI_MODEL and AI_API_KEY to .env to turn them on.")];
+  if (!cfg) return [f("7.5", "offline", "info", "No language model connected", "Everything runs on rules. Translation, Arabic reading and reply drafts are off.", "Set AI_PROVIDER=plan in .env to use your own subscription (npm run doctor checks it), or AI_BASE_URL, AI_MODEL and AI_API_KEY for another provider.")];
   const paused = modelPausedUntil(rt.now);
   if (paused) return [f("7.5", "paused", "info", `Model paused until ${paused.slice(0, 16).replace("T", " ")} UTC`, "You approved a pause. Every model call falls back to rules until then.", "Send /model on to Bot Operasi to turn it back on earlier.")];
+  if (planOn(rt.env)) {
+    const p = planPaused(rt.now), use = planUsage(), caps = planCaps(), setup = /sign|log ?in|authenticat|api key/i.test(p?.why ?? "") || /not installed|too old/.test(use.lastError ?? "") && !use.lastOk?.startsWith(use.date);
+    if (setup) return [f("7.5", "plan-setup", "warn", "Your plan is not connected on this machine", `${p?.why || use.lastError}. Every agent uses its rules until then.`, "In a terminal: npm run doctor. It says what to do, usually signing in once.")];
+    if (p) return [f("7.5", "plan-limit", "info", `Your plan's usage limit is reached; it resumes ${p.until.slice(0, 16).replace("T", " ")} UTC`, `${p.why}. Agents use their rules${cfg.backup ? " or the backup model" : ""} until then; nothing is lost.`)];
+    if (use.calls >= caps.calls) return [f("7.5", "plan-cap", "info", `Today's cap of ${caps.calls} plan calls is used`, "Agents use their rules until midnight.", "Raise AI_PLAN_DAILY_CALLS in .env if this happens often.")];
+  }
   const day = log.filter((c) => rt.now - Date.parse(c.t) < DAY), u = aiUsage(day);
   if (u.calls >= 5 && u.failureRate > 0.2) out.push(f("7.5", "failures", u.failureRate > 0.5 ? "critical" : "warn", `${Math.round(u.failureRate * 100)}% of model calls failed in 24 h`, `${u.failures} of ${u.calls}. The app fell back to rules each time. Last error: ${day.filter((c) => !c.ok).at(-1)?.error ?? "unknown"}.`, "Check the API key, the model name and the provider's status page."));
   if (u.calls >= 5 && u.p95ms > 20000) out.push(f("7.5", "latency", "warn", `Slow model: 95% of calls under ${Math.round(u.p95ms / 1000)} s`, "Buyer cards on Telegram arrive late.", "Use a faster model for the reader role (AI_MODEL_READER)."));
