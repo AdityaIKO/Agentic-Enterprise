@@ -20,6 +20,7 @@ import { urgencyOf, inquiriesOf } from "./interest";
 import { situationsFor, PLAYS, checkDraft, loadFacts } from "./playbook";
 import { thinkThrough, readLines, type Read } from "./think";
 import { assistReply, type Assist } from "./assist";
+import { fillDraft } from "./fill";
 import { PRODUCT_CHOICES } from "./read";
 import { clarifyInquiry } from "../agents/intake";
 import { storeRates, RATE_HELP } from "../ops/rates";
@@ -48,7 +49,7 @@ function assistLines(a: Assist): string[] {
   if (!a.usedModel && !a.english) return a.note ? [`(${a.note})`] : [];
   const out: string[] = [];
   if (a.english) out.push("", `In English${a.lang ? ` (from ${a.lang})` : ""}: ${a.english}`);
-  if (a.ok && a.draft) { out.push("", `Suggested reply${a.lang ? ` (${a.lang})` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`); if (a.decide?.length) out.push(`You decide: ${a.decide.join("; ")}`); if (a.warnings?.length) out.push(`Check before sending: ${a.warnings.join("; ")}`); }
+  if (a.ok && a.draft) { out.push("", `Suggested reply${a.lang ? ` (${a.lang})` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`); if (a.filled?.length) out.push(`Filled from your figures: ${a.filled.join("; ")}`); if (a.decide?.length) out.push(`You decide: ${a.decide.join("; ")}`); if (a.warnings?.length) out.push(`Check before sending: ${a.warnings.join("; ")}`); }
   else if (a.note) out.push("", a.note);
   return out;
 }
@@ -92,7 +93,8 @@ export function buyerCard(r: Exclude<LeadResult, { kind: "duplicate" | "error" }
 interface St { lead?: { phone?: string }; rate?: boolean; compose?: string; pending?: { code: string; text: string }; lastReply?: { phone?: string; code?: string; text: string }; drafts: Record<string, string>; denied?: boolean }
 
 export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } = {}) {
-  const assist = opts.assist ?? assistReply;
+  const draftOnly = opts.assist ?? assistReply;
+  const assist: typeof assistReply = async (b, settings, o) => fillDraft(load(), b, await draftOnly(b, settings, o));       // the owner's own prices and freight go into the blanks
   const chats = new Map<number, St>(); let wrongPairs = 0;
   const send = (chat: number, text: string, markup?: unknown) => api.call("sendMessage", { chat_id: chat, text: text.slice(0, 4000), ...(markup ? { reply_markup: markup } : {}), disable_web_page_preview: true });
   const owner = () => slot(load()).chatId;
@@ -141,7 +143,7 @@ export function createLeadsBot(api: Api, opts: { assist?: typeof assistReply } =
     const a = await assist(b, load().settings, { instruction: text, situations: sitOf(b), read }).catch((e) => ({ ok: false, usedModel: false, note: (e as Error).message } as Assist));
     if (!a.ok || !a.draft) return send(chat, [a.note ?? "No draft.", ...(read ? readLines(read) : [])].join("\n"));
     st.drafts[b.id] = a.draft; remember(b.id, a.draft);
-    return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.decide?.length ? `Check: ${a.decide.join("; ")}` : "", a.warnings?.length ? `Check before sending: ${a.warnings.join("; ")}` : "", ...(read ? readLines(read) : [])].filter(Boolean).join("\n"), kb([...(blanksIn(a.draft).length ? [] : [waBtn(b, true)].filter((x) => x.length)), [{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
+    return send(chat, [`For ${label(b)}${a.lang ? ` in ${a.lang}` : ""}:`, a.draft, "", `Meaning: ${a.meaning}`, a.filled?.length ? `Filled from your figures: ${a.filled.join("; ")}` : "", a.decide?.length ? `Check: ${a.decide.join("; ")}` : "", a.warnings?.length ? `Check before sending: ${a.warnings.join("; ")}` : "", ...(read ? readLines(read) : [])].filter(Boolean).join("\n"), kb([...(blanksIn(a.draft).length ? [] : [waBtn(b, true)].filter((x) => x.length)), [{ text: "I sent this", callback_data: `sent:${b.id}` }, { text: "Write it again", callback_data: `own:${b.id}` }]]));
   }
   async function runRate(chat: number, st: St, text: string) { st.rate = undefined; return send(chat, await storeRates(text, "Leads bot")); }
   function setContact(chat: number, buyerId: string, stop: boolean) {

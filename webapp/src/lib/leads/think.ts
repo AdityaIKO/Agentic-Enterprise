@@ -9,7 +9,7 @@
  *   3. The draft must follow this read. The owner sees it on the card ("My read") and can disagree.
  *  Order and sample are kept apart: shape, size, grade and packing questions are about the order unless the owner says "sample". */
 import type { BuyerProfile, Inquiry } from "../types";
-import { aiJson, aiConfig, obj, str, arr, oneOf, type AiConfig, type Transport } from "../ai/gateway";
+import { aiJson, aiConfig, obj, str, optStr, arr, oneOf, type AiConfig, type Transport } from "../ai/gateway";
 import { detectInjection } from "../ai/guard";
 import { CATEGORY_LABEL, parseRfq } from "../agents/rfq";
 import { STYLE, SPECS } from "./playbook";
@@ -113,7 +113,6 @@ export function ruleRead(b: BuyerProfile, inqs: Inquiry[]): Read {
 }
 
 interface ModelRead { stance: Stance; evidence: string[]; goal: string; avoid: string[]; ask: string[]; asked: string; needs: string; closest: string }
-const optStr = (max: number) => (x: unknown) => (x === undefined || x === null ? { ok: true as const, value: "" } : str(max)(x));
 const schema = obj<ModelRead>({ stance: oneOf<Stance>(...STANCES), evidence: arr(str(300), 4), goal: str(400), avoid: arr(str(200), 5), ask: arr(str(300), 2), asked: optStr(300), needs: optStr(300), closest: optStr(400) });
 
 /** The thinker model's read on top of the rules' read. Falls back to the rules' read whenever the model is off or answers badly. */
@@ -139,7 +138,7 @@ export async function thinkThrough(b: BuyerProfile, inqs: Inquiry[], o: { cfg?: 
   const user = [`What the rules already found: known order specs ${JSON.stringify(base.known)}; missing ${base.missing.join(", ") || "nothing"}; buyer moves in order: ${base.moves.join(" → ") || "none"}; rules' stance: ${base.stance}.`,
     ...(base.terms?.length ? [`Trade terms in his words: ${base.terms.join("; ")}.`] : []), ...(base.need ? [`Rules' reading of his need: ${needLines(base.need).join(" ")}`] : []),
     o.ownerAsk ? `The seller wants to say: ${o.ownerAsk}` : "", `<conversation>\n${convo}\n</conversation>`].filter(Boolean).join("\n");
-  const r = await aiJson<ModelRead | null>("leads.think", { system: withBrief("Conversation thinker", system), user, validate: (x) => schema(x), fallback: null, role: "thinker", cfg, transport: o.transport }).catch(() => ({ value: null }));
+  const r = await aiJson<ModelRead | null>("leads.think", { system: withBrief("Conversation thinker", system), user, validate: schema, fallback: null, role: "thinker", cfg, transport: o.transport }).catch(() => ({ value: null }));
   if (!r.value) return base;
   const ask = r.value.ask.filter((q) => !(SAMPLE.test(q) && /shape|size|grade|pack/i.test(q) && !(o.ownerAsk && SAMPLE.test(o.ownerAsk))));   // order, not sample
   const v = r.value, need: Need | undefined = v.needs.trim() ? { asked: v.asked.trim() || base.need?.asked || "", needs: v.needs.trim(), ...(v.closest.trim() ? { closest: v.closest.trim() } : base.need?.closest ? { closest: base.need.closest } : {}), ...(base.need?.answer ? { answer: base.need.answer } : {}), byRules: false } : base.need;

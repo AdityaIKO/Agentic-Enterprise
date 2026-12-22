@@ -66,7 +66,7 @@ export async function weeklyReport(s: Store, o: { now?: number; cfg?: AiConfig |
       "Use only the facts given. Do not add numbers, causes or advice that are not in them. Lead with what needs his attention.",
       'Return JSON only: {"text": the report}'].join("\n")),
     user: rules,
-    validate: (x) => obj<{ text: string }>({ text: str(1500) })(x),
+    validate: obj<{ text: string }>({ text: str(1500) }),
     fallback: null, role: "thinker", cfg: o.cfg, transport: o.transport,
   });
   // a rewrite that brings in a number the facts did not have is dropped

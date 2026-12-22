@@ -70,7 +70,7 @@ export async function diagnose(f: Finding, o: { cfg?: AiConfig | null; transport
       `Choose the repair to propose from this list only, or "none" if none of them would help: ${allowed.map((x) => `${x.id} (${x.title}: ${x.changes})`).join("; ") || "no repairs available"}.`,
       'Return JSON only: {"cause": text, "explanation": text, "fixId": one of the ids or "none"}'].join("\n")),
     user: `Unit: ${f.unit} ${UNITS[f.unit]}\nLevel: ${f.level}\nFinding: ${f.title}\nDetail: ${f.detail}${f.suggest ? `\nUsual advice: ${f.suggest}` : ""}`,
-    validate: (x) => obj<{ cause: string; explanation: string; fixId: string }>({ cause: str(400), explanation: str(800), fixId: oneOf(...ids) })(x),
+    validate: obj<{ cause: string; explanation: string; fixId: string }>({ cause: str(400), explanation: str(800), fixId: oneOf(...ids) }),
     fallback: null, role: "thinker", cfg: o.cfg, transport: o.transport,
   }).catch(() => ({ value: null }));
   if (!r.value) return rule;

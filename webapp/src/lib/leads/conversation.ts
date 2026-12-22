@@ -48,6 +48,20 @@ export function signalsOf(text: string): Rule[] {
   return hit.filter((r) => !(r.id === "price" && hit.some((h) => h.id === "too_expensive")));
 }
 
+/** Signals that say the buyer still wants something from us. */
+export const ASKING = ["price", "too_expensive", "proforma", "confirm", "sample", "payment", "timing", "specs", "lowball", "landed", "quality"];
+const CLOSING = ["other_supplier", "not_interested"];
+/** "Thank you for the offer" is not asking for one. */
+const THANKS = /(?:thank(?:s| you)|teşekkür\p{L}*|danke|merci|gracias|obrigad\p{L}|dank|terima kasih|شكرا?ً?)[^.!?\n]{0,30}(?:offer|quote|quotation|price|teklif\p{L}*|fiyat\p{L}*|angebot|preis|offre|prix|devis|oferta|precio|penawaran|harga|عرض|السعر)/iu;
+/** "I already buy from Indonesia at 1150, what is your price?" is a live buyer, and a proven one, not a lost one: when a message turns us down and
+ *  asks for something in the same breath, the asking wins. The reader model decides when it read the message (it understands which of the two it is);
+ *  without it the keyword rules do. "Stop contacting me" always counts. */
+export function settle<T extends { id: string }>(hits: T[], text = "", modelIds?: string[]): T[] {
+  if (hits.some((h) => h.id === "stop")) return hits;
+  const asks = modelIds ? modelIds.some((id) => ASKING.includes(id)) || !modelIds.some((id) => CLOSING.includes(id)) : hits.some((h) => ASKING.includes(h.id) && !(h.id === "price" && THANKS.test(text)));
+  return asks && hits.some((h) => ASKING.includes(h.id)) ? hits.filter((h) => !CLOSING.includes(h.id)) : hits;
+}
+
 const ORDER: DealStage[] = ["asking", "quoted", "negotiating", "sample", "ready"];
 /** The stage after a buyer message. Stop and lost win; then ready, sample, negotiating, paused. A later stage is never moved back by a weaker signal. */
 export function nextStage(cur: DealStage, effects: Effect[]): DealStage {
@@ -78,7 +92,8 @@ export function addBuyerMessage(s: Store, b: BuyerProfile, text: string, o: { re
   const t = o.t ?? new Date().toISOString(); push(b, { t, from: "buyer", text, channel: o.channel, ref: o.ref, ...(o.model?.lang ? { lang: o.model.lang } : {}), ...(o.model?.english ? { en: o.model.english.slice(0, TEXT_MAX) } : {}) });
   const ruled = signalsOf(text);
   const byModel = RULES.filter((r) => o.model?.signalIds.includes(r.id) && !ruled.some((h) => h.id === r.id)).map((r) => ({ ...r, why: `${r.why} (read by the model)` }));
-  const hits = [...ruled, ...byModel].filter((r, _i, all) => !(r.id === "price" && all.some((h) => h.id === "too_expensive")));
+  const hits = settle([...ruled, ...byModel], text, o.model?.signalIds).filter((r, _i, all) => !(r.id === "price" && all.some((h) => h.id === "too_expensive")));
+  if (hits.some((h) => ASKING.includes(h.id)) && !hits.some((h) => CLOSING.includes(h.id))) b.signals = (b.signals ?? []).filter((x) => !CLOSING.includes(x.id));   // he came back asking: the earlier "no" no longer counts
   b.signals = [...(b.signals ?? []).filter((x) => !hits.some((h) => h.id === x.id)), ...hits.map((h) => ({ t, id: h.id, pts: h.pts, why: h.why }))];   // the latest instance of each signal counts
   const before = dealOf(b), stage = nextStage(before.stage, hits.map((h) => h.effect).filter(Boolean) as Effect[]);
   if (stage !== before.stage) { const why = hits.find((h) => h.effect)?.why ?? "the buyer wrote again"; b.deal = { stage, why: `buyer ${why}`, t, ...(stage === "paused" ? { until: new Date(Date.parse(t) + PAUSE_DAYS * 86400000).toISOString().slice(0, 10) } : {}) }; }

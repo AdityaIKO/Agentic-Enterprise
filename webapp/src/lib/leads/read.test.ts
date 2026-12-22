@@ -73,3 +73,16 @@ test("needs clarification: a vague inquiry is labelled and the owner fills it in
   assert.equal(done.clarify!.needed, false); assert.equal(done.parsed.qtyT, 18);
   assert.ok(load().audit.some((a) => a.event === "inquiry.clarified"));
 });
+
+test("a buyer who buys elsewhere and asks our price is alive; one who thanks for the offer and chose someone else is not", async () => {
+  const { addBuyerMessage, settle } = await import("./conversation"); const { seedStore } = await import("../seed");
+  const say = (text: string, signalIds?: string[]) => { const s = seedStore(), b = { id: "b", name: "B", channels: [], languages: [], firstSeen: "", lastSeen: new Date().toISOString(), stage: "new", intent: { level: "cold", score: 0, reasons: [] }, interests: { categories: {}, products: {}, qtyT: [], destinations: {}, incoterms: {}, packaging: {}, targetVsListPct: [] }, counts: { inquiries: 0, quotes: 0, orders: 0, won: 0, lost: 0 }, flags: [], trust: null, timeline: [] } as never as import("../types").BuyerProfile;
+    addBuyerMessage(s, b, text, signalIds ? { model: { signalIds } } : {}); return { b, s }; };
+  assert.notEqual(say("We have a supplier in Indonesia, what is your price for 40ft?").b.deal?.stage, "lost", "rules only");
+  assert.notEqual(say("Şu an Endonezyadan 1150 dolara alıyorum, fiyatınız nedir?", ["other_supplier", "price"]).b.deal?.stage, "lost", "even when the model marks both");
+  assert.equal(say("Danke für das Angebot, wir haben uns für einen anderen Lieferanten entschieden.", ["other_supplier"]).b.deal?.stage, "lost", "the word offer in a thank-you is not asking");
+  assert.equal(say("Thanks for the offer, we found a supplier").b.deal?.stage, "lost", "the same without a model");
+  assert.equal(say("Remove me from your list, what is your price", ["stop", "price"]).b.doNotContact, true, "stop always counts");
+  const { b, s } = say("Not interested, thank you"); assert.equal(b.deal?.stage, "lost"); addBuyerMessage(s, b, "Hello again, please send price for 40ft"); assert.notEqual(b.deal?.stage, "lost"); assert.ok(!b.signals!.some((x) => x.id === "not_interested"), "an old no does not stick to a buyer who came back");
+  assert.equal(settle([{ id: "price" }]).length, 1);
+});
