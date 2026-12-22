@@ -43,7 +43,7 @@ export function proposeOutreach(s: Store, l: Lead, step: 1 | 2 | 3, m: Outreach)
 }
 const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);
 
-const g = globalThis as unknown as { __prospecting?: boolean };
+const g = globalThis as unknown as { __prospecting?: boolean; __prospectAgain?: number };
 export const prospectingNow = () => !!g.__prospecting;
 export interface RunReport { runs: ProspectRun[]; drafts: number; error?: string }
 /** So many first messages may wait for the owner. Beyond that nothing new is searched or written at night: a pile nobody reads helps nobody and costs usage. */
@@ -104,11 +104,13 @@ export const outreachDue = (s: Store): Lead[] => s.leads.filter((x) => x.status 
 /** Called by the scheduler every 30 seconds; works once a day after the set time. A machine that was asleep catches up when it wakes. */
 export async function salesTick(now = new Date(), d: Deps = {}): Promise<RunReport | null> {
   const s = load(), cfg = settingsOf(s), date = localDay(now), hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  if (!cfg.on || g.__prospecting || (!canProspect() && !d.research) || hhmm < cfg.time || s.sales?.prospecting?.lastDate === date) return null;
+  if (!cfg.on || g.__prospecting || (g.__prospectAgain ?? 0) > now.getTime() || (!canProspect() && !d.research) || hhmm < cfg.time || s.sales?.prospecting?.lastDate === date) return null;
   const full = waitingOutreach(s) >= MAX_WAITING;
   transact((x) => { (sales(x).prospecting ??= { runs: [] }).lastDate = date; if (full) audit(x, "Buyer researcher", "prospects.skipped", `${MAX_WAITING} or more first messages already wait for the owner: no new search`); });   // marked first: a crash must not repeat the searches all day
   if (full) return null;
-  return prospect("nightly", d, { now: now.getTime() });
+  const r = await prospect("nightly", d, { now: now.getTime() });
+  if (r.error && !r.runs.some((x) => x.kept.length)) { g.__prospectAgain = now.getTime() + 3600000; transact((x) => { if (x.sales?.prospecting) x.sales.prospecting.lastDate = undefined; }); }   // the plan's limit or a missing sign-in: tried again every hour today, so the day is not lost
+  return r;
 }
 /** Where the owner can send an approved message with one tap: his own Gmail with everything filled in. Only where e-mail is acceptable and the address is known. */
 export function mailLink(l: Lead, detail: string, max = 7500): string | null {

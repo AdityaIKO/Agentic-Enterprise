@@ -33,7 +33,7 @@ const digits = (text: string) => {
   return new Set([...(t.match(/\d+(?:[.,]\d+)?/g) ?? []).map((d) => parseFloat(d.replace(",", "."))), ...(t.match(/\d{1,3}(?:[.,\s\u00a0]\d{3})+(?!\d)/g) ?? []).map((d) => parseInt(d.replace(/\D/g, ""), 10))]);
 };
 /** "2 containers of 26 t each": the number of containers is in the text, as a digit or a word. */
-const FEW = /\b(?:two|three|four|zwei|drei|vier|deux|trois|quatre|dos|tres|cuatro|due|tre|quattro|dois|duas|três|quatro|iki|üç|dört|twee|drie|dwa|trzy|dua|tiga|empat)(?!\p{L})|дв[аеу]|три|четыре|حاويتين|اثنين|两|二|三|二つ|두|세\s/iu;
+const FEW = /\b(?:two|three|four|zwei|drei|vier|deux|trois|quatre|dos|tres|cuatro|due|tre|quattro|dois|duas|três|quatro|iki|üç|dört|twee|drie|dwa|trzy|dua|tiga|empat)(?!\p{L})|дв[аеу]|три|четыре|حاويتين|اثنين|ثلاث|أربع|(?:^|\s)(?:دو|سه|چهار)\s|两|二|三|二つ|두|세\s/iu;
 const times = (each: number | null, total: number, text: string) => { const k = each ? total / each : 0; return Number.isInteger(k) && k >= 2 && k <= 20 && (digits(text).has(k) || (k <= 4 && FEW.test(text))); };
 /** Grounding: a number the model reports must literally occur in the message (or be a container multiple of the stated count). */
 function grounded(n: number, text: string) { const d = digits(text); return d.has(n) || d.has(n * 1000) || [...d].some((x) => Math.abs(x - n) < 1e-9); }

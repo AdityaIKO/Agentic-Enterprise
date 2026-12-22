@@ -99,6 +99,12 @@ test("eight first messages may wait, then the night search stops until the owner
   const seen: string[] = [], f: FetchFn = async (u) => { seen.push(u); return /robots/.test(u) ? new Response("", { status: 404 }) : new Response("", { status: 302, headers: { location: "http://192.168.1.1/admin" } }); }; const k = await checkCandidate(C(), f); assert.equal(k.seen, "not reachable"); assert.ok(!seen.some((u) => /192\.168/.test(u)));
 });
 
+test("the plan's limit does not cost the day: tried again an hour later, and the market does not rest for a search that never happened", async () => {
+  fresh(); transact((s) => { s.sales = { prospecting: { runs: [], settings: { markets: ["Turkey"], searches: 1 } } }; }); let n = 0; const at = new Date(); at.setHours(6, 0, 0, 0); const later = (m: number) => new Date(at.getTime() + m * 60000);
+  const d = { research: async () => (++n === 1 ? { value: null, error: "You've hit your usage limit, resets 7am" } : { value: { companies: [] } }) }; const r = await salesTick(at, d); assert.match(r!.error!, /limit/);
+  assert.equal(await salesTick(later(5), d), null, "not every 30 seconds"); assert.equal(n, 1); assert.ok(await salesTick(later(61), d)); assert.equal(n, 2); assert.equal(await salesTick(later(200), d), null, "then the day is done");
+});
+
 test("a company the reviewer would not write to is set aside with the reason; the owner can still ask for a message", async () => {
   fresh(); transact((s) => { s.leads.push(lead({ prospect: { runId: "r", arm: { market: "Germany", category: "coconut", angle: "" }, evidence: "x", evidenceUrl: "https://a.de", seen: "confirmed" } satisfies Prospect })); });
   const write = async () => ({ subject: "s", body: DE, meaning: "", lang: "de", byModel: true, drop: "sells flowers" }); assert.equal(await draftFor(load().leads[0], 1, write), false); assert.equal(load().leads[0].status, "skip"); assert.equal(load().leads[0].prospect!.reviewer, "sells flowers");
