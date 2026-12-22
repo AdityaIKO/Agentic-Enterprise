@@ -30,7 +30,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     else if (p.redraftOf) recordFeedback(s, { agent: p.agent, kind: "redraft_approved", proposalId: p.id, after: p.detail });
   }
   const pd = p.action.data as Record<string, any>;
-  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId, kind: pd?.kind }); syncLeads(s); return p; }
+  if (decision === "rejected") { emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: p.action.type, decision, inquiryId: pd?.inquiryId, buyerId: pd?.buyerId, kind: pd?.kind }); syncLeads(s); return p; }
   const a = p.action; const d = a.data as Record<string, any>;
   switch (a.type) {
     case "send_quote": {
@@ -93,7 +93,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     default: break;
   }
   syncLeads(s);
-  emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, orderId: d?.order?.id, kind: d?.kind });
+  emit(s, "proposal.decided", actor, { proposalId: p.id, actionType: a.type, decision, inquiryId: d?.inquiryId, buyerId: d?.buyerId, orderId: d?.order?.id, kind: d?.kind });
   return p;
 }
 

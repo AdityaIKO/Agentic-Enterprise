@@ -11,14 +11,15 @@
 import type { BuyerProfile, Store } from "../types";
 import { allBuyers } from "./customer";
 import { dealOf, STAGE_LABEL } from "../leads/conversation";
-import { propose, audit } from "../store";
+import { propose, audit, localDay } from "../store";
 
 export const QUIET = { quote: 3, answer: 7, reengage: 14, winback: 30 };
 export const GAP = 3, SNOOZE = 7, MAX_TOUCHES = { hot: 3, warm: 2, cold: 1 } as const;
 export type FollowKind = "quote_nudge" | "reengage" | "winback";
 export interface FollowCandidate { buyer: BuyerProfile; kind: FollowKind; inquiryId?: string; quietDays: number; why: string; draft: string; windowOpen: boolean; priority: number }
 
-const dayDiff = (a: string, b: string) => Math.floor((new Date(b).getTime() - new Date(a).getTime()) / 86400000);
+/** Calendar days between two dates. A timestamp counts as the local day it fell on, the same clock as s.today, so nothing is a day off before 7 am Jakarta. */
+const dayDiff = (a: string, b: string) => { const day = (x: string) => Date.parse(x.includes("T") ? localDay(x) : x.slice(0, 10)); return Math.round((day(b) - day(a)) / 86400000); };
 const last = (b: BuyerProfile, types: string[]) => [...b.timeline].reverse().find((x) => types.includes(x.type));
 
 export function draftMessage(b: BuyerProfile, kind: FollowKind, topic: string, lang: "id" | "en") {
@@ -45,13 +46,13 @@ export function followUpCandidates(s: Store): FollowCandidate[] {
     if (lastFu && dayDiff(lastFu.t, s.today) < (lastFu.decision === "rejected" ? SNOOZE : GAP)) continue;
     const topic = [b.interests.products, b.interests.categories].map((m) => Object.keys(m)[0]).find(Boolean) ?? "your charcoal enquiry";
     const lang: "id" | "en" = b.channels.some((c) => /indonesia/i.test(c)) || /\b(pak|bu|kami|tolong|harga)\b/i.test(b.timeline.map((x) => x.note).join(" ")) ? "id" : "en";
-    const lastIn = last(b, ["inquiry"]); const windowOpen = lastIn ? (new Date(s.today).getTime() - new Date(lastIn.t).getTime()) < 86400000 : false;
+    const lastIn = last(b, ["inquiry"]); const windowOpen = lastIn ? Date.now() - Date.parse(lastIn.t) < 86400000 : false;
     const lastSeenQuote = last(b, ["quote-decision"]); const qApproved = lastSeenQuote && /approved/.test(lastSeenQuote.note);
     let kind: FollowKind | null = null, quiet = 0, why = "";
     const heard = last(b, ["inquiry", "reply"])?.t;                        // the buyer's own last message: a reply resets the clock
     const th = b.thread ?? [], lastMsg = th[th.length - 1];
     if (lastMsg) {                                                         // a logged conversation decides: whose turn, what stage
-      const deal = dealOf(b); quiet = dayDiff(lastMsg.t.slice(0, 10), s.today);   // calendar days
+      const deal = dealOf(b); quiet = dayDiff(lastMsg.t, s.today);   // calendar days
       const lastBuyer = [...th].reverse().find((m) => m.from === "buyer");
       if (lastMsg.from === "buyer") continue;                              // your turn: listed as "waiting for your answer", never as a nudge
       if (deal.stage === "lost") { if (sent.length === 0 && quiet >= QUIET.winback) { kind = "winback"; why = `Said no (${deal.why.replace(/^buyer /, "")}) ${quiet} days ago; one win-back attempt allowed.`; } }

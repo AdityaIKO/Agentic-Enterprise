@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
-import { load, save, audit } from "@/lib/store";
+import { load, transact, audit } from "@/lib/store";
 import { gleifLookup, scoreLead } from "@/lib/agents/leads";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const s = load();
-  const l = s.leads.find((x) => x.id === id);
-  if (!l) return NextResponse.json({ error: "not found" }, { status: 404 });
-  l.verification = await gleifLookup(l.companyName.replace(/\(SAMPLE\)/i, "").trim(), l.country);
-  if (l.verification.found && l.verification.legalName) { l.legalName = l.verification.legalName; if (l.status === "new") l.status = "verified"; }
-  Object.assign(l, scoreLead(l, s.settings));
-  audit(s, "Lead finder", "lead.verified", `${l.id} ${l.verification.found ? "LEI " + l.verification.lei : l.verification.note}`);
-  save(s);
-  return NextResponse.json({ found: l.verification.found, note: l.verification.note });
+  const l0 = load().leads.find((x) => x.id === id);
+  if (!l0) return NextResponse.json({ error: "not found" }, { status: 404 });
+  const v = await gleifLookup(l0.companyName.replace(/\(SAMPLE\)/i, "").trim(), l0.country);      // the slow part happens outside the transaction
+  transact((s) => {
+    const l = s.leads.find((x) => x.id === id); if (!l) return;
+    l.verification = v;
+    if (v.found && v.legalName) { l.legalName = v.legalName; if (l.status === "new") l.status = "verified"; }
+    Object.assign(l, scoreLead(l, s.settings));
+    audit(s, "Lead finder", "lead.verified", `${l.id} ${v.found ? "LEI " + v.lei : v.note}`);
+  });
+  return NextResponse.json({ found: v.found, note: v.note });
 }

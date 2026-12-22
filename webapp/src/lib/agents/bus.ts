@@ -18,7 +18,7 @@ export const HANDLERS: Handler[] = [
     const d = e.data as any;
     if (e.type === "inquiry.received") { const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (!inq) return; const b = onInquiry(s, inq); if (b.intent.level !== "hot" || b.hotNoticedOn === s.today) return []; b.hotNoticedOn = s.today; return [`Hot buyer ${b.code ?? ""}: ${b.name} (intent ${b.intent.score}). Reply soon.`.replace("  ", " ")]; }   // one hot-buyer notice per buyer per day
     if (e.type === "quote.proposed") { onQuote(s, d.inquiryId, e.t); return; }
-    onDecision(s, { type: d.actionType, decision: d.decision, inquiryId: d.inquiryId, orderId: d.orderId, kind: d.kind }, e.t); } },
+    onDecision(s, { type: d.actionType, decision: d.decision, inquiryId: d.inquiryId, buyerId: d.buyerId, orderId: d.orderId, kind: d.kind }, e.t); } },
   { agent: "Logistics", on: ["freight.rate_added"], run: (s, e, emit) => {
     s.shipmentDecisions ??= {}; const notes: string[] = [];
     for (const sh of s.shipments) {

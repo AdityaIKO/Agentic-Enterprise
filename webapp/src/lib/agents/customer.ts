@@ -98,9 +98,9 @@ export function onQuote(s: Store, inquiryId: string, t: string) {
   b.counts.quotes++; if (!["won", "repeat"].includes(b.stage)) b.stage = "quoted"; note(b, t, "quote", "quote reply proposed to the owner", inquiryId); return b;
 }
 
-export function onDecision(s: Store, args: { type: string; decision: "approved" | "rejected"; inquiryId?: string; orderId?: string; kind?: string }, t: string) {
-  const inq = args.inquiryId ? s.inquiries.find((i) => i.id === args.inquiryId) : undefined; if (!inq) return null;
-  const b = buyers(s)[buyerKey(inq).id]; if (!b) return null;
+export function onDecision(s: Store, args: { type: string; decision: "approved" | "rejected"; inquiryId?: string; buyerId?: string; orderId?: string; kind?: string }, t: string) {
+  const inq = args.inquiryId ? s.inquiries.find((i) => i.id === args.inquiryId) : undefined;
+  const b = (args.buyerId ? buyers(s)[args.buyerId] : undefined) ?? (inq ? buyers(s)[buyerKey(inq).id] : undefined); if (!b) return null;   // a follow-up may have no inquiry: the buyer id is enough
   if (args.type === "follow_up") { (b.followups ??= []).push({ t: s.today, kind: args.kind ?? "follow_up", decision: args.decision, inquiryId: args.inquiryId }); note(b, t, "follow-up", `follow-up (${args.kind ?? ""}) ${args.decision} by the owner`, args.inquiryId); }
   if (args.type === "send_quote") note(b, t, "quote-decision", `owner ${args.decision} the quote reply`, args.inquiryId);
   if (args.type === "create_order") {

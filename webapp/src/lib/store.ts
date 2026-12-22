@@ -15,8 +15,14 @@ export const dataFile = () => FILE;
 // Each copy has its own cache, so load() re-reads the file when another copy (or process) has rewritten it since this copy last read or wrote it.
 const stamp = () => { try { const st = fs.statSync(FILE); return `${st.mtimeMs}:${st.size}`; } catch { return ""; } };
 
+/** The business date: the server's local calendar day (Jakarta unless APP_TZ says otherwise). It is set on every load, so follow-ups, overdue
+ *  invoices and stale freight move with the calendar. APP_TODAY pins it for demos and tests. */
+export const localDay = (d: Date | string) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+export const businessDate = () => process.env.APP_TODAY || localDay(new Date());
+const dated = (s: Store): Store => { s.today = businessDate(); return s; };
+
 export function load(): Store {
-  if (cache && (cacheStamp === "" || stamp() === cacheStamp)) return cache;
+  if (cache && (cacheStamp === "" || stamp() === cacheStamp)) return dated(cache);
   try {
     const st = stamp(); cache = JSON.parse(fs.readFileSync(FILE, "utf8")) as Store; cacheStamp = st;
     if (cache.version !== STORE_VERSION) throw new Error("old data format");
@@ -25,7 +31,7 @@ export function load(): Store {
     cache = seedStore();
     save(cache, { force: true });
   }
-  return cache!;
+  return dated(cache!);
 }
 
 /** Optimistic locking: every save carries the revision it was loaded at. If another process wrote the file in between, the save is refused
@@ -49,7 +55,7 @@ export function save(s: Store, opts: { force?: boolean } = {}) {
 }
 
 /** A fresh copy read from disk that leaves the in-memory copy alone, for readers that only watch (the Office live feed). Falls back to the in-memory copy when there is no file. */
-export function peek(): Store { try { return JSON.parse(fs.readFileSync(FILE, "utf8")) as Store; } catch { return load(); } }
+export function peek(): Store { try { return dated(JSON.parse(fs.readFileSync(FILE, "utf8")) as Store); } catch { return load(); } }
 /** Cheap "did the data change?" check: changes whenever the file is rewritten. */
 export function fileStamp(): string { try { const st = fs.statSync(FILE); return `${st.mtimeMs}:${st.size}`; } catch { return `mem:${cache?.rev ?? 0}`; } }
 
