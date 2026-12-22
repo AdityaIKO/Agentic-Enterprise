@@ -9,6 +9,7 @@ import { usd } from "@/lib/format";
 import { trackText } from "@/lib/agents/vessel";
 import { MARK } from "@/lib/agents/blcheck";
 import { TrackForm, BlForm } from "@/components/Vessel";
+import { BookingForm } from "@/components/Sales";
 
 export const dynamic = "force-dynamic";
 
@@ -74,7 +75,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           <p className="mute">{risk.decision.freight}</p>
           {risk.missingDocs.length > 0 && <p className="mute">Not yet confirmed: {risk.missingDocs.join("; ")}</p>}
         </>
-      ) : <p className="mute">No booking yet. Once the supplier confirms and the cargo has a ready date, book the vessel with closing at least 3 days after it.</p>}
+      ) : <p className="mute">No booking yet. Once the supplier confirms and the cargo has a ready date, book the vessel with closing at least 3 days after it, and enter it here.</p>}
+      <BookingForm orderId={o.id} sh={sh ? { carrier: sh.carrier, vessel: sh.vessel, closing: sh.closing, etd: sh.etd, eta: sh.eta, status: sh.status } : undefined} docs={docs.map((d) => ({ name: d.name, done: !!sh?.docsDone.some((x) => d.name.toLowerCase().includes(x.toLowerCase().split(" ")[0])) }))} />
 
       <h3>Documents agent: B/L check</h3>
       {sh ? (
@@ -99,8 +101,8 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       ) : <p className="mute">No booking yet.</p>}
 
       <h3>Invoices</h3>
-      <table><thead><tr><th>Invoice</th><th>Type</th><th className="num">Amount</th><th>Due</th><th>Paid</th></tr></thead>
-        <tbody>{inv.map((i) => <tr key={i.id}><td>{i.id}</td><td>{i.kind}</td><td className="num">{usd(i.amountUsd)}</td><td>{i.due}</td><td>{i.paid ? "yes" : "no"}</td></tr>)}</tbody></table>
+      <table><thead><tr><th>Invoice</th><th>Type</th><th className="num">Amount</th><th>Due</th><th>Paid</th><th></th></tr></thead>
+        <tbody>{inv.map((i) => <tr key={i.id}><td>{i.id}</td><td>{i.kind}</td><td className="num">{usd(i.amountUsd)}</td><td>{i.due}</td><td>{i.paid ? "yes" : "no"}</td><td>{i.paid ? <ActionButton url="/api/finance/paid" body={{ invoiceId: i.id, undo: true }} label="Undo" alt /> : <ActionButton url="/api/finance/paid" body={{ invoiceId: i.id }} label="Paid" />}</td></tr>)}</tbody></table>
     </div>
   );
 }

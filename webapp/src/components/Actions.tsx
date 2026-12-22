@@ -182,13 +182,13 @@ const SAMPLE_LEADS = `Company,Country,Website,Contact,Title,Email,Notes
 Example Shisha Wholesale Ltd,United Arab Emirates,example-shisha.test,Sam Buyer,Purchasing Manager,sam@example-shisha.test,Importer of hookah charcoal by the container
 Example Grill Import BV,Netherlands,,,Owner,info@example-grill.test,BBQ charcoal importer and distributor`;
 
-export function LeadTools({ discoverReady }: { discoverReady: boolean }) {
+export function LeadTools() {
   const [text, setText] = useState("");
   const [msg, setMsg] = useState("");
   const r = useRouter();
   return (
     <div>
-      <h3>1. Import leads</h3>
+      <h3>Import leads</h3>
       <p className="mute">Paste rows exported from LinkedIn Sales Navigator, a trade-data service (importer lists), a B2B marketplace, or your own sheet. Columns are detected by header (Company, Country, Website, Contact, Title, Email, LinkedIn, Notes). Duplicates are skipped by website or name.</p>
       <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Company,Country,Website,Contact,Title,Email,Notes" style={{ minHeight: 90 }} />
       <div className="row">
@@ -196,12 +196,6 @@ export function LeadTools({ discoverReady }: { discoverReady: boolean }) {
         <button className="btn alt" onClick={() => setText(SAMPLE_LEADS)}>Use sample rows</button>
         <span className="ok">{msg}</span>
       </div>
-      <h3>2. Discover new importers on the web</h3>
-      {discoverReady ? (
-        <div className="row"><ActionButton url="/api/leads/discover" body={{}} label="Search priority markets" onDone={(j) => setMsg(`${j.added} new leads from ${j.queries} searches${j.errors?.length ? " (errors: " + j.errors.join("; ") + ")" : ""}`)} /></div>
-      ) : (
-        <p className="warn">Web discovery is off: set <code>BRAVE_SEARCH_API_KEY</code> on the server. It runs searches such as "charcoal importer Turkey" and "site:linkedin.com/company hookah distributor Germany" through a search API, turns the results into leads, and scores them. It never scrapes LinkedIn pages.</p>
-      )}
       <div className="row"><ActionButton url="/api/leads/rescore" label="Re-score all leads" alt /></div>
     </div>
   );

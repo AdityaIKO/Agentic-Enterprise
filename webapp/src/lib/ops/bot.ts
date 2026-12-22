@@ -24,7 +24,11 @@ import { urgencyOf } from "../leads/interest";
 import { checkReliability } from "./runtime";
 import { storeRates, ratesFor, RATE_HELP } from "./rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
-import type { Proposal, Store } from "../types";
+import type { Lead, Proposal, Store } from "../types";
+import { canProspect, mailLink, prospect, prospectingNow, type RunReport } from "../sales/run";
+import { moneyText } from "../sales/money";
+import { markPaid } from "../sales/progress";
+import { MARKETS, mailNote } from "../sales/markets";
 import { scorecards } from "../agents/goals";
 import { weeklyReport, saveReport } from "../platform/report";
 import { weekOf } from "../platform/history";
@@ -81,6 +85,11 @@ export function alertText(f: Finding, d?: Diagnosis, p?: Proposal): string {
     fix ? `Proposed repair: ${fix.title}. The approval card follows; nothing runs until you approve.` : f.suggest ? `Suggested: ${f.suggest}` : ""].filter(Boolean).join("\n");
 }
 export const verifiedText = (v: Verified) => { const fix = FIXES.find((x) => x.id === v.fixId); return v.ok ? `Fixed · Division 7\n${fix?.title ?? v.fixId} worked: the check is clear now.` : `Not fixed · Division 7\n${fix?.title ?? v.fixId} did not clear it: ${v.title}. It needs you or a developer; /health shows the details.`; };
+export function findText(s: Store, r: RunReport): string {
+  const kept = r.runs.flatMap((x) => x.kept).map((id) => s.leads.find((l) => l.id === id)).filter((l): l is Lead => !!l).sort((a, b) => b.score - a.score), no = r.runs.flatMap((x) => x.rejected);
+  return [r.error ? `The search stopped early: ${r.error}` : `Search done in ${[...new Set(r.runs.map((x) => x.arm.market))].join(" and ") || "no market"}: ${kept.length} new possible buyer(s).`, ...kept.slice(0, 8).map((l) => `${l.score} · ${l.companyName} (${l.type})${l.website ? ` ${l.website}` : ""}`),
+    no.length ? `Refused ${no.length}: ${no.slice(0, 4).map((x) => `${x.name} (${x.why})`).join("; ")}` : "", r.drafts ? `${r.drafts} message(s) wait for your approval; the cards follow.` : ""].filter(Boolean).join("\n");
+}
 export function ordersText(s: Store): string {
   const open = s.orders.filter((o) => o.status !== "closed");
   if (!open.length) return "No open orders.";
@@ -115,7 +124,7 @@ export function vesselsText(s: Store, now = Date.now()): string {
   const feed = !aisKey() ? "AIS feed off (no AISSTREAM_API_KEY)." : a.state === "connected" ? `AIS feed connected, ${a.messages} message(s) since ${a.since?.slice(11, 16) ?? "start"} UTC.` : `AIS feed ${a.state}${a.error ? `: ${a.error}` : ""}.`;
   return [feed, "", ...vs.map((v) => trackText(s, v, now))].join("\n\n");
 }
-export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "/report: the weekly system report now (it also comes by itself on Friday evening)", "/track SO-2402 MV Baltic Star 563012345 BL-123: follow the vessel on AIS once the B/L is out", "Any ship, no order needed: /track MSC AMEERA III, paste its MMSI or IMO, or paste a B/L (even an old one)", "/vessels: where the tracked vessels are; /untrack SO-2402 or /untrack 563012345 to stop", "/bl SO-2402: check the forwarder's B/L draft (paste it after)", "",
+export const HELP = ["Bot Operasi", "/today: this morning's briefing", "/approvals: proposals waiting for you, with Approve and Reject", "/money: what earns the most now", "/find, /find Turkey: look for new buyers now", "/paid INV-...: the money of an invoice is in", "/orders, /order SO-...: open orders and one order in detail", "/cash: money to collect and the supplier payment gap", "/suppliers: capacity, lead time, on-time rate", "/rate: store forwarder rates (one lane per line)", "/rates Hamburg: freight estimate and latest quotes for a port", "/health: system check and which model does which job", "/mute 3: quiet for 3 hours (critical alerts still come); /mute 0 to undo", "/model on: end a model pause you approved", "/rules: rules learned from your feedback, to confirm or dismiss", "/goals: each agent's goal and whether it is on track", "/report: the weekly system report now (it also comes by itself on Friday evening)", "/track SO-2402 MV Baltic Star 563012345 BL-123: follow the vessel on AIS once the B/L is out", "Any ship, no order needed: /track MSC AMEERA III, paste its MMSI or IMO, or paste a B/L (even an old one)", "/vessels: where the tracked vessels are; /untrack SO-2402 or /untrack 563012345 to stop", "/bl SO-2402: check the forwarder's B/L draft (paste it after)", "",
   "Reject asks why; the agent learns from it and, where it makes sense, tries once more. Edit lets you send your own version and approves it.", "",
   "System problems come with a diagnosis and, where one exists, a repair card. A repair runs only when you approve it; a minute later you hear whether it worked.", "", `By itself: briefing at ${BRIEF_AT}, day report at ${REPORT_AT}, an approval card for each new proposal, and system alerts.`];
 
@@ -130,10 +139,16 @@ export function createOpsBot(api: Api) {
     if (!p) return send(chat, "That proposal is gone.");
     if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
     if (d === "approved" && p.large && !second) { confirm.add(id); return send(chat, `${p.title}\n\nLarge order. Did you check the buyer's credit, the supplier's capacity and the down payment?`, kb([[{ text: "Yes, approve", callback_data: `ap2:${id}` }, { text: "Not yet", callback_data: `no:${id}` }]])); }
-    try { transact((s) => decide(s, id, d, "owner (Bot Operasi)", { confirmLarge: second })); confirm.delete(id); return send(chat, `${d === "approved" ? "Approved" : "Rejected"}: ${p.title}${d === "approved" && p.action.type === "system_fix" ? "\nRepair started. Division 7 checks again in about a minute and tells you whether it worked." : d === "approved" && /send|publish|follow|reminder/.test(p.action.type) ? "\nNothing was sent: you send it yourself, as on the Today page." : ""}`); }
+    try { transact((s) => decide(s, id, d, "owner (Bot Operasi)", { confirmLarge: second })); confirm.delete(id); return send(chat, `${d === "approved" ? "Approved" : "Rejected"}: ${p.title}${d === "approved" && p.action.type === "system_fix" ? "\nRepair started. Division 7 checks again in about a minute and tells you whether it worked." : d === "approved" && /send|publish|follow|reminder/.test(p.action.type) ? "\nNothing was sent: you send it yourself, as on the Today page." : ""}`).then((x) => (d === "approved" ? sendHelp(chat, id) : undefined) ?? x); }
     catch (e) { return send(chat, `Could not record it: ${(e as Error).message}`); }
   }
 
+  /** After an approved outreach message: the text on its own, easy to copy, with a button that opens it in Gmail where a business e-mail is acceptable. */
+  function sendHelp(chat: number, id: string) {
+    const s = load(), p = s.proposals.find((x) => x.id === id); if (p?.status !== "approved" || p.action.type !== "send_outreach" || !p.detail) return;
+    const l = s.leads.find((x) => x.id === (p.action.data as { leadId?: string }).leadId); if (!l) return; const url = mailLink(l, p.detail, 1900);
+    return send(chat, `${p.detail.replace(/^Subject:.*\n+/, "")}\n\n${"-".repeat(12)}\n${url ? `To ${l.email}.${url.includes("&body=") ? "" : " The button fills in address and subject; paste the text above."}` : `${mailNote(l.country)} ${l.website ?? l.linkedinUrl ?? ""}`}`, url ? kb([[{ text: "Open in Gmail", url } as unknown as Btn]]) : undefined);
+  }
   function askWhy(chat: number, id: string) {
     const p = load().proposals.find((x) => x.id === id); if (!p) return send(chat, "That proposal is gone."); if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
     const b = REJECT_CODES.map((c) => ({ text: c.label, callback_data: `rc:${c.id}:${id}` }));
@@ -153,7 +168,7 @@ export function createOpsBot(api: Api) {
     editing = undefined;
     const p = load().proposals.find((x) => x.id === id); if (!p) return send(chat, "That proposal is gone."); if (p.status !== "pending") return send(chat, `${p.id} was already ${p.status}.`);
     try { transact((s) => decide(s, id, "approved", "owner (Bot Operasi)", { editedText: text })); } catch (e) { return send(chat, `Could not record it: ${(e as Error).message}`); }
-    return send(chat, `Approved your version: ${p.title}\nYour changes are noted for the ${p.agent}. Nothing was sent: you send it yourself.`);
+    return send(chat, `Approved your version: ${p.title}\nYour changes are noted for the ${p.agent}. Nothing was sent: you send it yourself.`).then((x) => sendHelp(chat, id) ?? x);
   }
   async function rulesText(chat: number) {
     const c = candidateRules(load()); if (!c.length) return send(chat, "No new rules. A rule is suggested when the same reason or the same edit shows up twice.");
@@ -236,6 +251,18 @@ export function createOpsBot(api: Api) {
       const c = scorecards(s, BRIEFS), mark = { ok: "on goal", watch: "watch", off: "OFF GOAL", no_data: "not enough data" } as const;
       return send(chat, ["Agent goals (details on the Agent goals and feedback page):", ...c.map((x) => `${mark[x.status]}: ${x.agent}. ${x.goal.goal}${x.status === "off" || x.status === "watch" ? `\n   ${x.scores.filter((m) => m.status === "off" || m.status === "watch").map((m) => `${m.label} ${m.shown}, target ${m.target}`).join("; ")}` : ""}`)].join("\n"));
     }
+    if (cmd === "/money") return send(chat, moneyText(s));
+    if (cmd === "/paid") {
+      if (!arg) { const u = receivables(s); return send(chat, u.length ? `Which invoice? For example /paid ${u[0].invoice.id}\n${u.slice(0, 10).map((r) => `${r.invoice.id}: ${usd(r.invoice.amountUsd)}, ${r.order?.buyer ?? "?"}, due ${r.invoice.due}`).join("\n")}` : "No unpaid invoices."); }
+      try { return send(chat, transact((x) => markPaid(x, arg, "owner (Bot Operasi)"))); } catch (e) { return send(chat, (e as Error).message); }
+    }
+    if (cmd === "/find") {                                    // look for buyers now; /find Turkey looks there
+      if (!canProspect()) return send(chat, "Finding buyers needs your plan: AI_PROVIDER=plan in webapp/.env, then npm run doctor.");
+      if (prospectingNow()) return send(chat, "A search is already running.");
+      const m = arg ? MARKETS.find((x) => x.name.toLowerCase().startsWith(arg.toLowerCase())) : undefined; if (arg && !m) return send(chat, `I do not know that market. Choose one of: ${MARKETS.map((x) => x.name).join(", ")}.`);
+      void prospect("owner (Bot Operasi)", {}, { markets: m ? [m.name] : undefined }).then((r) => send(chat, findText(load(), r))).catch((e) => send(chat, `The search stopped: ${(e as Error).message}`)).catch(() => undefined);
+      return send(chat, `Looking for buyers${m ? ` in ${m.name}` : ""}. It takes one to four minutes; I write when it is done.`);
+    }
     if (cmd === "/orders") return send(chat, ordersText(s));
     if (cmd === "/order") return send(chat, orderText(s, arg));
     if (cmd === "/cash") return send(chat, cashText(s));
@@ -291,7 +318,7 @@ export function createOpsBot(api: Api) {
       const rep = await weeklyReport(load(), { now }); transact((x) => saveReport(x, rep));
       await send(chat, `Weekly system report\n\n${rep.text}\n\nAlso on the Evaluation page.`).catch(() => undefined);
     }
-    const seen = new Set(slot(load()).notified ?? []), fresh2 = load().proposals.filter((p) => p.status === "pending" && !seen.has(p.id)).reverse();
+    const seen = new Set(slot(load()).notified ?? []), night = c.minutes < 7 * 60 || c.minutes >= 21 * 60, fresh2 = load().proposals.filter((p) => p.status === "pending" && !seen.has(p.id) && !(night && p.action.type === "send_outreach")).reverse();   // the nightly search works while he sleeps: its cards wait for the morning
     if (!fresh2.length) return;
     transact((x) => { const all = [...(slot(x).notified ?? []), ...fresh2.map((p) => p.id)]; x.settings.opsBot = { ...slot(x), notified: all.slice(-300) }; });
     for (const p of fresh2.slice(0, 5)) { const card = approvalCard(p); await send(chat, card.text, card.markup).catch(() => undefined); }

@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
 import { load } from "@/lib/store";
 import { ActionButton, ProposalCard, LeadStatusForm } from "@/components/Actions";
+import { SendHelp } from "@/components/Prospecting";
+import { mailLink } from "@/lib/sales/run";
+import { mailNote } from "@/lib/sales/markets";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +14,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   if (!l) notFound();
   const props = s.proposals.filter((p) => p.status === "pending" && (p.action.data as any)?.leadId === id);
   const next = (l.outreach.length + 1) as 1 | 2 | 3;
+  const last = s.proposals.filter((p) => p.status === "approved" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === id && p.detail).sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""))[0];
   return (
     <div>
       <h2>{l.companyName}</h2>
@@ -22,7 +26,9 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         <tr><th>Contact</th><td>{l.contactName ?? "-"} {l.contactTitle ? `(${l.contactTitle})` : ""}</td><th>Email</th><td>{l.email ?? "-"}</td></tr>
         <tr><th>Legal entity</th><td colSpan={3}>{l.verification ? (l.verification.found ? `${l.verification.legalName} | LEI ${l.verification.lei} | ${l.verification.country} | ${l.verification.entityStatus} | name match ${l.verification.matchPct}% | checked ${l.verification.checkedAt.slice(0, 10)}` : `Not verified: ${l.verification.note}`) : "Not checked yet"}</td></tr>
         <tr><th>Website scan</th><td colSpan={3}>{l.scan ? (l.scan.ok ? `${l.scan.title ?? ""}. Terms found: ${l.scan.terms.join(", ") || "none"}. Emails: ${l.scan.emails.join(", ") || "none"}` : `Scan failed: ${l.scan.note}`) : "Not scanned yet"}</td></tr>
+        {l.prospect && <tr><th>Found by</th><td colSpan={3}>{l.prospect.evidence} <a href={l.prospect.evidenceUrl} target="_blank" rel="noreferrer">Source</a> ({l.prospect.seen === "confirmed" ? "their own pages confirm it" : l.prospect.seen === "not reachable" ? "the page could not be opened for a check" : "not confirmed by the page: look yourself"}){l.prospect.reviewer ? `. Reviewer: ${l.prospect.reviewer}` : ""}</td></tr>}
       </tbody></table>
+      {last && <div className="card"><b>{last.title}: approved, for you to send</b> <span className="mute">{mailNote(l.country)}</span><pre>{last.detail}</pre><SendHelp text={last.detail!} gmail={mailLink(l, last.detail!)} /></div>}
 
       <h3>Why this score</h3>
       <ul className="tight">{l.reasons.map((r, i) => <li key={i}>{r}</li>)}{l.flags.map((f, i) => <li key={"f" + i} className="warn">Flag: {f}</li>)}</ul>

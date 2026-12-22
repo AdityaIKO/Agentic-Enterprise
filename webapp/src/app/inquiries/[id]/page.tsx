@@ -1,15 +1,12 @@
 import { notFound } from "next/navigation";
 import { load } from "@/lib/store";
-import { quote } from "@/lib/agents/quote";
+import { priceFor, quoteText } from "@/lib/sales/steps";
 import { CATEGORY_LABEL } from "@/lib/agents/rfq";
-import { polish } from "@/lib/llm";
 import { ActionButton, ProposalCard, NegotiationBox } from "@/components/Actions";
 import { usd } from "@/lib/format";
 import { ClarifyBox } from "@/components/Clarify";
 
 export const dynamic = "force-dynamic";
-
-const DEFAULT_GRADE = { coconut: "coco-premium", "bbq-coconut": "bbq-coco-premium", sawdust: "saw-bc", hardwood: "hard-tamarind" } as const;
 
 export default async function Inquiry({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,26 +14,9 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
   const inq = s.inquiries.find((i) => i.id === id);
   if (!inq) notFound();
   const p = inq.parsed;
-  const prod = s.products.find((x) => x.id === (p.productId ?? (p.category ? DEFAULT_GRADE[p.category] : "")));
-  const ready = prod && p.qtyT && p.container && p.country && !inq.clarify?.needed;
-  const withInner = /inner|1\s*kg (box|retail)/i.test(inq.raw);
-  const q = ready ? quote({ product: prod!, qtyT: p.qtyT!, container: p.container!, incoterm: p.incoterm ?? "FOB", country: p.country!, targetPriceUsdT: p.targetPriceUsdT, withInner }, s.settings) : null;
-  const grades = p.category ? s.products.filter((x) => x.category === p.category) : [];
-
-  let reply = "";
-  if (ready && q && prod) {
-    const price = q.verdict === "accept" ? p.targetPriceUsdT! : q.verdict === "counter" && q.counterUsdT ? q.counterUsdT : q.listFobUsdT;
-    reply = [
-      `Dear ${p.buyerName ?? "Sir/Madam"},`, "",
-      `Thank you for your inquiry. We can supply ${prod.name}, ${p.qtyT} MT (${p.container} container), FOB Central Java.`,
-      `Price: USD ${price} per MT FOB Central Java (freight to ${p.destination ?? p.country} not included). Packing: ${prod.packing}. Spec: ${prod.spec}.`,
-      "Production takes about 10 days for a 20ft and 14 days for a 40ft container, plus 3-6 days for packing. Batches are lab-verified before shipment.",
-      "Payment terms: a down payment is normally required to start production; please tell us your preference.",
-      p.missing.length ? `\nTo finalise the quote, could you confirm: ${p.missing.join(", ")}?` : "", "",
-      "Best regards,", "PT. Kraka Coal Indonesia",
-    ].join("\n");
-    reply = (await polish("Polish this reply to a buyer.", reply)).text;
-  }
+  const x = priceFor(s, inq), prod = x?.product ?? s.products.find((y) => y.id === p.productId), q = x?.q ?? null, withInner = !!x?.withInner;
+  const grades = p.category ? s.products.filter((y) => y.category === p.category) : [];
+  const reply = x ? quoteText(inq, x) : "";
   const props = s.proposals.filter((x) => x.status === "pending" && ((x.action.data as any)?.inquiryId === id));
   return (
     <div>
@@ -80,8 +60,8 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
               <tr><td>Supplier price (stored)</td><td className="num">USD {q.supplierPriceUsdT}/t</td></tr>
               <tr><td>Your markup at list price</td><td className="num"><b>{q.markupPct}%</b> (USD {q.grossMarginPerT}/t)</td></tr>
               <tr><td>Negotiation floor (max discount {s.settings.maxDiscountPct}% or min markup {s.settings.minMarkupPct}%, whichever is higher)</td><td className="num">USD {q.floorFobUsdT}/t ({q.floorMarkupPct}% markup)</td></tr>
-              <tr><th>Offer to buyer (FOB Central Java)</th><th className="num">USD {q.listFobUsdT}/t</th></tr>
-              <tr><td>Expected gross margin on {p.qtyT} t</td><td className="num">{usd(q.grossMarginUsd)}</td></tr>
+              <tr><th>Offer to buyer (FOB Central Java)</th><th className="num">USD {x!.price}/t</th></tr>
+              <tr><td>Your margin at the offer price, on {p.qtyT} t</td><td className="num">{usd((x!.price - q.supplierPriceUsdT) * p.qtyT!)}</td></tr>
               {q.targetMarkupPct !== null && <tr><td>Buyer's target {p.targetPriceUsdT}: markup at that price</td><td className="num">{q.targetMarkupPct}%</td></tr>}
             </tbody>
           </table>
@@ -91,11 +71,12 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
           <h3>Negotiation agent (capped concessions)</h3>
           <NegotiationBox productId={prod.id} listFob={q.listFobUsdT} floor={q.floorFobUsdT} withInner={withInner} />
 
-          <h3>Draft reply</h3>
+          <h3>Reply with this price</h3>
           <pre>{reply}</pre>
+          <p className="mute">The proposal is written in the buyer&apos;s language when a model is connected, with exactly these figures, and shown to you with its English meaning.</p>
           <div className="row">
-            <ActionButton url={`/api/inquiries/${id}/quote`} body={{ reply, productId: prod.id, priceUsdT: q.verdict === "accept" && p.targetPriceUsdT ? p.targetPriceUsdT : q.listFobUsdT, withInner }} label="Propose sending this reply to the buyer (you approve first)" />
-            <ActionButton url={`/api/inquiries/${id}/order`} body={{ productId: prod.id, priceUsdT: q.verdict === "accept" && p.targetPriceUsdT ? p.targetPriceUsdT : q.listFobUsdT }} label="Buyer agreed: propose creating the order" />
+            <ActionButton url={`/api/inquiries/${id}/quote`} label={`Prepare the quote at USD ${x!.price}/t for your approval`} />
+            <ActionButton url={`/api/inquiries/${id}/order`} body={{ productId: prod.id, priceUsdT: x!.price }} label="Buyer agreed: propose creating the order" />
           </div>
         </>
       )}

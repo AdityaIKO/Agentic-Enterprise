@@ -1,20 +1,30 @@
 /** In-process timer for the daily routines. One per server process (guarded, so dev hot reload does not start a second one). Needs a long-running Node server:
  *  on serverless hosts there is no process to keep a timer in. Writes go through transact(); a failing routine is logged and never blocks the others. */
 import { load, transact, audit } from "./store";
-import { dueRoutines, routineConfig, runRoutine, runSafely, ROUTINE_IDS, type RoutineId, type RoutineResult } from "./routines";
+import { aiConfig } from "./ai/gateway";
+import { dueRoutines, routineConfig, runRoutine, runSafely, ROUTINE_IDS, FOLLOWUP_BATCH, type RoutineId, type RoutineResult } from "./routines";
 
 interface State { timer?: ReturnType<typeof setInterval>; demo?: ReturnType<typeof setTimeout>[]; demoUntil?: number; started?: number }
 const g = globalThis as unknown as { __routineScheduler?: State };
 const state = (): State => (g.__routineScheduler ??= {});
 export const TICK_MS = 30000, DEMO_STEP_MS = 9000;
 
-function runOne(id: RoutineId, o: { force?: boolean; demo?: boolean }): RoutineResult { return transact((s) => runRoutine(s, id, o)); }
+function runOne(id: RoutineId, o: Parameters<typeof runRoutine>[2] = {}): RoutineResult { return transact((s) => runRoutine(s, id, o)); }
 function report(rows: ReturnType<typeof runSafely<RoutineResult>>) {
   for (const r of rows) if (!r.ok) { try { transact((s) => audit(s, "system", "routine.failed", `${r.id}: ${r.error}`)); } catch { /* the log itself failed: nothing more to do */ } }
   return rows;
 }
 /** One scheduler pass: run whatever is due right now. */
-export function tick() { const s = load(); return report(runSafely(dueRoutines(routineConfig(s), s.routineRuns, Date.now(), new Date().getTimezoneOffset()), (id) => runOne(id, {}))); }
+export function tick() {
+  const s = load(), due = dueRoutines(routineConfig(s), s.routineRuns, Date.now(), new Date().getTimezoneOffset());
+  if (due.includes("followup") && aiConfig()) { due.splice(due.indexOf("followup"), 1); void followUps(); }   // with a model: the drafts are written first, in each buyer's language
+  return report(runSafely(due, (id) => runOne(id)));
+}
+let writing = false;
+async function followUps() {
+  if (writing) return; writing = true;
+  try { const texts = await import("./sales/autopilot").then((m) => m.followUpTexts(FOLLOWUP_BATCH)).catch(() => ({})); report(runSafely(["followup"], (id) => runOne(id, { texts }))); } finally { writing = false; }
+}
 /** Owner pressed "Run routines now": all four, regardless of the clock. */
 export function runAllNow() { return report(runSafely(ROUTINE_IDS, (id) => runOne(id, { force: true }))); }
 /** Compressed demo clock: one marked demo run of each routine, a few seconds apart, about half a minute in total. Only one demo at a time. */
@@ -29,6 +39,8 @@ export function startScheduler() {
   const st = state(); if (st.timer) return false;
   const both = () => { try { tick(); } catch { /* next tick tries again */ } void import("./content/day").then((m) => m.contentTick()).catch(() => { /* next tick tries again */ });
     void import("./ops/bot").then((m) => m.opsTick()).catch(() => { /* next tick tries again */ });
+    void import("./sales/run").then((m) => m.salesTick()).catch((e) => { try { transact((s) => audit(s, "Buyer researcher", "prospects.failed", String(e instanceof Error ? e.message : e).slice(0, 200))); } catch { /* the log itself failed */ } });   // once a day: new buyers and due outreach
+    void import("./sales/autopilot").then((m) => m.autopilotTick()).catch(() => { /* next pass tries again */ });   // prepares the next step of every deal, for approval
     void import("./site/tick").then((m) => m.siteTick()).catch(() => { /* next tick tries again */ }); };   // krakacoal.com: leads, blog (every 30 min, only when SITE_* is set)   // Division 7 checks (every 10 min) and Bot Operasi
   st.started = Date.now(); st.timer = setInterval(both, TICK_MS); st.timer.unref?.();
   const first = setTimeout(both, 3000); first.unref?.();

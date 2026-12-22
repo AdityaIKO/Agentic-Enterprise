@@ -1,32 +1,13 @@
 import { NextResponse } from "next/server";
-import { load, save, uid, audit } from "@/lib/store";
-import { discoverConfigured, searchWeb, candidateFromResult, scoreLead, leadKey, QUERY_TEMPLATES } from "@/lib/agents/leads";
-import type { Lead } from "@/lib/types";
-import { syncLeads } from "@/lib/agents/registry";
+import { load } from "@/lib/store";
+import { canProspect, prospect } from "@/lib/sales/run";
+import { MARKETS } from "@/lib/sales/markets";
 
 export const dynamic = "force-dynamic";
-
+/** Looks for new buyers and waits for the result. The Leads page uses /api/sales, which works in the background; this route stays for scripts. */
 export async function POST(req: Request) {
-  if (!discoverConfigured()) return NextResponse.json({ error: "Discovery needs a web-search API key. Set BRAVE_SEARCH_API_KEY on the server (see README). Until then use Import (LinkedIn Sales Navigator / trade-data exports)." }, { status: 400 });
-  const { markets, maxQueries } = (await req.json().catch(() => ({}))) as { markets?: string[]; maxQueries?: number };
-  const s = load();
-  const targets = (markets && markets.length ? markets : s.settings.priorityMarkets).slice(0, 8);
-  const have = new Set(s.leads.map(leadKey));
-  let added = 0, queries = 0; const errors: string[] = [];
-  outer: for (const c of targets) for (const t of QUERY_TEMPLATES) {
-    if (queries >= (maxQueries ?? 12)) break outer;
-    queries++;
-    try {
-      for (const res of await searchWeb(t.replace("{c}", c))) {
-        const cand = candidateFromResult(res, c); if (!cand) continue;
-        const key = leadKey(cand as Lead); if (have.has(key)) continue; have.add(key);
-        const l: Lead = { id: uid("LD"), companyName: cand.companyName!, country: c, website: cand.website, linkedinUrl: cand.linkedinUrl, type: cand.type ?? "unknown", notes: cand.notes ?? "", source: "web search", status: "new", score: 0, tier: "C", reasons: [], flags: [], outreach: [], createdAt: new Date().toISOString() };
-        Object.assign(l, scoreLead(l, s.settings)); s.leads.push(l); added++;
-      }
-    } catch (e) { errors.push((e as Error).message); if (errors.length > 2) break outer; }
-  }
-  audit(s, "Lead finder", "leads.discovered", `${added} new leads from ${queries} searches in ${targets.join(", ")}`);
-  syncLeads(s);
-  save(s);
-  return NextResponse.json({ added, queries, errors });
+  if (!canProspect()) return NextResponse.json({ error: "Finding buyers needs your plan (AI_PROVIDER=plan in webapp/.env) or a search key (BRAVE_SEARCH_API_KEY). Until then use Import (LinkedIn Sales Navigator / trade-data exports)." }, { status: 400 });
+  const { markets } = (await req.json().catch(() => ({}))) as { markets?: string[] }, wanted = (markets?.length ? markets : load().settings.priorityMarkets).filter((x) => MARKETS.some((m) => m.name === x)).slice(0, 3);
+  const r = await prospect("owner", {}, { markets: wanted });
+  return NextResponse.json({ added: r.runs.reduce((a, x) => a + x.kept.length, 0), queries: r.runs.length, drafts: r.drafts, errors: r.error ? [r.error] : r.runs.flatMap((x) => (x.note ? [x.note] : [])) });
 }
