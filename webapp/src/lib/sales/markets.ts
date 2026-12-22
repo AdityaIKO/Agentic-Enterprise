@@ -28,3 +28,15 @@ export const ANGLES: Record<Category, string[]> = {
   sawdust: ["importers and wholesalers of pressed sawdust charcoal for restaurants", "restaurant and grill suppliers that distribute charcoal"],
   hardwood: ["importers and wholesalers of natural lump charcoal for restaurants", "BBQ brands and foodservice suppliers that distribute lump charcoal"],
 };
+
+/** What buyers and sellers of charcoal type into a search engine there. A good first query finds the trade; an English one finds Indonesian exporters. */
+const TYPED: Record<string, { language: string; shisha: string[]; grill: string[] }> = {
+  ar: { language: "Arabic", shisha: ["فحم شيشة جوز الهند جملة", "شركة استيراد فحم أراكيل", "موزع فحم معسل كوكو"], grill: ["فحم شواء جملة مطاعم", "مستورد فحم للمطاعم"] }, tr: { language: "Turkish", shisha: ["hindistan cevizi nargile kömürü toptan", "nargile kömürü ithalatçı firma", "nargile malzemeleri toptancı"], grill: ["mangal kömürü toptan ithalat", "restoran kömürü tedarikçi"] },
+  de: { language: "German", shisha: ["Kokos Shisha Kohle Großhandel", "Naturkohle Shisha Importeur", "Shisha Großhandel Kohle"], grill: ["Kokos Grillbriketts Großhandel", "Holzkohle Gastronomie Importeur"] }, nl: { language: "Dutch", shisha: ["kokos kooltjes waterpijp groothandel", "shisha groothandel kolen"], grill: ["kokosbriketten groothandel", "houtskool horeca importeur"] },
+  fr: { language: "French", shisha: ["charbon chicha coco grossiste", "importateur charbon naturel chicha"], grill: ["charbon restaurant grossiste importateur", "briquettes coco barbecue grossiste"] }, es: { language: "Spanish", shisha: ["carbón de coco cachimba mayorista", "distribuidor carbón natural cachimba"], grill: ["carbón vegetal hostelería importador", "briquetas de coco barbacoa mayorista"] },
+  pt: { language: "Portuguese", shisha: ["carvão de coco narguile atacado", "importadora carvão narguile"], grill: ["carvão churrasco atacado importador"] }, pl: { language: "Polish", shisha: ["węgiel kokosowy do shishy hurtownia", "importer węgla do fajki wodnej"], grill: ["brykiet kokosowy hurt", "węgiel drzewny gastronomia importer"] },
+  ko: { language: "Korean", shisha: ["물담배 숯 도매"], grill: ["성형탄 수입 도매", "고깃집 숯 유통 수입", "참숯 비장탄 수입업체"] }, ja: { language: "Japanese", shisha: ["シーシャ 炭 卸"], grill: ["オガ炭 輸入 卸", "業務用 木炭 輸入商社"] },
+};
+const SPOKEN: Record<string, string> = { Lebanon: "ar", "United Arab Emirates": "ar", Qatar: "ar", Netherlands: "nl", Poland: "pl" };   // messages go out in English there, but the trade searches in its own language
+/** The language to search in and phrases to start from, or null where English is the trade's language. */
+export function searchHints(market: string, category: Category): { language: string; phrases: string[] } | null { const t = TYPED[SPOKEN[market] ?? marketOf(market)?.lang ?? "en"]; return t ? { language: t.language, phrases: category === "coconut" ? t.shisha : t.grill } : null; }

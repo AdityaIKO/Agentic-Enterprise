@@ -163,7 +163,7 @@ What KCMAS does with it, and what it does not:
 ## Finding buyers by itself (`src/lib/sales/`)
 Every day at 04:30 (Leads page: time, number of searches and messages, on/off; or `/find`, `/find Turkey` in Bot Operasi):
 1. **Where**: the next market and product, by demand, your margin, what earlier runs there led to and where inquiries already come from. Each market and product rests ten days after a run.
-2. **Search**: the buyer researcher searches the web in English and the market's language and returns companies with the page that shows what they do.
+2. **Search**: the buyer researcher searches the web, mostly in the market's own language with the words the trade uses there, and returns companies with the page that shows what they do.
 3. **Refuse**: producers, Indonesian sellers, shops, marketplaces, the wrong country, companies without a source and those you already have. Every refusal is listed with its reason.
 4. **Check**: the company's own pages are opened (robots.txt respected) to confirm the claim and to find a published e-mail address; the legal entity is looked up in GLEIF.
 5. **Write**: for the best ones a first message in their language, from one fact about them and your catalogue. A second model reads it as the buyer would and sends it back once, or says the company is not worth writing to. Code refuses prices, invented numbers and unverified claims, and adds the sentence that lets them say no.

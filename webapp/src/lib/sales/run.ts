@@ -17,7 +17,7 @@ import { planOn } from "../ai/plan";
 import { nextArms, refuse, sales, settingsOf, toLead, publicUrl, type Candidate } from "./prospect";
 import { checkCandidate, type FetchFn } from "./verify";
 import { writeOutreach, type Outreach } from "./outreach";
-import { mailNote, marketOf } from "./markets";
+import { mailNote, marketOf, searchHints } from "./markets";
 import type { Arm, ProspectRun } from "./types";
 
 const FOUND = obj<{ companies: Candidate[] }>({ companies: arr(obj<Candidate>({ name: str(120), website: str(300), basedIn: str(120), type: oneOf("importer", "distributor", "wholesaler", "brand", "retailer", "producer", "unknown") as never, evidence: str(700), evidenceUrl: str(600), email: str(120), fit: oneOf("strong", "possible", "weak") as never }), 10) });
@@ -28,7 +28,7 @@ async function research(arm: Arm, known: string[]): Promise<{ value: { companies
   if (!planOn() && discoverConfigured()) {                                                             // the older way: a search key, titles and snippets only
     try { const r = await searchWeb(`${arm.angle} ${arm.market}`); return { value: { companies: r.map((x) => ({ x, c: candidateFromResult(x, arm.market) })).filter((y) => y.c).map(({ x, c }) => ({ name: c!.companyName!, website: c!.website ?? "", basedIn: "", type: c!.type ?? "unknown", evidence: x.snippet, evidenceUrl: x.url, email: "", fit: "possible" })) } }; } catch (e) { return { value: null, error: (e as Error).message }; }
   }
-  const system = ["Search the web and return real companies.", "Make four to six different searches, no more: in English and in the language of the market, with the words the trade uses there. Look at what each result says the company does, and prefer results that show several companies at once.",
+  const hints = searchHints(arm.market, arm.category), system = ["Search the web and return real companies.", `Make five to eight different searches${hints ? `, most of them in ${hints.language}, because English queries mainly find exporters from Indonesia. Start from phrases like: ${hints.phrases.join("; ")}` : ""}. Add a city or a word for wholesale, import or distributor when the results are thin. Look at what each result says the company does.`,
     `Up to 8 companies based in the market. website: the company's own site, or empty. basedIn: city and country as the page gives them. type: what they do; "producer" if they make charcoal, "retailer" if they only sell to consumers. evidence: one or two factual sentences from the results that show they import, wholesale or distribute this kind of product, including anything that speaks against them. evidenceUrl: the page it comes from. email: only if a result shows it, otherwise empty. fit: "strong" when the results show them importing or distributing this kind of product in volume; "possible" when they sell it wholesale but importing is not shown; "weak" when something speaks against a full container of this product (buys by the pallet, sells another kind of charcoal, small shop).`].join("\n");
   return aiResearch("prospect.research", { system: withBrief("Buyer researcher", system), validate: FOUND, user: `Market: ${arm.market}\nProduct we sell: ${CATEGORY_LABEL[arm.category]}, by the 20ft or 40ft container\nLook for: ${arm.angle}\n${known.length ? `We already have these, do not return them: ${known.join("; ")}` : ""}` });
 }

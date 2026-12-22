@@ -12,7 +12,7 @@ import { checkCandidate, type FetchFn } from "./verify";
 import { outreachProblems, writeOutreach } from "./outreach";
 import { salesTick, outreachDue, mailLink, draftFor } from "./run";
 import type { Prospect } from "./types";
-import { MARKETS } from "./markets";
+import { MARKETS, searchHints } from "./markets";
 import { parseRfq } from "../agents/rfq";
 
 const C = (o: Partial<Candidate> = {}): Candidate => ({ name: "Nordlicht Shisha GmbH", website: "https://nordlicht-shisha.de", basedIn: "Hamburg, Germany", type: "wholesaler", evidence: "Wholesaler of hookah tobacco and coconut charcoal for lounges.", evidenceUrl: "https://nordlicht-shisha.de/grosshandel", email: "", ...o });
@@ -77,6 +77,13 @@ test("the message never ends twice, a range stays a range, and a weak prospect g
   const r = await b(`${DE.replace("im Karton", "4–6 Stunden Brenndauer – im Karton")}\n\nFalls das nicht passt, genügt eine kurze Antwort, dann schreibe ich Ihnen nicht mehr.\n\nViele Grüße\nIko\nPT Kraka Coal Indonesia`);
   assert.ok(r.byModel); assert.equal(r.body.match(/Iko, PT Kraka/g)!.length, 1); assert.doesNotMatch(r.body, /Viele Grüße|nicht mehr/); assert.match(r.body, /4-6 Stunden Brenndauer, im Karton/);
   const p = (fit: Prospect["fit"]) => scoreLead(lead({ website: "https://a.de", prospect: { runId: "r", arm: { market: "Germany", category: "coconut", angle: "" }, evidence: "x", evidenceUrl: "https://a.de", seen: "confirmed", fit } }), s); assert.equal(p("strong").tier, "A"); assert.notEqual(p("weak").tier, "A"); assert.ok(p("strong").score > p("possible").score);
+});
+
+test("search phrases: in the language the trade uses there, also where the message goes out in English", () => {
+  assert.equal(searchHints("Lebanon", "coconut")!.language, "Arabic"); assert.equal(searchHints("Netherlands", "bbq-coconut")!.language, "Dutch"); assert.equal(searchHints("United Kingdom", "coconut"), null); assert.ok(searchHints("South Korea", "sawdust")!.phrases.length > 1);
+  for (const m of MARKETS) if (m.lang !== "en") assert.ok(searchHints(m.name, "coconut")!.phrases.length, m.name);
+  const s = fresh(), now = Date.now(), arm = { market: "Turkey", category: "coconut" as const, angle: "x" }, one = (found: number, days: number) => { s.sales = { prospecting: { settings: { markets: ["Turkey"] }, runs: ["coconut", "bbq-coconut", "sawdust", "hardwood"].map((c, i) => ({ id: `${i}`, t: new Date(now - days * 86400000).toISOString(), arm: { ...arm, category: c as never }, found, kept: [], rejected: [], drafts: 0, seconds: 1, by: "t" })) } }; return nextArms(s, 1, 1, now).length; };
+  assert.equal(one(5, 3), 0); assert.equal(one(0, 3), 1, "an empty search is tried again after two days"); assert.equal(one(0, 1), 0);
 });
 
 test("a full run: finds, refuses, checks, scores, prepares messages for approval, and does not repeat itself the same day", async () => {
