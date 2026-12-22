@@ -44,6 +44,7 @@ test("quote: the page, the text and the proposal use one price, also when the bu
 test("quote: a conversation the owner answers himself is left to him", async () => {
   clean(); const i = await ask(FULL, 1); const id = Object.keys(load().buyers!)[0];
   transact((s) => { addBuyerMessage(s, s.buyers![id], FULL, { t: ago(1), ref: i.id }); }); assert.deepEqual(plan(load()), [], "two hours belong to him"); assert.equal(plan(load(), Date.now() + 2 * HOUR).length, 1);
+  transact((s) => { s.inquiries[0].parsed.buyerName = "Karim H."; }); assert.deepEqual(plan(load()), [], "still his buyer after the name was corrected");
   transact((s) => addOwnerMessage(s, s.buyers![id], "Hello Karim, our price is USD 1037 FOB.")); assert.deepEqual(plan(load(), Date.now() + 5 * HOUR), [], "he answered");
 });
 

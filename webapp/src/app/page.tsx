@@ -15,11 +15,11 @@ export const dynamic = "force-dynamic";
 export default function Home() {
   const s = load();
   const items = briefing(s);
-  const pending = s.proposals.filter((p) => p.status === "pending");
   const rejected = s.proposals.filter((p) => p.status === "rejected").sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).slice(0, 5);
   const open = s.orders.filter((o) => o.status !== "closed" && o.status !== "shipped");
   const due = receivables(s).reduce((a, r) => a + r.invoice.amountUsd, 0);
-  const money = pipeline(s), todo = moves(s);
+  const money = pipeline(s), todo = moves(s), worth = new Map(todo.filter((m) => m.ready).map((m) => [m.ready!, m.usd]));
+  const pending = s.proposals.filter((p) => p.status === "pending").sort((a, b) => (worth.get(b.id) ?? 0) - (worth.get(a.id) ?? 0));   // the decision that earns the most comes first
   const tag = (p: number) => (p === 1 ? "high" : p === 2 ? "medium" : "low");
   return (
     <div>

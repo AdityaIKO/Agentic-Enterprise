@@ -6,7 +6,7 @@ with your people. The agents read your data, compute, draft, and file *proposals
 
 | Agent | What it does for you |
 |---|---|
-| Lead finder | Imports importer/distributor lists (LinkedIn Sales Navigator exports, trade data), discovers more through a web-search API, checks the legal entity in GLEIF, scans public websites, scores and ranks leads (tier A/B/C with visible reasons), drafts a 3-message outreach sequence |
+| Lead finder | Imports importer/distributor lists (LinkedIn Sales Navigator exports, trade data), finds new companies by itself every day, checks the legal entity in GLEIF, scans public websites, scores and ranks leads (tier A/B/C with visible reasons), drafts a 3-message outreach sequence |
 | RFQ agent | Reads a buyer's e-mail/WhatsApp text, extracts grade, quantity, port, terms, price, deadline; checks the MOQ; prices it at your FOB list price (no freight added); drafts the reply |
 | Negotiation agent | Capped concessions: holds list price first, never goes below your floor |
 | Sales agent | Turns an agreed quote into an order proposal with a down-payment invoice |
@@ -144,7 +144,39 @@ npm install
 npm run dev          # http://localhost:3000   (or: npm run build && npm start)
 npm test             # agent unit tests (network calls are mocked)
 ```
-Data lives in `data/store.json` (created from demo seed data on first run). Edit products, suppliers and settings in the app, or reset from the Today page.
+`npm run doctor` checks this machine: the model, the prices, the bots, the backup, and says what to fix. `npm run doctor -- clear-demo` removes the example orders and leads.
+
+Data lives in `data/store.json` (created from demo seed data on first run). If that file is ever damaged it is set aside as `store.unreadable-<time>.json` and the newest good backup takes its place. Edit products, suppliers and settings in the app, or reset from the Today page.
+
+## Your plan as the model (no API key, no extra bill)
+KCMAS can use the subscription you already pay for. It calls the plan's own command-line app on this machine; calls count toward your plan's normal usage limits.
+1. Install the app once: `curl -fsSL https://claude.ai/install.sh | bash` (Mac, Linux), then open a new terminal, type `claude` and sign in with your plan.
+2. Put `AI_PROVIDER=plan` in `webapp/.env` and restart KCMAS.
+3. `npm run doctor` makes two small test calls and shows which models answer.
+
+What KCMAS does with it, and what it does not:
+* Five jobs, each on a fitting model: a fast one reads messages, a middle one writes and researches, the strongest one thinks a conversation through and reviews drafts. Change one with `AI_PLAN_MODEL_READER`, `_WRITER`, `_REVIEWER`, `_THINKER`, `_RESEARCHER`, `_VISION`.
+* Daily caps protect your limit for your own work: 200 calls and 6 web searches (`AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`). When the plan's limit is reached, KCMAS pauses the model until the reset and works on its rules meanwhile.
+* The calls run in an empty folder without tools (only the buyer research may search the web), and see none of KCMAS's keys or tokens. API keys on the machine are left out of the call, so nothing is billed to them.
+* It is meant for your own use of your own plan. If other people or customers use KCMAS, connect an API endpoint instead (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`); with both set, that endpoint is the backup while the plan is paused.
+
+## Finding buyers by itself (`src/lib/sales/`)
+Every day at 04:30 (Leads page: time, number of searches and messages, on/off; or `/find`, `/find Turkey` in Bot Operasi):
+1. **Where**: the next market and product, by demand, your margin, what earlier runs there led to and where inquiries already come from. Each market and product rests ten days after a run.
+2. **Search**: the buyer researcher searches the web in English and the market's language and returns companies with the page that shows what they do.
+3. **Refuse**: producers, Indonesian sellers, shops, marketplaces, the wrong country, companies without a source and those you already have. Every refusal is listed with its reason.
+4. **Check**: the company's own pages are opened (robots.txt respected) to confirm the claim and to find a published e-mail address; the legal entity is looked up in GLEIF.
+5. **Write**: for the best ones a first message in their language, from one fact about them and your catalogue. A second model reads it as the buyer would and sends it back once, or says the company is not worth writing to. Code refuses prices, invented numbers and unverified claims, and adds the sentence that lets them say no.
+6. **You decide**: each message is a proposal with its English meaning, the source, and a note on the e-mail rules of that country. After approval one button opens it in Gmail, filled in. The second and third message come by themselves on day 4 and day 10.
+
+The notes on e-mail rules are general information, not legal advice.
+
+## What earns the most now, and the autopilot
+**Today** and `/money` list every open deal by expected profit: tonnes x your margin per tonne x the chance of an order. The chances start from a table per stage (`src/lib/sales/money.ts`) and move to your own results. Each line shows how it was worked out.
+
+The **autopilot** prepares the next step as soon as the records allow it, always as a proposal: a quote for a complete inquiry with a known grade and your real price (a conversation you are having yourself gets two hours first), the order when the buyer says yes (at the price you approved), the purchase order when the down payment is in, a payment reminder three days before the due date and weekly after it, and the next outreach message. Texts are written in the buyer's language with exactly the same figures. A step you rejected does not come back. Switches are on Today.
+
+What only you can know is recorded with one click: **Paid** on Finance or the order page (`/paid INV-...`), the vessel booking, the documents and where the container is on the order page. After a down payment the balance invoice is made by itself.
 
 ## Deploy
 * **Docker (recommended, any VPS / Railway / Fly / Render)**: `docker build -t kraka-ops .` then
@@ -235,14 +267,15 @@ Model choice per role reads the saved calls: per role, the cheapest model whose 
 The weekly system report comes in Bot Operasi on Friday evening (`/report` for one now) and is kept on the Evaluation page. It is built from rules; with a model in `.env` the thinker may rewrite it into shorter prose, and a rewrite that brings in a number the facts did not have is thrown away. Only counts and percentages go in, never prices or buyer messages.
 
 ## Bot Operasi: the third bot
-Its own token (`TELEGRAM_OPS_BOT_TOKEN`) and pairing (Settings page). By itself: the briefing at 08:30, the day report at 17:30, an approval card (Approve / Edit / Reject) for every new proposal, and Division 7 alerts. Reject asks why; Edit takes your corrected text and approves it. Commands: `/today`, `/approvals`, `/orders`, `/order SO-...`, `/cash`, `/suppliers`, `/rate`, `/rates <port>`, `/track`, `/vessels`, `/untrack`, `/bl`, `/health`, `/mute <hours>`, `/model on`, `/rules`, `/goals`, `/report`, `/help`. Approving there is the owner's decision, recorded as "owner (Bot Operasi)"; a large order (3 or more 40ft) asks twice. While muted, cards wait; critical alerts still come.
+Its own token (`TELEGRAM_OPS_BOT_TOKEN`) and pairing (Settings page). By itself: the briefing at 08:30, the day report at 17:30, an approval card (Approve / Edit / Reject) for every new proposal, and Division 7 alerts. Reject asks why; Edit takes your corrected text and approves it. Commands: `/today`, `/money`, `/find <market>`, `/paid <invoice>`, `/approvals`, `/orders`, `/order SO-...`, `/cash`, `/suppliers`, `/rate`, `/rates <port>`, `/track`, `/vessels`, `/untrack`, `/bl`, `/health`, `/mute <hours>`, `/model on`, `/rules`, `/goals`, `/report`, `/help`. Approving there is the owner's decision, recorded as "owner (Bot Operasi)"; a large order (3 or more 40ft) asks twice. While muted, cards wait; critical alerts still come.
 
 ## Division 7: Reliability and Security
 Watches the system, not the business, every 10 minutes: 7.1 health (scheduler, bot loops, failed routines), 7.2 security (prompt injection, wrong pairing codes, blocked actions, missing keys), 7.3 integrity (audit chain, broken links between records, a daily copy of the data file to `data/backups`, 7 kept), 7.4 release (the result of `npm run guard`: tests, build into `.next-guard`, dependency audit), 7.5 model and cost (failure rate, latency, spend against `AI_DAILY_BUDGET_USD`, reviewer = writer). It alerts, explains and proposes; a repair runs only with your approval. The thinker model (`AI_MODEL_THINKER`, else the default model, else rules) diagnoses each new warning and picks a repair from a fixed list: start the scheduler again, restart a bot's polling loop, run the daily routines again, cancel open pairing codes, make a backup now, run the release guard again, or pause the language model (`/model on` in Bot Operasi ends the pause). The repair is a proposal (`system_fix`) on Today and a card in Bot Operasi; about a minute after approval the next check reports whether it worked. Code, secrets, deployments, data restores and the audit log are never repaired automatically. Findings are on the Assurance page and in `/api/health` (`ok` is false on a critical finding); a critical one also becomes a proposal on Today. The GitHub workflow `.github/workflows/guard.yml` runs tests and build on every push and weekly.
 
 ## Environment variables (`.env.example`)
 * `APP_PASSWORD`: HTTP Basic auth for the whole app (user `admin`). Set it on any public deployment.
-* `BRAVE_SEARCH_API_KEY`: turns on web discovery in the Lead finder (public search results only; LinkedIn pages are never scraped).
+* `AI_PROVIDER=plan`: your own subscription does every model job and the web research (see above). `AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`, `AI_PLAN_PARALLEL`, `AI_PLAN_MODEL_<ROLE>`, `AI_PLAN_COMMAND` (path of the app) are optional.
+* `BRAVE_SEARCH_API_KEY`: the older way to find buyers without the plan (search results only, no research; LinkedIn pages are never scraped).
 * `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (key only if the provider needs one), optional `AI_REVIEW_MODEL`: any OpenAI-compatible endpoint, including a free local model (Ollama). Lets a language model read free-form RFQs, review translations and polish drafts. Without them everything runs on rules and templates. The model never decides prices, numbers or claims; guards in code check it on the way in and out.
 * `AI_PRICE_IN_PER_M`, `AI_PRICE_OUT_PER_M`: optional price per million tokens, only to estimate cost on the Assurance page.
 * `AI_MODEL_READER`, `AI_MODEL_WRITER`, `AI_MODEL_REVIEWER`, `AI_MODEL_THINKER`: a model per job (empty = `AI_MODEL`). A role can use another provider with `AI_BASE_URL_<ROLE>` and `AI_API_KEY_<ROLE>`. The routing table is on the Settings page.
@@ -254,7 +287,8 @@ Watches the system, not the business, every 10 minutes: 7.1 health (scheduler, b
 
 ## Honest limits
 * Agents propose; they do not send e-mail or LinkedIn messages, buy ads, or move money. On WhatsApp, only two things go out: the automatic first reply in wording you approved once, and a draft you send with "Send on WhatsApp". Everything else you copy or send yourself.
-* Lead discovery, GLEIF checks and website scans need internet access on the server. They are unit-tested with mocked responses; they were not exercised against the live services in the build sandbox (no outbound access there).
+* Finding buyers was run live against the web search; opening the companies' own pages and GLEIF were only tested with stand-in pages, because the build machine could not reach those sites. A company whose page could not be opened is marked so: look at the source before you write.
+* The chances and shares behind the money list are assumptions until enough of your own leads are finished. They order the work; they are not a forecast.
 * LinkedIn: use Sales Navigator exports or paste. Automated scraping breaks LinkedIn's terms. B2B outreach must follow local rules (opt-out line is included; EU/GDPR: keep the source and a reason for storing each contact).
 * GLEIF only covers entities that have an LEI; many small importers do not. "Not found" is a prompt to check the national company registry, not a red flag.
 * Document checklists, HS codes and country requirements are starting points: confirm with your buyer, forwarder and customs broker.

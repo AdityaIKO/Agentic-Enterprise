@@ -2,13 +2,13 @@ import Link from "next/link";
 import { load } from "@/lib/store";
 import { RfqForm } from "@/components/Actions";
 import { CATEGORY_LABEL } from "@/lib/agents/rfq";
-import { buyerKey } from "@/lib/agents/customer";
+import { buyerOf } from "@/lib/agents/customer";
 
 export const dynamic = "force-dynamic";
 
 export default function Inquiries() {
   const s = load(); const B = s.buyers ?? {};
-  const lead = (i: (typeof s.inquiries)[number]) => { const b = B[buyerKey(i).id]; return [b?.code, i.source?.from].filter(Boolean).join(" · ") || "-"; };
+  const lead = (i: (typeof s.inquiries)[number]) => { const b = buyerOf({ buyers: B }, i); return [b?.code, i.source?.from].filter(Boolean).join(" · ") || "-"; };
   return (
     <div>
       <h2>Inquiries: RFQ agent</h2>

@@ -21,17 +21,26 @@ export const localDay = (d: Date | string) => { const x = new Date(d); return `$
 export const businessDate = () => process.env.APP_TODAY || localDay(new Date());
 const dated = (s: Store): Store => { s.today = businessDate(); return s; };
 
+const usable = (x: unknown): x is Store => { const s = x as Store; return !!s && s.version === STORE_VERSION && Array.isArray(s.products) && Array.isArray(s.orders) && !!s.settings; };
+/** The data file is there but cannot be used (damaged, or an old format). It is never thrown away: it is set aside, and the newest daily backup that
+ *  works takes its place. Only when there is none does the app start with the example data. */
+function recover(why: string): Store {
+  const aside = path.join(path.dirname(FILE), `store.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}.json`); fs.copyFileSync(FILE, aside);
+  const dir = path.join(path.dirname(FILE), "backups"); let from = "";
+  let s: Store | null = null; for (const f of (() => { try { return fs.readdirSync(dir).filter((x) => x.endsWith(".json")).sort().reverse(); } catch { return []; } })()) { try { const x = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); if (usable(x)) { s = x; from = f; break; } } catch { /* the next one */ } }
+  s ??= seedStore(); audit(s, "system", "store.recovered", `the data file could not be used (${why}); it was kept as ${path.basename(aside)}. ${from ? `Restored from the backup ${from}.` : "No usable backup: started with the example data."}`);
+  save(s, { force: true }); return s;
+}
 export function load(): Store {
   if (cache && (cacheStamp === "" || stamp() === cacheStamp)) return dated(cache);
-  try {
-    const st = stamp(); cache = JSON.parse(fs.readFileSync(FILE, "utf8")) as Store; cacheStamp = st;
-    if (cache.version !== STORE_VERSION) throw new Error("old data format");
-    if (!cache.products.some((x) => x.category === "bbq-coconut")) cache.products.push({ ...BBQ_COCONUT });   // older data files: add the BBQ coconut product
-  } catch {
-    cache = seedStore();
-    save(cache, { force: true });
-  }
-  return dated(cache!);
+  let text: string; const st = stamp();
+  try { text = fs.readFileSync(FILE, "utf8"); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; cache = seedStore(); save(cache, { force: true }); return dated(cache); }   // no file yet: the example data. Any other read problem is an error, never a reason to start over
+  let s: unknown, why = ""; try { s = JSON.parse(text); } catch (e) { why = (e as Error).message.slice(0, 100); }
+  if (!usable(s)) return dated((cache = recover(why || `format ${(s as Store)?.version ?? "unknown"}, expected ${STORE_VERSION}`)));
+  cache = s; cacheStamp = st;
+  if (!cache.products.some((x) => x.category === "bbq-coconut")) cache.products.push({ ...BBQ_COCONUT });   // older data files: add the BBQ coconut product
+  return dated(cache);
 }
 
 /** Optimistic locking: every save carries the revision it was loaded at. If another process wrote the file in between, the save is refused

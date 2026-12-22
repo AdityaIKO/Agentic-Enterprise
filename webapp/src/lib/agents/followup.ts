@@ -8,7 +8,8 @@
  *  once a price is on the table (7 days while still asking); a paused buyer is checked on when the pause ends; one win-back 30 days after a clear no.
  *  Limits: touches per buyer depend on intent (hot 3, warm 2, cold 1), at least GAP days between touches, a rejected draft snoozes the buyer for SNOOZE days,
  *  buyers with an injection flag or marked do-not-contact are skipped, and a pending follow-up blocks a second one. The draft never states a price or a promise. */
-import type { BuyerProfile, Store } from "../types";
+import type { BuyerProfile, Category, Store } from "../types";
+import { CATEGORY_LABEL } from "./rfq";
 import { allBuyers } from "./customer";
 import { dealOf, STAGE_LABEL } from "../leads/conversation";
 import { propose, audit, localDay } from "../store";
@@ -44,7 +45,8 @@ export function followUpCandidates(s: Store): FollowCandidate[] {
     const fu = b.followups ?? []; const sent = fu.filter((f) => f.decision === "approved"); const lastFu = fu[fu.length - 1];
     if (sent.length >= MAX_TOUCHES[b.intent.level]) continue;
     if (lastFu && dayDiff(lastFu.t, s.today) < (lastFu.decision === "rejected" ? SNOOZE : GAP)) continue;
-    const topic = [b.interests.products, b.interests.categories].map((m) => Object.keys(m)[0]).find(Boolean) ?? "your charcoal enquiry";
+    const most = (m: Record<string, number>) => Object.entries(m).sort((x, y) => y[1] - x[1])[0]?.[0], pid = most(b.interests.products), cat = most(b.interests.categories) as Category | undefined;
+    const topic = s.products.find((p) => p.id === pid)?.name ?? (cat && CATEGORY_LABEL[cat]) ?? "your charcoal enquiry";   // names a buyer knows, never our internal codes
     const lang: "id" | "en" = b.channels.some((c) => /indonesia/i.test(c)) || /\b(pak|bu|kami|tolong|harga)\b/i.test(b.timeline.map((x) => x.note).join(" ")) ? "id" : "en";
     const lastIn = last(b, ["inquiry"]); const windowOpen = lastIn ? Date.now() - Date.parse(lastIn.t) < 86400000 : false;
     const lastSeenQuote = last(b, ["quote-decision"]); const qApproved = lastSeenQuote && /approved/.test(lastSeenQuote.note);

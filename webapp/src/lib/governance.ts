@@ -3,7 +3,7 @@ import { audit, localDay, uid } from "./store";
 import { emit } from "./agents/bus";
 import { applyFix } from "./ops/fixes";
 import { syncLeads, getLead, setStage, mergeLeads, leadOfBuyer } from "./agents/registry";
-import { buyerKey } from "./agents/customer";
+import { buyerKey, buyerOf } from "./agents/customer";
 import { editableText, recordFeedback, similarity, codeLabel, type RejectCode } from "./feedback";
 
 export interface DecideOpts { confirmLarge?: boolean; reason?: { code: RejectCode; text?: string }; editedText?: string; system?: boolean }
@@ -41,7 +41,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
       const o = d.order as Order;
       if (s.orders.some((x) => x.id === o.id)) o.id = nextOrderId(s);        // two orders proposed at the same time must not share a number
       const inq0 = s.inquiries.find((i) => i.id === d.inquiryId);           // one lead ID from inquiry to order, invoice and shipment
-      if (inq0) { o.inquiryId ??= inq0.id; o.buyerId ??= buyerKey(inq0).id; o.leadId ??= inq0.leadId ?? leadOfBuyer(s, o.buyerId)?.id; }
+      if (inq0) { o.inquiryId ??= inq0.id; o.buyerId ??= (buyerOf(s, inq0)?.id ?? buyerKey(inq0).id); o.leadId ??= inq0.leadId ?? leadOfBuyer(s, o.buyerId)?.id; }
       s.orders.unshift(o);
       s.invoices.push({ id: `INV-${o.id.replace("SO-", "")}-DP`, orderId: o.id, kind: "DP", amountUsd: Math.round(o.qtyT * o.priceUsdT * o.dpPercent / 100), due: localDay(new Date(Date.now() + 5 * 86400000)), paid: false });
       const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (inq) inq.status = "won";

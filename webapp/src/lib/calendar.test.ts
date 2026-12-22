@@ -32,3 +32,11 @@ test("a decision on a follow-up is remembered for the buyer even without an inqu
   decide(s, p.id, "approved"); save(s);
   assert.equal(load().buyers![b.id].followups?.at(-1)?.decision, "approved"); assert.ok(!followUpCandidates(load()).some((x) => x.buyer.id === b.id), "not again within the gap");
 });
+
+test("a damaged data file is set aside and the newest good backup takes its place; nothing is silently replaced by example data", () => {
+  const file = dataFile(), dir = `${file.replace(/[^/]+$/, "")}backups`, kept = () => fs.readdirSync(file.replace(/[^/]+$/, "")).filter((f) => f.startsWith("store.unreadable-"));
+  transact((s) => { s.settings.idrPerUsd = 16123; }); fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(file, `${dir}/store-2026-01-01.json`); fs.writeFileSync(`${dir}/store-2026-01-02.json`, "{ broken");
+  fs.writeFileSync(file, '{"version": 4, "orders": ['); const s = load();
+  assert.equal(s.settings.idrPerUsd, 16123); assert.match(s.audit.at(-1)!.detail, /Restored from the backup store-2026-01-01\.json/); assert.equal(kept().length, 1); assert.equal(fs.readFileSync(`${file.replace(/[^/]+$/, "")}${kept()[0]}`, "utf8"), '{"version": 4, "orders": [');
+  fs.rmSync(file); fs.mkdirSync(file); assert.throws(() => load(), /EISDIR/, "a read problem is an error, not a reason to start over"); fs.rmdirSync(file); assert.ok(load().orders.length, "no file at all: the example data");
+});

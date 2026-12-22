@@ -20,6 +20,9 @@ export function buyerKey(inq: Pick<Inquiry, "raw" | "parsed" | "source">): { id:
   return { id: `b-anon-${H(inq.raw.slice(0, 60))}`, name: "Unidentified buyer" };
 }
 
+/** The buyer an inquiry belongs to: the profile that lists it, also when the name was corrected later; else the one its name or number leads to. */
+export const buyerOf = (s: Pick<Store, "buyers">, inq: Inquiry): BuyerProfile | undefined => Object.values(s.buyers ?? {}).find((b) => b.timeline.some((x) => x.type === "inquiry" && x.ref === inq.id)) ?? s.buyers?.[buyerKey(inq).id];
+
 export function detectLanguages(text: string): string[] {
   const out = new Set<string>();
   if (/[؀-ۿ]/.test(text)) out.add("Arabic");
@@ -94,13 +97,13 @@ export function onInquiry(s: Store, inq: Inquiry) {
 
 export function onQuote(s: Store, inquiryId: string, t: string) {
   const inq = s.inquiries.find((i) => i.id === inquiryId); if (!inq) return null;
-  const b = buyers(s)[buyerKey(inq).id]; if (!b) return null;
+  const b = buyerOf(s, inq); if (!b) return null;
   b.counts.quotes++; if (!["won", "repeat"].includes(b.stage)) b.stage = "quoted"; note(b, t, "quote", "quote reply proposed to the owner", inquiryId); return b;
 }
 
 export function onDecision(s: Store, args: { type: string; decision: "approved" | "rejected"; inquiryId?: string; buyerId?: string; orderId?: string; kind?: string }, t: string) {
   const inq = args.inquiryId ? s.inquiries.find((i) => i.id === args.inquiryId) : undefined;
-  const b = (args.buyerId ? buyers(s)[args.buyerId] : undefined) ?? (inq ? buyers(s)[buyerKey(inq).id] : undefined); if (!b) return null;   // a follow-up may have no inquiry: the buyer id is enough
+  const b = (args.buyerId ? buyers(s)[args.buyerId] : undefined) ?? (inq ? buyerOf(s, inq) : undefined); if (!b) return null;   // a follow-up may have no inquiry: the buyer id is enough
   if (args.type === "follow_up") { (b.followups ??= []).push({ t: s.today, kind: args.kind ?? "follow_up", decision: args.decision, inquiryId: args.inquiryId }); note(b, t, "follow-up", `follow-up (${args.kind ?? ""}) ${args.decision} by the owner`, args.inquiryId); }
   if (args.type === "send_quote") note(b, t, "quote-decision", `owner ${args.decision} the quote reply`, args.inquiryId);
   if (args.type === "create_order") {

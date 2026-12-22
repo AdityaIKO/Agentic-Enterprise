@@ -4,7 +4,7 @@
  *  or a wrong merge is costly. The owner's own status note sits next to the stage, as he writes it. Rules and counting only: no model. */
 import type { BuyerProfile, Lead, Store } from "../types";
 import { audit, propose } from "../store";
-import { buyerKey, rebuildBuyers } from "./customer";
+import { buyerKey, rebuildBuyers, buyerOf } from "./customer";
 
 export const STAGES = ["new", "engaged", "specs_known", "quoted", "negotiating", "sample", "order", "paid", "shipped", "repeat"] as const;
 export const SIDE = ["quiet", "lost", "do_not_contact"] as const;
@@ -141,11 +141,11 @@ export function syncLeads(s: Store, now = Date.now()): { created: string[]; move
   for (const b of Object.values(s.buyers ?? {})) if (!leadOfBuyer(s, b.id)) out.created.push(create(s, { origin: "inbound", buyerId: b.id, t: b.firstSeen }).id);
   for (const l of s.leads) if (!leadOfProspect(s, l.id)) out.created.push(create(s, { origin: "outbound", prospectId: l.id, t: l.createdAt }).id);
   // links: inquiries through the buyer they came from, orders through their inquiry, buyer profile or buyer name
-  for (const i of s.inquiries) { if (i.leadId && getLead(s, i.leadId)) { i.leadId = getLead(s, i.leadId)!.id; continue; } const r = leadOfBuyer(s, buyerKey(i).id); if (r) { i.leadId = r.id; out.linked++; } }
+  for (const i of s.inquiries) { if (i.leadId && getLead(s, i.leadId)) { i.leadId = getLead(s, i.leadId)!.id; continue; } const r = leadOfBuyer(s, buyerOf(s, i)?.id); if (r) { i.leadId = r.id; out.linked++; } }
   for (const o of s.orders) {
     if (o.leadId && getLead(s, o.leadId)) { o.leadId = getLead(s, o.leadId)!.id; continue; }
     const inq = o.inquiryId ? s.inquiries.find((x) => x.id === o.inquiryId) : undefined;
-    const bid = o.buyerId ?? (inq ? buyerKey(inq).id : undefined) ?? buyerKey({ raw: o.buyer, parsed: { buyerName: o.buyer } as never, source: undefined }).id;
+    const bid = o.buyerId ?? (inq ? buyerOf(s, inq)?.id : undefined) ?? buyerKey({ raw: o.buyer, parsed: { buyerName: o.buyer } as never, source: undefined }).id;
     const r = leadOfBuyer(s, bid) ?? (inq?.leadId ? getLead(s, inq.leadId) : undefined);
     if (r) { o.leadId = r.id; o.buyerId ??= r.buyerId; out.linked++; }
   }

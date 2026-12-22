@@ -52,7 +52,7 @@ export function deals(s: Store): Deal[] {
     const marginPerT = quoted && product ? quoted - product.supplierPriceUsdT : list, box = of("container") ?? "40ft", asked = of("qtyT") as number | undefined;
     const cap = FIRST_ORDER_MAX * MOQ["40ft"].max, tonnes = asked ? Math.min(asked, cap) : MOQ[box].max; if (!asked) assumed.push("one container"); else if (asked > cap) assumed.push(`first order of ${cap} t, he says ${asked} t`);
     const w = winRate(s, r.stage), boost = b?.interest ? INTEREST[b.interest.level] : l ? (l.tier === "A" ? 1.3 : l.tier === "B" ? 0.8 : 0.4) : 1, ready = b && dealOf(b).stage === "ready", p = Math.min(0.9, ready ? Math.max(0.6, w.p) : w.p * boost), profit = Math.max(0, marginPerT) * tonnes;
-    out.push({ rec: r, name: r.name, country: r.country, product, tonnes, assumed, marginPerT, profit, p, expected: profit * p, inquiry: inqs[0],
+    out.push({ rec: r, name: !b && l ? l.companyName : r.name, country: r.country, product, tonnes, assumed, marginPerT, profit, p, expected: profit * p, inquiry: inqs[0],
       why: `${tonnes} t x USD ${Math.round(marginPerT)}/t x ${Math.round(p * 100)}% chance (${ready ? "ready to order" : STAGE_NAME[r.stage]}${b?.interest ? `, ${b.interest.level} interest` : l ? `, tier ${l.tier}` : ""}${w.n ? `, ${w.won} of your ${w.n} finished leads at this stage ordered` : ""})${assumed.length ? `; assumed: ${assumed.join(", ")}` : ""}` });
   }
   return out.sort((a, b) => b.expected - a.expected);

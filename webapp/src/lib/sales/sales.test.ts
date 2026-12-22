@@ -12,6 +12,8 @@ import { checkCandidate, type FetchFn } from "./verify";
 import { outreachProblems, writeOutreach } from "./outreach";
 import { salesTick, outreachDue, mailLink, draftFor } from "./run";
 import type { Prospect } from "./types";
+import { MARKETS } from "./markets";
+import { parseRfq } from "../agents/rfq";
 
 const C = (o: Partial<Candidate> = {}): Candidate => ({ name: "Nordlicht Shisha GmbH", website: "https://nordlicht-shisha.de", basedIn: "Hamburg, Germany", type: "wholesaler", evidence: "Wholesaler of hookah tobacco and coconut charcoal for lounges.", evidenceUrl: "https://nordlicht-shisha.de/grosshandel", email: "", ...o });
 const fresh = () => transact((s) => { Object.assign(s, { leads: [], proposals: [], events: [], buyers: {}, sales: undefined, inquiries: [] }); return s; });
@@ -99,4 +101,10 @@ test("a company the reviewer would not write to is set aside with the reason; th
 test("the one-tap link: Gmail filled in where a business e-mail is acceptable, none where consent is needed", () => {
   const text = "Subject: Charcoal\n\nHello there", l = lead({ email: "a@b.com", country: "Turkey" }); assert.match(mailLink(l, text)!, /to=a%40b\.com&su=Charcoal&body=Hello%20there/); assert.equal(mailLink({ ...l, country: "Germany" }, text), null); assert.equal(mailLink({ ...l, email: undefined }, text), null);
   assert.doesNotMatch(mailLink(l, `Subject: x\n\n${"é".repeat(900)}`, 1900)!, /body=/, "too long for the phone button: address and subject only");
+});
+
+test("every market we look for buyers in is understood by the reader's rules, by name and by its main port; look-alike words are not places", () => {
+  for (const m of MARKETS) assert.equal(parseRfq(`We need 25 tons coconut shisha charcoal 40ft to ${m.name}.`).country, m.name);
+  for (const [port, country] of [["Marseille", "France"], ["Barcelona", "Spain"], ["Gdansk", "Poland"], ["Houston", "United States"], ["Santos", "Brazil"], ["Alexandria", "Egypt"], ["Melbourne", "Australia"], ["Felixstowe", "United Kingdom"], ["Doha", "Qatar"], ["Osaka", "Japan"], ["Mersin'e", "Turkey"], ["İstanbul", "Turkey"], ["İzmir'e", "Turkey"], ["Umm Qasr", "Iraq"]]) assert.equal(parseRfq(`Price CIF ${port} please, 25 tons shisha charcoal`).country, country, port);
+  for (const t of ["The container is laden with 25 tons", "a woman asked for a roman style box", "Jordanian or not, 25 tons please", "we ask for ukulele shaped boxes"]) assert.equal(parseRfq(t).country, /Jordan/.test(t) ? "Jordan" : null, t);
 });

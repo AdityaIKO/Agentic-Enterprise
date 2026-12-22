@@ -11,9 +11,35 @@ const PORTS: Record<string, { port: string; country: string }> = {
   beirut: { port: "Beirut", country: "Lebanon" }, bierut: { port: "Beirut", country: "Lebanon" }, aden: { port: "Aden", country: "Yemen" }, thessaloniki: { port: "Thessaloniki", country: "Greece" },
   "ambarlı": { port: "Ambarli", country: "Turkey" }, ambarli: { port: "Ambarli", country: "Turkey" }, sokhna: { port: "Sokhna", country: "Egypt" }, shuwaikh: { port: "Shuwaikh", country: "Kuwait" }, sohar: { port: "Sohar", country: "Oman" },
   "بيروت": { port: "Beirut", country: "Lebanon" }, "عدن": { port: "Aden", country: "Yemen" }, "العقبة": { port: "Aqaba", country: "Jordan" }, "ام قصر": { port: "Umm Qasr", country: "Iraq" }, "أم قصر": { port: "Umm Qasr", country: "Iraq" }, "اللاذقية": { port: "Latakia", country: "Syria" },
+  "marseille": { port: "Marseille", country: "France" }, "fos-sur-mer": { port: "Fos", country: "France" }, "le havre": { port: "Le Havre", country: "France" },
+  "barcelona": { port: "Barcelona", country: "Spain" }, "valencia": { port: "Valencia", country: "Spain" }, "algeciras": { port: "Algeciras", country: "Spain" },
+  "gdansk": { port: "Gdansk", country: "Poland" }, "gdańsk": { port: "Gdansk", country: "Poland" }, "gdynia": { port: "Gdynia", country: "Poland" },
+  "houston": { port: "Houston", country: "United States" }, "new york": { port: "New York", country: "United States" }, "los angeles": { port: "Los Angeles", country: "United States" }, "long beach": { port: "Long Beach", country: "United States" }, "savannah": { port: "Savannah", country: "United States" }, "miami": { port: "Miami", country: "United States" },
+  "santos": { port: "Santos", country: "Brazil" }, "paranagua": { port: "Paranagua", country: "Brazil" }, "paranaguá": { port: "Paranagua", country: "Brazil" }, "itajai": { port: "Itajai", country: "Brazil" }, "itajaí": { port: "Itajai", country: "Brazil" },
+  "alexandria": { port: "Alexandria", country: "Egypt" }, "port said": { port: "Port Said", country: "Egypt" }, "damietta": { port: "Damietta", country: "Egypt" },
+  "melbourne": { port: "Melbourne", country: "Australia" }, "sydney": { port: "Sydney", country: "Australia" }, "brisbane": { port: "Brisbane", country: "Australia" }, "fremantle": { port: "Fremantle", country: "Australia" },
+  "felixstowe": { port: "Felixstowe", country: "United Kingdom" }, "southampton": { port: "Southampton", country: "United Kingdom" }, "london": { port: "London Gateway", country: "United Kingdom" }, "liverpool": { port: "Liverpool", country: "United Kingdom" },
+  "doha": { port: "Hamad Port", country: "Qatar" }, "hamad port": { port: "Hamad Port", country: "Qatar" },
+  "osaka": { port: "Osaka", country: "Japan" }, "kobe": { port: "Kobe", country: "Japan" }, "nagoya": { port: "Nagoya", country: "Japan" },
+  "bremerhaven": { port: "Bremerhaven", country: "Germany" },
+  "genoa": { port: "Genoa", country: "Italy" }, "genova": { port: "Genoa", country: "Italy" }, "naples": { port: "Naples", country: "Italy" }, "napoli": { port: "Naples", country: "Italy" },
+  "piraeus": { port: "Piraeus", country: "Greece" },
+  "casablanca": { port: "Casablanca", country: "Morocco" },
+  "khor fakkan": { port: "Khor Fakkan", country: "United Arab Emirates" }, "sharjah": { port: "Sharjah", country: "United Arab Emirates" }, "abu dhabi": { port: "Khalifa Port", country: "United Arab Emirates" },
+  "gemlik": { port: "Gemlik", country: "Turkey" }, "iskenderun": { port: "Iskenderun", country: "Turkey" },
+  "jiddah": { port: "Jeddah", country: "Saudi Arabia" },
+  "الدوحة": { port: "Hamad Port", country: "Qatar" }, "جدة": { port: "Jeddah", country: "Saudi Arabia" }, "الدمام": { port: "Dammam", country: "Saudi Arabia" }, "دبي": { port: "Jebel Ali", country: "United Arab Emirates" }, "الاسكندرية": { port: "Alexandria", country: "Egypt" },
 };
-const COUNTRIES = ["Saudi Arabia", "Germany", "Netherlands", "Belgium", "South Korea", "Turkey", "Türkiye", "United Arab Emirates", "Japan", "UAE", "Korea", "KSA", "Iraq", "Syria", "Jordan", "Lebanon", "Yemen", "Kuwait", "Oman", "Egypt", "Greece", "Macedonia", "Uzbekistan", "Özbekistan", "Ozbekistan"];
-const AR_COUNTRY: Record<string, string> = { "العراق": "Iraq", "سوريا": "Syria", "الأردن": "Jordan", "الاردن": "Jordan", "لبنان": "Lebanon", "اليمن": "Yemen", "الكويت": "Kuwait", "مصر": "Egypt", "السعودية": "Saudi Arabia", "الإمارات": "United Arab Emirates", "تركيا": "Turkey" };
+/** Country names as buyers write them, also in their own language. */
+const COUNTRIES: Record<string, string> = {
+  "saudi arabia": "Saudi Arabia", ksa: "Saudi Arabia", "suudi arabistan": "Saudi Arabia", germany: "Germany", deutschland: "Germany", almanya: "Germany", netherlands: "Netherlands", holland: "Netherlands", nederland: "Netherlands", belgium: "Belgium", belgique: "Belgium", "belgië": "Belgium", "south korea": "South Korea", korea: "South Korea",
+  turkey: "Turkey", "türkiye": "Turkey", turkiye: "Turkey", "united arab emirates": "United Arab Emirates", uae: "United Arab Emirates", emirates: "United Arab Emirates", japan: "Japan", iraq: "Iraq", irak: "Iraq", syria: "Syria", suriye: "Syria", jordan: "Jordan", lebanon: "Lebanon", liban: "Lebanon", yemen: "Yemen", kuwait: "Kuwait", qatar: "Qatar", bahrain: "Bahrain", oman: "Oman",
+  egypt: "Egypt", greece: "Greece", macedonia: "Macedonia", uzbekistan: "Uzbekistan", "özbekistan": "Uzbekistan", ozbekistan: "Uzbekistan", france: "France", "united kingdom": "United Kingdom", uk: "United Kingdom", england: "United Kingdom", scotland: "United Kingdom", spain: "Spain", "españa": "Spain", poland: "Poland", polska: "Poland", "united states": "United States", usa: "United States",
+  brazil: "Brazil", brasil: "Brazil", australia: "Australia", italy: "Italy", italia: "Italy", morocco: "Morocco", maroc: "Morocco", algeria: "Algeria", "algérie": "Algeria", tunisia: "Tunisia", tunisie: "Tunisia", libya: "Libya", palestine: "Palestine", russia: "Russia", canada: "Canada", portugal: "Portugal", romania: "Romania", ukraine: "Ukraine", azerbaijan: "Azerbaijan", malaysia: "Malaysia", india: "India", pakistan: "Pakistan",
+};
+/** A place name at the start of a word ("Mersin'e", "Mersinde"), never inside another one ("laden" is not Aden, "woman" is not Oman). Arabic joins words ("to Beirut" is one word), so there any position counts. */
+const names = (low: string, k: string) => (/[؀-ۿ]/.test(k) ? low.includes(k) : new RegExp(`(?:^|[^\\p{L}])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${k.length <= 4 ? "(?=$|[^\\p{L}])" : ""}`, "u").test(low));
+const AR_COUNTRY: Record<string, string> = { "العراق": "Iraq", "سوريا": "Syria", "الأردن": "Jordan", "الاردن": "Jordan", "لبنان": "Lebanon", "اليمن": "Yemen", "الكويت": "Kuwait", "مصر": "Egypt", "السعودية": "Saudi Arabia", "الإمارات": "United Arab Emirates", "تركيا": "Turkey", "قطر": "Qatar", "البحرين": "Bahrain", "عمان": "Oman", "المغرب": "Morocco", "الجزائر": "Algeria", "تونس": "Tunisia", "ليبيا": "Libya", "فلسطين": "Palestine", "ألمانيا": "Germany", "فرنسا": "France" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 export const MOQ = { "20ft": { min: 12, max: 17 }, "40ft": { min: 25, max: 27 } } as const;   // krakacoal.com
@@ -36,7 +62,7 @@ const toAscii = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(
 
 export function parseRfq(text: string): ParsedRfq {
   const t = toAscii(text).replace(/\s+/g, " ");
-  const low = t.toLowerCase();
+  const low = t.toLowerCase().replace(/\u0307/g, "");   // "İ" becomes a plain i
   const p: ParsedRfq = { category: null, productId: null, gradeText: null, qtyT: null, container: null, incoterm: null, destination: null, country: null, targetPriceUsdT: null, packaging: null, deadline: null, buyerName: null, missing: [], warnings: [] };
 
   // product: words first (which product), then the grade within it
@@ -76,8 +102,8 @@ export function parseRfq(text: string): ParsedRfq {
   const inc = t.match(/\b(FOB|CFR|CIF)\b/i);
   if (inc) p.incoterm = inc[1].toUpperCase() as Incoterm;
 
-  for (const k of Object.keys(PORTS)) if (low.includes(k)) { p.destination = PORTS[k].port; p.country = PORTS[k].country; break; }
-  if (!p.country) for (const c of COUNTRIES) if (low.includes(c.toLowerCase())) { p.country = c === "UAE" ? "United Arab Emirates" : c === "Korea" ? "South Korea" : c === "KSA" ? "Saudi Arabia" : c === "Türkiye" ? "Turkey" : /zbekistan/.test(c) ? "Uzbekistan" : c; break; }
+  for (const k of Object.keys(PORTS)) if (names(low, k)) { p.destination = PORTS[k].port; p.country = PORTS[k].country; break; }
+  if (!p.country) for (const [k, c] of Object.entries(COUNTRIES)) if (names(low, k)) { p.country = c; break; }
   if (!p.country) for (const [ar, c] of Object.entries(AR_COUNTRY)) if (t.includes(ar)) { p.country = c; break; }
 
   const price = t.match(/\$?\s*(\d{3,4})(?:\.\d+)?\s*(?:usd|\$)?\s*(?:\/|per)\s*(?:mt|ton|tonne|t)\b/i) || t.match(/target(?: price)?[^\d]{0,15}\$?\s*(\d{3,4})/i);

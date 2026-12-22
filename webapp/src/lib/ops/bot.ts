@@ -26,7 +26,7 @@ import { storeRates, ratesFor, RATE_HELP } from "./rates";
 import { makeApi, runPolling, type Api, type BotSlot } from "../telegram-core";
 import type { Lead, Proposal, Store } from "../types";
 import { canProspect, mailLink, prospect, prospectingNow, type RunReport } from "../sales/run";
-import { moneyText } from "../sales/money";
+import { moneyText, moves } from "../sales/money";
 import { markPaid } from "../sales/progress";
 import { MARKETS, mailNote } from "../sales/markets";
 import { scorecards } from "../agents/goals";
@@ -240,9 +240,9 @@ export function createOpsBot(api: Api) {
     const s = load();
     if (cmd === "/today") return send(chat, briefText(s));
     if (cmd === "/approvals") {
-      const pend = s.proposals.filter((p) => p.status === "pending"); if (!pend.length) return send(chat, "Nothing waits for your approval.");
-      await send(chat, `${pend.length} proposal(s) wait for you${pend.length > 5 ? "; the 5 oldest follow, the rest are on Today" : ""}.`);
-      for (const p of [...pend].reverse().slice(0, 5)) { const c = approvalCard(p); await send(chat, c.text, c.markup); }
+      const pend = s.proposals.filter((p) => p.status === "pending"), worth = new Map(moves(s).filter((m) => m.ready).map((m) => [m.ready!, m.usd])), best = [...pend].reverse().sort((a, b) => (worth.get(b.id) ?? 0) - (worth.get(a.id) ?? 0)); if (!pend.length) return send(chat, "Nothing waits for your approval.");
+      await send(chat, `${pend.length} proposal(s) wait for you${pend.length > 5 ? "; the 5 that are worth the most follow, the rest are on Today" : ""}.`);
+      for (const p of best.slice(0, 5)) { const c = approvalCard(p); await send(chat, c.text, c.markup); }
       return;
     }
     if (cmd === "/rules") return rulesText(chat);
@@ -322,7 +322,7 @@ export function createOpsBot(api: Api) {
     if (!fresh2.length) return;
     transact((x) => { const all = [...(slot(x).notified ?? []), ...fresh2.map((p) => p.id)]; x.settings.opsBot = { ...slot(x), notified: all.slice(-300) }; });
     for (const p of fresh2.slice(0, 5)) { const card = approvalCard(p); await send(chat, card.text, card.markup).catch(() => undefined); }
-    if (fresh2.length > 5) await send(chat, `${fresh2.length - 5} more proposal(s) are on Today. /approvals shows the oldest five.`).catch(() => undefined);
+    if (fresh2.length > 5) await send(chat, `${fresh2.length - 5} more proposal(s) are on Today. /approvals shows the five worth the most.`).catch(() => undefined);
   }
   return { handle, tick };
 }

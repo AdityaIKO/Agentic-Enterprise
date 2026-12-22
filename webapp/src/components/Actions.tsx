@@ -37,7 +37,7 @@ export function ProposalCard({ p }: { p: CardP }) {
     <div className="card pending">
       <div><span className="tag">{p.agent}</span><span className="tag">needs your approval (level {p.level})</span>{p.large && <span className="tag high">large order</span>}{p.redraftOf && <span className="tag">redraft of {p.redraftOf}</span>}</div>
       <p style={{ margin: "6px 0 2px" }}><b>{p.title}</b></p>
-      <p className="mute" style={{ margin: "0 0 6px" }}>{p.summary}</p>
+      <p className="mute" style={{ margin: "0 0 6px", whiteSpace: "pre-line" }}>{p.summary}</p>
       {mode === "edit" ? <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 160 }} aria-label="Edit the draft" /> : p.detail && <pre>{p.detail}</pre>}
       {p.large && <label style={{ display: "block", margin: "6px 0" }}><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> Second confirmation: I checked buyer credit, supplier capacity and the down payment.</label>}
       {mode === "reject" && (

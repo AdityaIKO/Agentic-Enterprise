@@ -32,13 +32,14 @@ export function quoteText(inq: Inquiry, x: Priced): string {
 export function proposeQuote(s: Store, inq: Inquiry, x: Priced, t: Told, why = "") {
   const floor = floorFob(x.product, s.settings, x.q.listFobUsdT, x.withInner); if (x.price < floor) throw new Error(`USD ${x.price} is below the floor USD ${floor}. Only you can approve a lower price as a separate exception.`);
   const chk = claimsCheck(t.text, s.settings), p = propose(s, { agent: "Quote agent", level: 2, title: `Send quote reply for ${inq.id} (${x.product.name}, USD ${x.price}/t FOB)`,
-    summary: [why, x.sure ? "" : `He did not name a grade: priced with ${x.product.name}.`, x.q.verdictText, `Margin at this price: about USD ${Math.round((x.price - x.q.supplierPriceUsdT) * inq.parsed.qtyT!).toLocaleString("en-US")}.`, "Price is at or above the floor.", chk.ok ? "Claims check passed." : `Claims check FLAGGED: ${chk.flags.join(", ")}. Review before sending.`, t.meaning ? `In English: ${t.meaning}` : ""].filter(Boolean).join(" "),
+    summary: [why, x.sure ? "" : `He did not name a grade: priced with ${x.product.name}.`, x.q.verdictText, `Margin at this price: about USD ${Math.round((x.price - x.q.supplierPriceUsdT) * inq.parsed.qtyT!).toLocaleString("en-US")}.`, "Price is at or above the floor.", chk.ok ? "Claims check passed." : `Claims check FLAGGED: ${chk.flags.join(", ")}. Review before sending.`, t.meaning ? `\nIn English: ${t.meaning}` : ""].filter(Boolean).join(" "),
     detail: t.text, action: { type: "send_quote", data: { inquiryId: inq.id, priceUsdT: x.price, productId: x.product.id } } });
   emit(s, "quote.proposed", "Quote agent", { inquiryId: inq.id, proposalId: p.id }); return p;
 }
 
 export function proposeOrder(s: Store, inq: Inquiry, prod: Product, price: number, o: { buyer?: string; why?: string } = {}) {
-  const p = inq.parsed, deadline = p.deadline && p.deadline > s.today ? p.deadline : new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
+  const p = inq.parsed; if (!p.country || !p.qtyT || !p.container) throw new Error("An order needs the quantity, the container and the country: fill them in on the inquiry first.");
+  const deadline = p.deadline && p.deadline > s.today ? p.deadline : new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
   const order: Order = { id: nextOrderId(s), buyer: o.buyer || p.buyerName || "New buyer", country: p.country!, destination: p.destination ?? p.country!, productId: prod.id, category: prod.category, qtyT: p.qtyT!, container: p.container!, incoterm: "FOB", priceUsdT: price, dpPercent: 30, deadline, status: "confirmed", supplierId: prod.supplierId, poStatus: "none" };
   const large = isLargeOrder(order.qtyT, s.settings), value = order.qtyT * price;
   return propose(s, { agent: "Sales agent", large, level: large ? 3 : 2, title: `${large ? "LARGE ORDER: " : ""}Create order ${order.id}: ${order.qtyT} t ${prod.name} to ${order.destination} at USD ${price}/t`,
