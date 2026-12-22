@@ -8,7 +8,7 @@ const LABEL: Record<keyof AutopilotSettings, string> = { quotes: "quotes for com
 /** Which next steps KCMAS prepares by itself. Each one still waits for approval. */
 export function AutopilotBar({ v }: { v: AutopilotSettings }) {
   const [err, setErr] = useState(""), r = useRouter();
-  return <p className="mute">Prepared by itself, for your approval: {(Object.keys(LABEL) as (keyof AutopilotSettings)[]).map((k) => <label key={k} style={{ marginRight: 12 }}><input type="checkbox" checked={v[k]} onChange={async (e) => { setErr(await post("/api/sales", { action: "autopilot", settings: { [k]: e.target.checked } })); r.refresh(); }} /> {LABEL[k]}</label>)}{err && <span className="bad">{err}</span>}</p>;
+  return <p className="mute">Prepared by itself, for your approval: {(Object.keys(LABEL) as (keyof AutopilotSettings)[]).map((k) => <label key={k} style={{ marginRight: 12 }}><input key={String(v[k])} type="checkbox" defaultChecked={v[k]} onChange={async (e) => { setErr(await post("/api/sales", { action: "autopilot", settings: { [k]: e.target.checked } })); r.refresh(); }} /> {LABEL[k]}</label>)}{err && <span className="bad">{err}</span>}</p>;
 }
 
 type Sh = { carrier: string; vessel: string; closing: string; etd: string; eta: string; status: string };
@@ -24,7 +24,7 @@ export function BookingForm({ orderId, sh, docs }: { orderId: string; sh?: Sh; d
         <button className="btn" onClick={() => send({ booking: { carrier: f.carrier, vessel: f.vessel, closing: f.closing, etd: f.etd, eta: f.eta } })}>{sh ? "Change the booking" : "Save the booking"}</button>
       </div>
       {sh && <div className="row"><label>Container is <select value={sh.status} onChange={(e) => send({ status: e.target.value })}>{["booked", "docs", "gated-in", "sailed", "arrived"].map((x) => <option key={x}>{x}</option>)}</select></label>
-        {docs.map((d) => <label key={d.name}><input type="checkbox" checked={d.done} onChange={(e) => send({ document: d.name, done: e.target.checked })} /> {d.name}</label>)}</div>}
+        {docs.map((d) => <label key={d.name}><input key={String(d.done)} type="checkbox" defaultChecked={d.done} onChange={(e) => send({ document: d.name, done: e.target.checked })} /> {d.name}</label>)}</div>}
       {err && <p className="bad">{err}</p>}
     </div>
   );

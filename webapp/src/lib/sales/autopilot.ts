@@ -17,24 +17,24 @@ import { receivables, reminderDraft, type Receivable } from "../agents/finance";
 import { buyerKey, buyerOf } from "../agents/customer";
 import { priceFor, proposeOrder, proposePo, proposeQuote, proposeReminder, quoteText, type Priced } from "./steps";
 import { tellBuyer, type MsgOpts, type Told } from "./messages";
-import { sampleOrder } from "./money";
+import { sampleInquiry, sampleOrder } from "./money";
 import { sales } from "./prospect";
 import { draftFor, outreachDue } from "./run";
 import type { AutopilotSettings } from "./types";
 
 export const AUTO: AutopilotSettings = { quotes: true, orders: true, reminders: true, outreach: true };
 export const autopilotOf = (s: Pick<Store, "sales">): AutopilotSettings => ({ ...AUTO, ...(s.sales?.autopilot ?? {}) });
-const WAIT_H = 2, FRESH_DAYS = 14, REMIND_GAP = 7, PER_PASS = 5, BACKLOG = 30, FROM = 6, TO = 22;           // an own conversation gets two hours first; no new cards when 30 already wait; not at night
+const WAIT_H = 2, FRESH_DAYS = 14, REMIND_GAP = 7, PER_PASS = 5, BACKLOG = 30, LOOK_BACK = 2 * 86400000, FROM = 6, TO = 22;           // an own conversation gets two hours first; no new cards when 30 already wait; not at night
 
 export type Step = { key: string; kind: "quote"; inq: Inquiry; x: Priced; b?: BuyerProfile } | { key: string; kind: "order"; inq: Inquiry; productId: string; price: number; quoteId: string; b: BuyerProfile } | { key: string; kind: "po"; order: Order } | { key: string; kind: "reminder"; r: Receivable } | { key: string; kind: "outreach"; leadId: string; step: 2 | 3 };
 const filed = (s: Store, type: string, k: string, v: string) => s.proposals.filter((p) => p.action.type === type && (p.action.data as Record<string, unknown>)[k] === v);
 
 /** What can be prepared right now. Pure: reads the store, changes nothing. */
 export function plan(s: Store, now = Date.now()): Step[] {
-  const on = autopilotOf(s), out: Step[] = [], seen = new Set<string>();
+  const on = autopilotOf(s), out: Step[] = [], seen = new Set<string>(), from = s.sales?.since ? Date.parse(s.sales.since) - LOOK_BACK : 0;
   for (const inq of [...s.inquiries].sort((a, c) => c.createdAt.localeCompare(a.createdAt))) {               // newest first: an older message of the same buyer does not get a quote of its own
     const b = buyerOf(s, inq), id = b?.id ?? buyerKey(inq).id; if (seen.has(id)) continue; if (inq.status === "new" && !inq.clarify?.needed && inq.parsed.qtyT && inq.parsed.container && inq.parsed.country) seen.add(id); else continue;
-    if (!on.quotes || now - Date.parse(inq.createdAt) > FRESH_DAYS * 86400000 || b?.doNotContact || inq.ai?.flags.length || inq.ai?.conflicts.length || filed(s, "send_quote", "inquiryId", inq.id).length) continue;
+    if (!on.quotes || sampleInquiry(inq) || Date.parse(inq.createdAt) < from || now - Date.parse(inq.createdAt) > FRESH_DAYS * 86400000 || b?.doNotContact || inq.ai?.flags.length || inq.ai?.conflicts.length || filed(s, "send_quote", "inquiryId", inq.id).length) continue;
     const last = b?.thread?.at(-1); if (last && (last.from === "owner" || hoursSince(last.t, now) < WAIT_H) || (b && ["lost", "ready", "won"].includes(dealOf(b).stage))) continue;
     const x = priceFor(s, inq); if (x?.sure && !isExamplePrice(x.product)) out.push({ key: `quote:${inq.id}`, kind: "quote", inq, x, b });
   }
@@ -85,6 +85,7 @@ const g = globalThis as unknown as { __autopilot?: { busy: boolean; last: number
 export async function autopilot(o: MsgOpts = {}, now = Date.now()): Promise<string[]> {
   const st = st8(); if (st.busy) return []; st.busy = true; const done: string[] = [];
   try {
+    if (!load().sales?.since) transact((x) => { sales(x).since = new Date(now).toISOString(); });      // first run on this data: what is older than two days was answered by hand
     const s = load(); if (s.proposals.filter((p) => p.status === "pending").length >= BACKLOG) return [];
     for (const x of plan(s, now).filter((y) => (st.rest.get(y.key) ?? 0) < now).slice(0, PER_PASS)) {
       try { if (await file(x, o)) done.push(x.key); else st.rest.set(x.key, now + 6 * 3600000); }

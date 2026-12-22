@@ -8,11 +8,13 @@ import { claimsCheck } from "../agents/marketing";
 import { procurementPlan } from "../agents/procurement";
 import { reminderDraft, type Receivable } from "../agents/finance";
 import { floorFob, quote, type QuoteResult } from "../agents/quote";
+import { estimateFreight } from "../agents/freight";
+import { MOQ } from "../agents/rfq";
 import { isLargeOrder, largeOrderNote } from "../agents/orders";
 import type { Told } from "./messages";
 
 const DEFAULT_GRADE = { coconut: "coco-premium", "bbq-coconut": "bbq-coco-premium", sawdust: "saw-bc", hardwood: "hard-tamarind" } as const;
-export interface Priced { product: Product; q: QuoteResult; price: number; withInner: boolean; sure: boolean }   // sure: the buyer named the grade, or there is only one
+export interface Priced { product: Product; q: QuoteResult; price: number; withInner: boolean; sure: boolean; freight?: { perTon: number; date: string; cfr: number } }   // freight: only when he asked for a delivered price and a recent forwarder quote exists. sure: the buyer named the grade, or there is only one
 /** The offer for an inquiry: which product, and the price the rules give. The text, the button and the proposal all use this price. */
 export function priceFor(s: Store, inq: Inquiry): Priced | null {
   const p = inq.parsed, inCat = s.products.filter((x) => x.category === p.category), id = p.productId ?? (inCat.length === 1 ? inCat[0].id : p.category ? DEFAULT_GRADE[p.category] : "");
@@ -20,12 +22,14 @@ export function priceFor(s: Store, inq: Inquiry): Priced | null {
   const withInner = /inner|iç kutu|1\s*kg (box|retail)/i.test(inq.raw) && !!product.listPriceAltUsdT;
   const q = quote({ product, qtyT: p.qtyT, container: p.container, incoterm: p.incoterm ?? "FOB", country: p.country, targetPriceUsdT: p.targetPriceUsdT, withInner }, s.settings);
   const price = q.verdict === "accept" ? p.targetPriceUsdT! : q.verdict === "counter" && q.counterUsdT ? Math.min(q.counterUsdT, q.listFobUsdT) : q.listFobUsdT;
-  return { product, q, price, withInner, sure: !!p.productId || inCat.length === 1 };
+  const out: Priced = { product, q, price, withInner, sure: !!p.productId || inCat.length === 1 };
+  if (p.incoterm === "CIF" || p.incoterm === "CFR") { const e = estimateFreight(s, p.destination ?? p.country, p.container, s.today, undefined, p.country); if (e && !e.stale) { const perTon = Math.round(e.usd / MOQ[p.container].max); out.freight = { perTon, date: e.cited.map((c) => c.quotedOn).sort().at(-1)!, cfr: Math.round(price) + perTon }; } }
+  return out;
 }
 export function quoteText(inq: Inquiry, x: Priced): string {
   const p = inq.parsed;
   return [`Hello${p.buyerName ? ` ${p.buyerName}` : ""},`, "", `Thank you for your inquiry. We can supply ${x.product.name}, ${p.qtyT} tonnes in ${Math.max(1, x.q.containers)} x ${p.container} container${x.q.containers > 1 ? "s" : ""}.`,
-    `Price: USD ${x.price} per tonne FOB Central Java${x.withInner ? ", with 1 kg inner boxes" : ""}. Sea freight to ${p.destination ?? p.country} is not included.`, `Packing: ${x.withInner ? "10 kg master box with 1 kg inner boxes" : x.product.packing}. Specification: ${x.product.spec}.`,
+    `Price: USD ${x.price} per tonne FOB Central Java${x.withInner ? ", with 1 kg inner boxes" : ""}. ${x.freight ? `Sea freight to ${p.destination ?? p.country} is now about USD ${x.freight.perTon} per tonne (forwarder quote of ${x.freight.date}), so about USD ${x.freight.cfr} per tonne delivered to the port. Freight changes every week or two; the product price stays.` : `Sea freight to ${p.destination ?? p.country} is not included.`}`, `Packing: ${x.withInner ? "10 kg master box with 1 kg inner boxes" : x.product.packing}. Specification: ${x.product.spec}.`,
     `Production takes about ${p.container === "20ft" ? 10 : 14} days, plus 3-6 days for packing. Every batch is lab-verified before shipment.`, "A down payment is needed to start production. Which payment terms do you prefer?",
     p.missing.filter((m) => !/payment|incoterm|buyer/i.test(m)).length ? `To finalise the quote, could you confirm: ${p.missing.filter((m) => !/payment|incoterm|buyer/i.test(m)).join(", ")}?` : "", "", "Iko, PT Kraka Coal Indonesia"].filter((l, i, a) => l || a[i - 1]).join("\n");
 }

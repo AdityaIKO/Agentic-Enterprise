@@ -18,14 +18,15 @@ export const PRIOR: Partial<Record<Stage, number>> = { new: 0.02, engaged: 0.05,
 const INTEREST: Record<string, number> = { none: 0.4, low: 0.7, medium: 1, high: 1.4, "very high": 1.8 }, WEIGHT = 12;   // WEIGHT: how many finished leads it takes for his own results to count as much as the table
 const idx = (x: string) => (STAGES as readonly string[]).indexOf(x);
 
-/** Of the finished leads that reached this stage, how many ordered. */
-export function winRate(s: Store, stage: Stage): { p: number; n: number; won: number } {
+/** Of the finished leads that reached this stage, how many ordered. Buyers who wrote to him and companies he wrote to are counted apart: a few orders
+ *  from people who came by themselves say nothing about cold letters. The rarer an order is at a stage, the more results it takes to move its chance. */
+export function winRate(s: Store, stage: Stage, origin: LeadRecord["origin"] = "inbound"): { p: number; n: number; won: number } {
   let n = 0, won = 0;
   for (const r of liveRecords(s)) {
-    if (sample(s, r)) continue; const reached = Math.max(idx(r.lastMain), ...r.history.map((h) => idx(h.to))), ordered = reached >= idx("order"), over = ordered || r.stage === "lost" || r.stage === "do_not_contact" || r.stage === "quiet";
+    if (r.origin !== origin || sample(s, r)) continue; const reached = Math.max(idx(r.lastMain), ...r.history.map((h) => idx(h.to))), ordered = reached >= idx("order"), over = ordered || r.stage === "lost" || r.stage === "do_not_contact" || r.stage === "quiet";
     if (over && reached >= idx(stage)) { n++; if (ordered) won++; }
   }
-  const prior = PRIOR[stage] ?? 0.02; return { p: (prior * WEIGHT + won) / (WEIGHT + n), n, won };
+  const prior = PRIOR[stage] ?? 0.02, weight = Math.max(WEIGHT, 1 / prior); return { p: (prior * weight + won) / (weight + n), n, won };
 }
 
 let shipped: { orders: Set<string>; leads: Set<string> } | null = null;
@@ -33,7 +34,9 @@ const demo = () => { if (!shipped) { const d = seedStore(); shipped = { orders: 
 /** The records the app ships with to show how it works. They never lead to an automatic step. */
 export const sampleOrder = (o?: { id: string; buyer: string }) => !!o && demo().orders.has(`${o.id}|${o.buyer}`);
 export const sampleLead = (l?: Lead) => !!l && l.source === "sample" && demo().leads.has(l.id);
-function sample(s: Store, r: LeadRecord) { const l = r.prospectId ? s.leads.find((x) => x.id === r.prospectId) : undefined; if (sampleLead(l)) return true; const o = s.orders.filter((x) => x.leadId === r.id); return o.length > 0 && o.every(sampleOrder); }
+/** From the "Simulate an inquiry" button of the Office. */
+export const sampleInquiry = (i?: Inquiry) => i?.source?.from === "SAMPLE";
+function sample(s: Store, r: LeadRecord) { const iq = s.inquiries.filter((i) => i.leadId === r.id); if (iq.length && iq.every(sampleInquiry)) return true; const l = r.prospectId ? s.leads.find((x) => x.id === r.prospectId) : undefined; if (sampleLead(l)) return true; const o = s.orders.filter((x) => x.leadId === r.id); return o.length > 0 && o.every(sampleOrder); }
 
 export interface Deal { rec: LeadRecord; name: string; country?: string; product?: Product; tonnes: number; assumed: string[]; marginPerT: number; profit: number; p: number; expected: number; why: string; inquiry?: Inquiry }
 const FIRST_ORDER_MAX = 4;   // containers: a stranger who says "500 tonnes a month" is counted as a first order of at most this
@@ -51,7 +54,7 @@ export function deals(s: Store): Deal[] {
     const agreed = s.proposals.filter((p) => p.action.type === "send_quote" && p.status === "approved" && inqs.some((i) => i.id === (p.action.data as { inquiryId?: string }).inquiryId)).at(-1), quoted = Number((agreed?.action.data as { priceUsdT?: number })?.priceUsdT) || 0;
     const marginPerT = quoted && product ? quoted - product.supplierPriceUsdT : list, box = of("container") ?? "40ft", asked = of("qtyT") as number | undefined;
     const cap = FIRST_ORDER_MAX * MOQ["40ft"].max, tonnes = asked ? Math.min(asked, cap) : MOQ[box].max; if (!asked) assumed.push("one container"); else if (asked > cap) assumed.push(`first order of ${cap} t, he says ${asked} t`);
-    const w = winRate(s, r.stage), boost = b?.interest ? INTEREST[b.interest.level] : l ? (l.tier === "A" ? 1.3 : l.tier === "B" ? 0.8 : 0.4) : 1, ready = b && dealOf(b).stage === "ready", p = Math.min(0.9, ready ? Math.max(0.6, w.p) : w.p * boost), profit = Math.max(0, marginPerT) * tonnes;
+    const w = winRate(s, r.stage, r.origin), boost = b?.interest ? INTEREST[b.interest.level] : l ? (l.tier === "A" ? 1.3 : l.tier === "B" ? 0.8 : 0.4) : 1, ready = b && dealOf(b).stage === "ready", p = Math.min(0.9, ready ? Math.max(0.6, w.p) : w.p * boost), profit = Math.max(0, marginPerT) * tonnes;
     out.push({ rec: r, name: !b && l ? l.companyName : r.name, country: r.country, product, tonnes, assumed, marginPerT, profit, p, expected: profit * p, inquiry: inqs[0],
       why: `${tonnes} t x USD ${Math.round(marginPerT)}/t x ${Math.round(p * 100)}% chance (${ready ? "ready to order" : STAGE_NAME[r.stage]}${b?.interest ? `, ${b.interest.level} interest` : l ? `, tier ${l.tier}` : ""}${w.n ? `, ${w.won} of your ${w.n} finished leads at this stage ordered` : ""})${assumed.length ? `; assumed: ${assumed.join(", ")}` : ""}` });
   }

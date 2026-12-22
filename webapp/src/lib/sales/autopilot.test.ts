@@ -16,6 +16,7 @@ import { priceFor, quoteText, proposeOrder } from "./steps";
 import { figures, messageProblems, tellBuyer } from "./messages";
 import { book, docDone, markPaid, markUnpaid, moveShipment } from "./progress";
 import { floorFob } from "../agents/quote";
+import { SAMPLE_FROM } from "../office/ask";
 
 const HOUR = 3600000, ago = (h: number) => new Date(Date.now() - h * HOUR).toISOString();
 /** A store with the owner's own prices (USD 10 above the shipped examples) and none of the demo records. */
@@ -54,6 +55,17 @@ test("an approved quote counts as sent: his turn now, and a follow-up when he st
   transact((s) => { s.buyers![id].thread!.at(-1)!.t = ago(4 * 24); }); assert.equal(followUpCandidates(load())[0].kind, "quote_nudge");
 });
 
+test("quote: he asks for CIF and a recent forwarder quote exists: price, freight and the sum, with the date; an old rate is not used", async () => {
+  clean(); await ask(FULL.replace("FOB price please", "CIF price please")); const base = load().inquiries[0]; assert.match(quoteText(base, priceFor(load(), base)!), /Sea freight to Beirut is not included/);
+  const today = load().today; transact((s) => { s.freightRates = [{ id: "F1", lane: "Beirut", container: "40ft", usd: 2700, quotedOn: today, source: "forwarder" } as never]; }); const s = load(), x = priceFor(s, s.inquiries[0])!; assert.equal(x.freight?.perTon, 100); assert.equal(x.freight?.cfr, x.price + 100);
+  assert.match(quoteText(s.inquiries[0], x), new RegExp(`about USD 100 per tonne \\(forwarder quote of ${today}\\), so about USD ${x.price + 100}`)); transact((y) => { y.freightRates![0].quotedOn = "2025-01-01"; }); assert.equal(priceFor(load(), load().inquiries[0])!.freight, undefined);
+});
+
+test("what was there before the autopilot is left alone; a simulated inquiry never gets a quote", async () => {
+  clean(); await ask(FULL, 80); assert.equal(plan(load()).length, 1); assert.deepEqual(await autopilot({ cfg: null }), [], "three days old at the first run: handled by hand"); assert.ok(load().sales!.since); await ask(FULL.replace("Karim Haddad", "Omar Said"), 5); assert.equal(plan(load()).length, 1);
+  transact((s) => { s.inquiries[0].source!.from = SAMPLE_FROM; }); assert.deepEqual(plan(load()), []); assert.ok(!deals(load()).some((d) => d.inquiry?.source?.from === SAMPLE_FROM));
+});
+
 test("from yes to cash: order at the approved price, PO only after the down payment, balance invoice, reminders once a week", async () => {
   clean(); const i = await ask(FULL); await autopilot({ cfg: null }); const q = pend("send_quote")[0], price = (q.action.data as { priceUsdT: number }).priceUsdT; transact((s) => decide(s, q.id, "approved"));
   assert.deepEqual(plan(load()), [], "no order before the buyer says yes"); const id = Object.keys(load().buyers!)[0]; transact((s) => { addBuyerMessage(s, s.buyers![id], "We confirm the order, please send the proforma invoice."); });
@@ -83,7 +95,7 @@ test("the money list: value x chance, own results move the chance, one line per 
   assert.equal(k.tonnes, 25); assert.equal(k.marginPerT, prod.listPriceUsdT - prod.supplierPriceUsdT); assert.ok(Math.abs(k.expected - k.profit * k.p) < 0.01); assert.ok(d.find((x) => /Peter/.test(x.name))!.tonnes <= 108, "a stranger's 500 tonnes count as a first order"); assert.match(k.why, /25 t x USD \d+\/t x \d+% chance/);
   const m = moves(s); assert.equal(m.length, 2); assert.ok(m.every((x) => x.kind === "quote")); assert.ok(m[0].usd >= m[1].usd); assert.equal(pipeline(s).example, false); assert.match(moneyText(s), /What earns the most now:\n1\. /);
   assert.ok(Math.abs(winRate(s, "specs_known").p - PRIOR.specs_known!) < 1e-9); transact((x) => { for (let i = 0; i < 12; i++) x.leadRecords![`LEAD-9${i}00`] = { ...Object.values(x.leadRecords!)[0], id: `LEAD-9${i}00`, stage: i < 9 ? "order" : "lost", lastMain: i < 9 ? "order" : "quoted", history: [] }; });
-  const w = winRate(load(), "specs_known"); assert.equal(w.n, 12); assert.equal(w.won, 9); assert.ok(w.p > 0.4, "nine of twelve ordered: the chance follows"); assert.ok(sampleOrder({ id: "SO-2401", buyer: "Al Nour Trading" })); assert.ok(!sampleOrder({ id: "SO-2401", buyer: "Real Buyer" }));
+  const w = winRate(load(), "specs_known"); assert.equal(w.n, 12); assert.equal(w.won, 9); assert.ok(w.p > 0.4, "nine of twelve ordered: the chance follows"); assert.equal(winRate(load(), "specs_known", "outbound").n, 0, "cold letters are counted apart"); assert.ok(winRate(load(), "new").p < 0.2, "and a rare event moves slowly"); assert.ok(sampleOrder({ id: "SO-2401", buyer: "Al Nour Trading" })); assert.ok(!sampleOrder({ id: "SO-2401", buyer: "Real Buyer" }));
 });
 
 test("the message in the buyer's language keeps every figure, or the English text stands", async () => {
