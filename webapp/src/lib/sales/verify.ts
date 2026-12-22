@@ -12,9 +12,13 @@ const text = (html: string) => html.replace(/<script[\s\S]*?<\/script>|<style[\s
 
 async function page(url: URL, f: FetchFn): Promise<{ html: string; url: URL } | null> {
   try {
-    if (!(await robotsAllows(url, f))) return null;
-    const r = await f(url.toString(), { headers: { "user-agent": "Mozilla/5.0 (compatible; business-research)", accept: "text/html" }, signal: AbortSignal.timeout(10000), redirect: "follow" });
-    const end = publicUrl(r.url || url.toString()); if (!r.ok || !end || !/html|text/.test(r.headers.get("content-type") ?? "text/html")) return null;
+    let end: URL | null = url, r: Response | undefined;
+    for (let hop = 0; end && hop < 4; hop++) {                                                            // every redirect is checked like the first address: a page must not send us to a machine in the house
+      if (!(await robotsAllows(end, f))) return null;
+      r = await f(end.toString(), { headers: { "user-agent": "Mozilla/5.0 (compatible; business-research)", accept: "text/html" }, signal: AbortSignal.timeout(10000), redirect: "manual" });
+      const to = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null; if (!to) break; end = publicUrl(new URL(to, end).toString()); r = undefined;
+    }
+    if (!r?.ok || !end || !/html|text/.test(r.headers.get("content-type") ?? "text/html")) return null;
     return { html: (await r.text()).slice(0, 500000), url: end };
   } catch { return null; }
 }

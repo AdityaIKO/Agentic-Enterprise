@@ -1,4 +1,5 @@
-import type { Order, Store } from "./types";
+import type { BuyerProfile, Order, Store } from "./types";
+import { addOwnerMessage } from "./leads/conversation";
 import { audit, localDay, uid } from "./store";
 import { emit } from "./agents/bus";
 import { applyFix } from "./ops/fixes";
@@ -7,6 +8,10 @@ import { buyerKey, buyerOf } from "./agents/customer";
 import { editableText, recordFeedback, similarity, codeLabel, type RejectCode } from "./feedback";
 
 export interface DecideOpts { confirmLarge?: boolean; reason?: { code: RejectCode; text?: string }; editedText?: string; system?: boolean }
+
+/** An approved message counts as sent, so the conversation knows it is the buyer's turn and a follow-up comes when he stays silent. Logged once, also when
+ *  the owner logs the same text himself. Only for buyers whose conversation is kept. */
+function logSent(s: Store, b: BuyerProfile | undefined, text?: string) { if (b?.thread?.length && text?.trim() && !b.thread.slice(-6).some((m) => m.from === "owner" && m.text.trim() === text.trim())) addOwnerMessage(s, b, text, { channel: "approved" }); }
 
 /** Executes an approved proposal. Agents never call this themselves: only a human decision does. */
 export function decide(s: Store, id: string, decision: "approved" | "rejected", actor = "owner", opts: DecideOpts = {}) {
@@ -35,6 +40,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
   switch (a.type) {
     case "send_quote": {
       const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (inq) inq.status = "quoted";
+      logSent(s, inq ? buyerOf(s, inq) : undefined, p.detail);
       break;
     }
     case "create_order": {
@@ -65,6 +71,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
       break;
     }
     case "follow_up":
+      logSent(s, s.buyers?.[d.buyerId], String(d.text ?? ""));
       audit(s, "system", "follow_up.recorded", `${p.id} approved. You send the message yourself (copy the text) or through an integration you connect.`);
       break;
     case "system_fix":                                       // a Division 7 repair: runs now, checked again at the next reliability run

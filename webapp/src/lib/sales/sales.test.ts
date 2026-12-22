@@ -93,6 +93,12 @@ test("a full run: finds, refuses, checks, scores, prepares messages for approval
   transact((x) => decide(x, p2.id, "rejected", "owner", { reason: { code: "other" } })); assert.equal(outreachDue(load()).length, 0, "a rejected follow-up is not written again every night");
 });
 
+test("eight first messages may wait, then the night search stops until the owner has decided; a redirect into the own network is not followed", async () => {
+  fresh(); let asked = 0; const at = new Date(); at.setHours(5, 0, 0, 0); transact((s) => { for (let i = 0; i < 8; i++) s.proposals.push({ id: `P${i}`, createdAt: at.toISOString(), agent: "Lead finder", title: "", summary: "", level: 2, status: "pending", action: { type: "send_outreach", data: { leadId: `x${i}`, step: 1 } } } as never); });
+  const d = { research: async () => { asked++; return { value: { companies: [] } }; } }; assert.equal(await salesTick(at, d), null); assert.equal(asked, 0); assert.equal(await salesTick(at, d), null, "asked once a day"); assert.ok(load().audit.some((a) => /no new search/.test(a.detail)));
+  const seen: string[] = [], f: FetchFn = async (u) => { seen.push(u); return /robots/.test(u) ? new Response("", { status: 404 }) : new Response("", { status: 302, headers: { location: "http://192.168.1.1/admin" } }); }; const k = await checkCandidate(C(), f); assert.equal(k.seen, "not reachable"); assert.ok(!seen.some((u) => /192\.168/.test(u)));
+});
+
 test("a company the reviewer would not write to is set aside with the reason; the owner can still ask for a message", async () => {
   fresh(); transact((s) => { s.leads.push(lead({ prospect: { runId: "r", arm: { market: "Germany", category: "coconut", angle: "" }, evidence: "x", evidenceUrl: "https://a.de", seen: "confirmed" } satisfies Prospect })); });
   const write = async () => ({ subject: "s", body: DE, meaning: "", lang: "de", byModel: true, drop: "sells flowers" }); assert.equal(await draftFor(load().leads[0], 1, write), false); assert.equal(load().leads[0].status, "skip"); assert.equal(load().leads[0].prospect!.reviewer, "sells flowers");

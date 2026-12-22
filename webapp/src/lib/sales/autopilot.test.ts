@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { load, transact } from "../store";
 import { decide } from "../governance";
 import { intakeMessage } from "../agents/intake";
-import { addBuyerMessage, addOwnerMessage } from "../leads/conversation";
+import { addBuyerMessage, addOwnerMessage, dealOf } from "../leads/conversation";
 import { syncLeads } from "../agents/registry";
 import { followUpCandidates } from "../agents/followup";
 import { runRoutine } from "../routines";
@@ -46,6 +46,12 @@ test("quote: a conversation the owner answers himself is left to him", async () 
   transact((s) => { addBuyerMessage(s, s.buyers![id], FULL, { t: ago(1), ref: i.id }); }); assert.deepEqual(plan(load()), [], "two hours belong to him"); assert.equal(plan(load(), Date.now() + 2 * HOUR).length, 1);
   transact((s) => { s.inquiries[0].parsed.buyerName = "Karim H."; }); assert.deepEqual(plan(load()), [], "still his buyer after the name was corrected");
   transact((s) => addOwnerMessage(s, s.buyers![id], "Hello Karim, our price is USD 1037 FOB.")); assert.deepEqual(plan(load(), Date.now() + 5 * HOUR), [], "he answered");
+});
+
+test("an approved quote counts as sent: his turn now, and a follow-up when he stays silent", async () => {
+  clean(); const i = await ask(FULL); const id = Object.keys(load().buyers!)[0]; transact((s) => { addBuyerMessage(s, s.buyers![id], FULL, { t: ago(5), ref: i.id }); }); await autopilot({ cfg: null }); const q = pend("send_quote")[0]; assert.equal(moves(load())[0].kind, "answer"); assert.equal(moves(load())[0].ready, q.id);
+  transact((s) => decide(s, q.id, "approved")); const b = load().buyers![id]; assert.equal(b.thread!.at(-1)!.from, "owner"); assert.equal(b.thread!.at(-1)!.text, q.detail); assert.equal(dealOf(b).stage, "quoted"); assert.deepEqual(moves(load()), []);
+  transact((s) => { s.buyers![id].thread!.at(-1)!.t = ago(4 * 24); }); assert.equal(followUpCandidates(load())[0].kind, "quote_nudge");
 });
 
 test("from yes to cash: order at the approved price, PO only after the down payment, balance invoice, reminders once a week", async () => {

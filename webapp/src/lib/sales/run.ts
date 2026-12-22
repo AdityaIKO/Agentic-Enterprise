@@ -28,7 +28,7 @@ async function research(arm: Arm, known: string[]): Promise<{ value: { companies
   if (!planOn() && discoverConfigured()) {                                                             // the older way: a search key, titles and snippets only
     try { const r = await searchWeb(`${arm.angle} ${arm.market}`); return { value: { companies: r.map((x) => ({ x, c: candidateFromResult(x, arm.market) })).filter((y) => y.c).map(({ x, c }) => ({ name: c!.companyName!, website: c!.website ?? "", basedIn: "", type: c!.type ?? "unknown", evidence: x.snippet, evidenceUrl: x.url, email: "", fit: "possible" })) } }; } catch (e) { return { value: null, error: (e as Error).message }; }
   }
-  const system = ["Search the web and return real companies.", "Run several different searches, in English and in the language of the market, and use the words the trade uses there. Look at what each result says the company does.",
+  const system = ["Search the web and return real companies.", "Make four to six different searches, no more: in English and in the language of the market, with the words the trade uses there. Look at what each result says the company does, and prefer results that show several companies at once.",
     `Up to 8 companies based in the market. website: the company's own site, or empty. basedIn: city and country as the page gives them. type: what they do; "producer" if they make charcoal, "retailer" if they only sell to consumers. evidence: one or two factual sentences from the results that show they import, wholesale or distribute this kind of product, including anything that speaks against them. evidenceUrl: the page it comes from. email: only if a result shows it, otherwise empty. fit: "strong" when the results show them importing or distributing this kind of product in volume; "possible" when they sell it wholesale but importing is not shown; "weak" when something speaks against a full container of this product (buys by the pallet, sells another kind of charcoal, small shop).`].join("\n");
   return aiResearch("prospect.research", { system: withBrief("Buyer researcher", system), validate: FOUND, user: `Market: ${arm.market}\nProduct we sell: ${CATEGORY_LABEL[arm.category]}, by the 20ft or 40ft container\nLook for: ${arm.angle}\n${known.length ? `We already have these, do not return them: ${known.join("; ")}` : ""}` });
 }
@@ -46,6 +46,9 @@ const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status =
 const g = globalThis as unknown as { __prospecting?: boolean };
 export const prospectingNow = () => !!g.__prospecting;
 export interface RunReport { runs: ProspectRun[]; drafts: number; error?: string }
+/** So many first messages may wait for the owner. Beyond that nothing new is searched or written at night: a pile nobody reads helps nobody and costs usage. */
+export const MAX_WAITING = 8;
+const waitingOutreach = (s: Store) => s.proposals.filter((p) => p.status === "pending" && p.action.type === "send_outreach").length;
 /** One full run. by: "nightly" or the owner. */
 export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]; now?: number } = {}): Promise<RunReport> {
   if (g.__prospecting) return { runs: [], drafts: 0, error: "a run is already going" };
@@ -71,8 +74,8 @@ export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]
       out.runs.push(run); if (found.error && /limit|cap of|paused|not (?:installed|signed)/.test(found.error)) { out.error = found.error; break; }
     }
     // messages: today's best new companies first, then earlier good ones that never got one, then follow-ups that are due
-    const s0 = load(), fresh = s0.leads.filter((l) => l.prospect && !l.prospect.reviewer && l.tier !== "C" && l.prospect.fit !== "weak" && ["new", "verified"].includes(l.status) && !l.outreach.length && !waiting(s0, l.id) && !refused(s0, l.id, 1)).sort((a, b) => b.score - a.score);
-    for (const l of fresh.slice(0, cfg.drafts)) { const n = await draftFor(l, 1, write); if (n) { out.drafts++; const r = out.runs.find((x) => x.kept.includes(l.id)); if (r) r.drafts++; } }
+    const s0 = load(), fresh = s0.leads.filter((l) => l.prospect && !l.prospect.reviewer && l.tier !== "C" && l.prospect.fit !== "weak" && ["new", "verified"].includes(l.status) && !l.outreach.length && !!(l.email || l.website || l.linkedinUrl) && !waiting(s0, l.id) && !refused(s0, l.id, 1)).sort((a, b) => b.score - a.score);
+    for (const l of fresh.slice(0, Math.min(cfg.drafts, Math.max(0, MAX_WAITING - waitingOutreach(s0))))) { const n = await draftFor(l, 1, write); if (n) { out.drafts++; const r = out.runs.find((x) => x.kept.includes(l.id)); if (r) r.drafts++; } }
     transact((s) => {
       const p = sales(s).prospecting; for (const r of out.runs) { const x = p?.runs.find((y) => y.id === r.id); if (x) x.drafts = r.drafts; }
       const kept = out.runs.reduce((a, r) => a + r.kept.length, 0); if (!out.runs.length && !out.drafts) return;
@@ -102,7 +105,9 @@ export const outreachDue = (s: Store): Lead[] => s.leads.filter((x) => x.status 
 export async function salesTick(now = new Date(), d: Deps = {}): Promise<RunReport | null> {
   const s = load(), cfg = settingsOf(s), date = localDay(now), hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   if (!cfg.on || g.__prospecting || (!canProspect() && !d.research) || hhmm < cfg.time || s.sales?.prospecting?.lastDate === date) return null;
-  transact((x) => { (sales(x).prospecting ??= { runs: [] }).lastDate = date; });                        // marked first: a crash must not repeat the searches all day
+  const full = waitingOutreach(s) >= MAX_WAITING;
+  transact((x) => { (sales(x).prospecting ??= { runs: [] }).lastDate = date; if (full) audit(x, "Buyer researcher", "prospects.skipped", `${MAX_WAITING} or more first messages already wait for the owner: no new search`); });   // marked first: a crash must not repeat the searches all day
+  if (full) return null;
   return prospect("nightly", d, { now: now.getTime() });
 }
 /** Where the owner can send an approved message with one tap: his own Gmail with everything filled in. Only where e-mail is acceptable and the address is known. */
