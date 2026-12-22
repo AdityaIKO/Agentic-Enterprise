@@ -1,0 +1,112 @@
+/** The prospecting run: every night, or when the owner presses the button.
+ *   1. pick the next market and product (prospect.ts), 2. the buyer researcher searches the web, 3. code refuses competitors, shops and duplicates,
+ *   4. the pages behind the rest are opened and checked (verify.ts) and the legal entity is looked up, 5. they are scored like any lead,
+ *   6. the best get a message written and reviewed (outreach.ts), which waits for the owner as a proposal. The second and third message
+ *   are prepared by the autopilot when their day comes. All slow work happens outside the data transaction; nothing is sent from here. */
+import type { Lead, Store } from "../types";
+import { load, transact, uid, audit, propose, localDay } from "../store";
+import { aiResearch, obj, str, oneOf, arr } from "../ai/gateway";
+import { withBrief } from "../agents/briefs";
+import { emit } from "../agents/bus";
+import { syncLeads } from "../agents/registry";
+import { scoreLead, gleifLookup, discoverConfigured, searchWeb, candidateFromResult } from "../agents/leads";
+import { CATEGORY_LABEL } from "../agents/rfq";
+import { claimsCheck } from "../agents/marketing";
+import { detectInjection } from "../ai/guard";
+import { planOn } from "../ai/plan";
+import { nextArms, refuse, sales, settingsOf, toLead, publicUrl, type Candidate } from "./prospect";
+import { checkCandidate, type FetchFn } from "./verify";
+import { writeOutreach, type Outreach } from "./outreach";
+import { mailNote, marketOf } from "./markets";
+import type { Arm, ProspectRun } from "./types";
+
+const FOUND = obj<{ companies: Candidate[] }>({ companies: arr(obj<Candidate>({ name: str(120), website: str(300), basedIn: str(120), type: oneOf("importer", "distributor", "wholesaler", "brand", "retailer", "producer", "unknown") as never, evidence: str(700), evidenceUrl: str(600), email: str(120), fit: oneOf("strong", "possible", "weak") as never }), 10) });
+export interface Deps { research?: (arm: Arm, known: string[]) => Promise<{ value: { companies: Candidate[] } | null; error?: string }>; fetch?: FetchFn; write?: typeof writeOutreach; legal?: typeof gleifLookup }
+export const canProspect = () => planOn() || discoverConfigured();
+
+async function research(arm: Arm, known: string[]): Promise<{ value: { companies: Candidate[] } | null; error?: string }> {
+  if (!planOn() && discoverConfigured()) {                                                             // the older way: a search key, titles and snippets only
+    try { const r = await searchWeb(`${arm.angle} ${arm.market}`); return { value: { companies: r.map((x) => ({ x, c: candidateFromResult(x, arm.market) })).filter((y) => y.c).map(({ x, c }) => ({ name: c!.companyName!, website: c!.website ?? "", basedIn: "", type: c!.type ?? "unknown", evidence: x.snippet, evidenceUrl: x.url, email: "", fit: "possible" })) } }; } catch (e) { return { value: null, error: (e as Error).message }; }
+  }
+  const system = ["Search the web and return real companies.", "Run several different searches, in English and in the language of the market, and use the words the trade uses there. Look at what each result says the company does.",
+    `Up to 8 companies based in the market. website: the company's own site, or empty. basedIn: city and country as the page gives them. type: what they do; "producer" if they make charcoal, "retailer" if they only sell to consumers. evidence: one or two factual sentences from the results that show they import, wholesale or distribute this kind of product, including anything that speaks against them. evidenceUrl: the page it comes from. email: only if a result shows it, otherwise empty. fit: "strong" when the results show them importing or distributing this kind of product in volume; "possible" when they sell it wholesale but importing is not shown; "weak" when something speaks against a full container of this product (buys by the pallet, sells another kind of charcoal, small shop).`].join("\n");
+  return aiResearch("prospect.research", { system: withBrief("Buyer researcher", system), validate: FOUND, user: `Market: ${arm.market}\nProduct we sell: ${CATEGORY_LABEL[arm.category]}, by the 20ft or 40ft container\nLook for: ${arm.angle}\n${known.length ? `We already have these, do not return them: ${known.join("; ")}` : ""}` });
+}
+
+/** The proposal the owner sees: the message itself, what it says in English, where the claim comes from and how it may be sent. */
+export function proposeOutreach(s: Store, l: Lead, step: 1 | 2 | 3, m: Outreach) {
+  const chk = claimsCheck(`${m.subject}\n${m.body}`, s.settings), p = l.prospect;
+  return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`,
+    summary: [`Send to: ${l.email ? `${l.email}${p && !p.emailSeen ? " (not seen on their site: check it)" : ""}` : l.website ? `the contact form on ${l.website}` : l.linkedinUrl ?? "(add a contact)"}. ${mailNote(l.country)}`,
+      p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n"),
+    detail: `Subject: ${m.subject}\n\n${m.body}`, action: { type: "send_outreach", data: { leadId: l.id, step } } });
+}
+const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);
+
+const g = globalThis as unknown as { __prospecting?: boolean };
+export const prospectingNow = () => !!g.__prospecting;
+export interface RunReport { runs: ProspectRun[]; drafts: number; error?: string }
+/** One full run. by: "nightly" or the owner. */
+export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]; now?: number } = {}): Promise<RunReport> {
+  if (g.__prospecting) return { runs: [], drafts: 0, error: "a run is already going" };
+  g.__prospecting = true; const now = o.now ?? Date.now(), out: RunReport = { runs: [], drafts: 0 }, f = d.fetch ?? fetch, write = d.write ?? writeOutreach;
+  try {
+    const cfg = settingsOf(load()), seed = Number(localDay(new Date(now)).replace(/-/g, "")) + (load().sales?.prospecting?.runs.length ?? 0), arms = nextArms(load(), o.markets?.length ? Math.max(1, Math.min(o.markets.length, 3)) : cfg.searches, seed, now, o.markets);
+    for (const arm of arms) {
+      const t0 = Date.now(), found = await (d.research ?? research)(arm, load().leads.filter((l) => l.country === arm.market).map((l) => l.companyName).slice(-60));
+      const run: ProspectRun = { id: uid("PS"), t: new Date(now).toISOString(), arm: { market: arm.market, category: arm.category, angle: arm.angle }, found: found.value?.companies.length ?? 0, kept: [], rejected: [], drafts: 0, seconds: 0, by, ...(found.error ? { note: found.error.slice(0, 200) } : {}) };
+      const good: Candidate[] = [];
+      for (const c of found.value?.companies ?? []) { const why = detectInjection(`${c.name} ${c.evidence}`).flagged ? "its page text tries to give instructions" : refuse(c, arm.market, load()) ?? (good.some((x) => publicUrl(x.website)?.hostname === publicUrl(c.website)?.hostname && c.website) ? "twice in the same result" : null); if (why) run.rejected.push({ name: c.name.slice(0, 90), why }); else good.push(c); }
+      const ready = await Promise.all(good.map(async (c) => {
+        const [k, legal] = await Promise.all([checkCandidate(c, f), (d.legal ?? gleifLookup)(c.name, arm.market, f).catch(() => undefined)]);
+        const l = toLead(c, arm.market, uid("LD")); l.prospect = { runId: run.id, arm: run.arm, evidence: c.evidence.slice(0, 700), evidenceUrl: c.evidenceUrl, fit: (["strong", "possible", "weak"] as const).find((x) => x === c.fit), seen: k.seen, emailSeen: k.emailSeen };
+        l.scan = k.scan; l.email = k.email ?? (k.seen === "not reachable" && /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(c.email.trim()) ? c.email.trim().toLowerCase() : undefined); if (legal && !legal.error) l.verification = legal;
+        return l;
+      }));
+      transact((s) => {
+        for (const l of ready) { const why = refuse({ name: l.companyName, website: l.website ?? "", basedIn: "", type: l.type, evidence: l.notes, evidenceUrl: l.prospect!.evidenceUrl, email: "" }, l.country, s); if (why) { run.rejected.push({ name: l.companyName, why }); continue; } Object.assign(l, scoreLead(l, s.settings)); s.leads.push(l); run.kept.push(l.id); }
+        run.seconds = Math.round((Date.now() - t0) / 1000); const p = (sales(s).prospecting ??= { runs: [] }); p.runs.push(run); if (p.runs.length > 200) p.runs.splice(0, p.runs.length - 200);
+        audit(s, "Buyer researcher", "prospects.searched", `${run.id} ${arm.market}, ${arm.category}: ${run.found} found, ${run.kept.length} kept, ${run.rejected.length} refused${run.note ? ` (${run.note})` : ""}`); syncLeads(s);
+      });
+      out.runs.push(run); if (found.error && /limit|cap of|paused|not (?:installed|signed)/.test(found.error)) { out.error = found.error; break; }
+    }
+    // messages: today's best new companies first, then earlier good ones that never got one, then follow-ups that are due
+    const s0 = load(), fresh = s0.leads.filter((l) => l.prospect && !l.prospect.reviewer && l.tier !== "C" && l.prospect.fit !== "weak" && ["new", "verified"].includes(l.status) && !l.outreach.length && !waiting(s0, l.id) && !refused(s0, l.id, 1)).sort((a, b) => b.score - a.score);
+    for (const l of fresh.slice(0, cfg.drafts)) { const n = await draftFor(l, 1, write); if (n) { out.drafts++; const r = out.runs.find((x) => x.kept.includes(l.id)); if (r) r.drafts++; } }
+    transact((s) => {
+      const p = sales(s).prospecting; for (const r of out.runs) { const x = p?.runs.find((y) => y.id === r.id); if (x) x.drafts = r.drafts; }
+      const kept = out.runs.reduce((a, r) => a + r.kept.length, 0); if (!out.runs.length && !out.drafts) return;
+      const e = emit(s, "prospects.found", "Lead finder", { runs: out.runs.map((r) => r.id), kept, drafts: out.drafts });
+      e.notices.push(kept || out.drafts ? `Prospecting: ${kept} new possible buyer(s) in ${[...new Set(out.runs.map((r) => r.arm.market))].join(" and ") || "earlier markets"}, ${out.drafts} first message(s) wait for your approval.` : `Prospecting found nobody new${out.error ? ` (${out.error})` : ""}.`);
+    });
+    return out;
+  } finally { g.__prospecting = false; }
+}
+/** The owner said no to this message: it is not written again by itself. */
+const refused = (s: Store, leadId: string, step: number) => s.proposals.some((p) => { const d = p.action.data as { leadId?: string; step?: number }; return p.status === "rejected" && p.action.type === "send_outreach" && d.leadId === leadId && d.step === step; });
+
+/** Writes one message and files it. A company the reviewer would not write to is set aside with the reason, not written to. */
+export async function draftFor(l: Lead, step: 1 | 2 | 3, write: typeof writeOutreach = writeOutreach, keep = false): Promise<boolean> {
+  const s0 = load(), before = [...s0.proposals].sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).find((p) => p.status === "approved" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === l.id)?.detail;
+  const m = await write(l, l.prospect?.arm.category ?? "coconut", step, s0.settings, { before, keep });
+  return transact((s) => {
+    const x = s.leads.find((y) => y.id === l.id); if (!x || waiting(s, x.id)) return false;
+    if (m.drop) { x.status = "skip"; if (x.prospect) x.prospect.reviewer = m.drop; x.flags = [...x.flags, `set aside by the reviewer: ${m.drop}`]; audit(s, "Lead finder", "lead.set_aside", `${x.id} ${x.companyName}: ${m.drop}`); return false; }
+    proposeOutreach(s, x, step, m); return true;
+  });
+}
+/** Second and third messages whose day has come, for companies already written to and not yet answered. */
+export const outreachDue = (s: Store): Lead[] => s.leads.filter((x) => x.status === "contacted" && x.outreach.length > 0 && x.outreach.length < 3 && x.nextAction && x.nextAction <= s.today && !waiting(s, x.id) && !refused(s, x.id, x.outreach.length + 1));
+
+/** Called by the scheduler every 30 seconds; works once a day after the set time. A machine that was asleep catches up when it wakes. */
+export async function salesTick(now = new Date(), d: Deps = {}): Promise<RunReport | null> {
+  const s = load(), cfg = settingsOf(s), date = localDay(now), hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  if (!cfg.on || g.__prospecting || (!canProspect() && !d.research) || hhmm < cfg.time || s.sales?.prospecting?.lastDate === date) return null;
+  transact((x) => { (sales(x).prospecting ??= { runs: [] }).lastDate = date; });                        // marked first: a crash must not repeat the searches all day
+  return prospect("nightly", d, { now: now.getTime() });
+}
+/** Where the owner can send an approved message with one tap: his own Gmail with everything filled in. Only where e-mail is acceptable and the address is known. */
+export function mailLink(l: Lead, detail: string, max = 7500): string | null {
+  if (!l.email || marketOf(l.country)?.mail === "consent") return null; const m = detail.match(/^Subject:\s*(.*)\n+([\s\S]*)$/); if (!m) return null;
+  const head = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(l.email)}&su=${encodeURIComponent(m[1])}`, full = `${head}&body=${encodeURIComponent(m[2])}`; return full.length <= max ? full : head;   // too long for the caller: address and subject only, the text is pasted
+}

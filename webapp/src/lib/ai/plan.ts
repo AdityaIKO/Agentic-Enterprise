@@ -125,7 +125,7 @@ export async function planCall(q: PlanRequest): Promise<PlanAnswer> {
     }
     const mu = Object.entries(j.modelUsage ?? {}), sum = (f: (m: NonNullable<Result["modelUsage"]>[string]) => number) => mu.reduce((a, [, m]) => a + f(m), 0);
     saveUsage((u) => { u.listUsd = +(u.listUsd + (j!.total_cost_usd ?? 0)).toFixed(5); u.lastOk = new Date().toISOString(); });
-    return { text: j.result ?? "", json: j.structured_output, model: mu.sort((a, b) => (b[1].outputTokens ?? 0) - (a[1].outputTokens ?? 0))[0]?.[0] ?? (q.model || PLAN_MODELS[q.role]?.model || ""), listUsd: j.total_cost_usd ?? 0,
+    return { text: j.result ?? "", json: j.structured_output, model: mu.find(([k]) => k.includes((q.model || PLAN_MODELS[q.role]?.model) ?? "?"))?.[0] ?? mu.sort((a, b) => (b[1].outputTokens ?? 0) - (a[1].outputTokens ?? 0))[0]?.[0] ?? (q.model || PLAN_MODELS[q.role]?.model || ""), listUsd: j.total_cost_usd ?? 0,
       tokensIn: sum((m) => (m.inputTokens ?? 0) + (m.cacheReadInputTokens ?? 0) + (m.cacheCreationInputTokens ?? 0)), tokensOut: sum((m) => m.outputTokens ?? 0), searches: sum((m) => m.webSearchRequests ?? 0) };
   });
 }

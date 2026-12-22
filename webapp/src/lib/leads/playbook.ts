@@ -79,11 +79,12 @@ export function loadFacts(file = path.join(path.dirname(process.env.DATA_FILE ||
 }
 
 export interface DraftCheck { block: string[]; warn: string[]; fixed: string }
-const EM = /\s*[—–]\s*/g;
+/** Dashes between words become commas; a range (4–6 hours) keeps its meaning as 4-6. */
+export const noDashes = (t: string) => t.replace(/(\d)\s*[—–]\s*(?=\d)/g, "$1-").replace(/[ \t]*[—–][ \t]*/g, ", ");
 /** Checks a reply against the playbook. fixed = the draft with em dashes replaced. */
 export function checkDraft(draft: string, ctx: { buyerText: string; ownerText?: string; followUpRightAway?: boolean; facts?: Facts }): DraftCheck {
   const block: string[] = [], warn: string[] = [], d = draft, buyer = ctx.buyerText.toLowerCase();
-  const fixed = d.replace(EM, ", ");
+  const fixed = noDashes(d);
   if (/insurance|sigorta|تأمين|asuransi/i.test(d)) block.push("mentions insurance (insurance is not priced; leave it out)");
   if (/carrier[- ]approved|approved by (?:the )?carriers?|kargo onayl/i.test(d)) block.push("calls hand carry carrier-approved");
   if (/\btravel+ers?\b|\byolcu\b|مسافر/i.test(d)) block.push("says traveler; write \"someone we know\" or \"a colleague\"");

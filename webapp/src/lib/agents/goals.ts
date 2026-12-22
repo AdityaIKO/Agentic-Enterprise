@@ -106,6 +106,8 @@ export function measure(s: Store, id: string, agentNames: string[], now = Date.n
       return rate(id, "Reminded invoices now paid", ids.filter((i) => s.invoices.find((x) => x.id === i)?.paid).length, ids.length, 0.7, undefined, 3);
     }
     case "tier_a": { const l = s.leads.filter((x) => x.status !== "skip"); return rate(id, "Leads in tier A", l.filter((x) => x.tier === "A").length, l.length, 0.25); }
+    case "prospects_kept": { const r = (s.sales?.prospecting?.runs ?? []).filter((x) => now - Date.parse(x.t) <= 30 * DAY); return rate(id, "Companies found that passed the checks (30 days)", r.reduce((a, x) => a + x.kept.length, 0), r.reduce((a, x) => a + x.found, 0), 0.4); }
+    case "prospects_confirmed": { const l = s.leads.filter((x) => x.prospect && x.prospect.seen !== "not reachable"); return rate(id, "New companies whose own pages confirm the claim", l.filter((x) => x.prospect!.seen === "confirmed").length, l.length, 0.7); }
     case "lead_progress": {
       const c = s.leads.filter((x) => x.outreach.length); return rate(id, "Contacted leads that replied or asked for a quote", c.filter((x) => ["replied", "rfq", "won"].includes(x.status)).length, c.length, 0.1);
     }

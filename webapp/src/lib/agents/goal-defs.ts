@@ -16,6 +16,7 @@ export const GOALS: Record<string, Goal> = {
   vessel: { goal: "The owner and the buyer always know where the cargo is.", priority: "Saying 'last seen' beats a confident guess.", measures: ["sailed_tracked", "signal_fresh", "approval"] },
   finance: { goal: "Cash comes in on time.", priority: "Keeping the buyer relationship beats pressure.", measures: ["overdue", "paid_after_reminder", "approval"] },
   leads: { goal: "More qualified buyers in the pipeline.", priority: "Fit beats volume.", measures: ["tier_a", "lead_progress", "approval"] },
+  researcher: { goal: "New companies every day that really could buy a container.", priority: "Five real buyers beat twenty names.", measures: ["prospects_kept", "prospects_confirmed"] },
   content: { goal: "Posts the owner approves without changes.", priority: "Verified claims beat a stronger line.", measures: ["content_first_time", "approval"] },
   marketing: { goal: "More inquiries for each dollar spent.", priority: "Exploring a little beats betting everything on last month's winner.", measures: ["rfq_per_100", "approval"] },
   customer: { goal: "An accurate, current picture of every buyer.", priority: "What the buyer said beats what we would like him to mean.", measures: ["profiles_read"] },

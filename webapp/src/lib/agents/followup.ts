@@ -77,10 +77,10 @@ export function followUpCandidates(s: Store): FollowCandidate[] {
 }
 
 /** Files one proposal per candidate. The owner decides; nothing is sent from here. */
-export function runFollowUps(s: Store, limit = 5) {
-  const made = followUpCandidates(s).slice(0, limit).map((c) => propose(s, {
+export function runFollowUps(s: Store, limit = 5, texts: Record<string, { text: string; meaning: string }> = {}) {
+  const made = followUpCandidates(s).slice(0, limit).map((c) => ({ ...c, draft: texts[c.buyer.id]?.text ?? c.draft, meaning: texts[c.buyer.id]?.meaning })).map((c) => propose(s, {
     agent: "Follow-up agent", level: 2, title: `Follow up with ${c.buyer.name} (${c.kind.replace("_", " ")})`,
-    summary: `${c.why} Intent ${c.buyer.intent.level} (${c.buyer.intent.score}).`,
+    summary: `${c.why} Intent ${c.buyer.intent.level} (${c.buyer.intent.score}).${c.meaning ? ` In English: ${c.meaning}` : ""}`,
     detail: `${c.draft}\n\n${c.windowOpen ? "WhatsApp: the buyer wrote within 24 h, a free-text reply is allowed." : "WhatsApp: the buyer's last message is older than 24 h. A free-text message may not be delivered; use an approved template or another channel."}`,
     action: { type: "follow_up", data: { buyerId: c.buyer.id, kind: c.kind, inquiryId: c.inquiryId, text: c.draft } },
   }));

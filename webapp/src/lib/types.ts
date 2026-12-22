@@ -188,6 +188,7 @@ export interface Lead {
   scan?: { checkedAt: string; ok: boolean; title?: string; description?: string; emails: string[]; terms: string[]; note?: string };
   outreach: { step: number; at: string }[];
   nextAction?: string;                // ISO date
+  prospect?: import("./sales/types").Prospect;   // found by the buyer researcher: the claim, its source and whether the page confirms it
   createdAt: string;
 }
 
@@ -231,6 +232,7 @@ export interface Store {
   wa?: { seen: string[]; sent: string[]; lastIn?: string; lastError?: string };   // WhatsApp ids already handled (Meta retries) and sent by the app (to skip their echoes)
   vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
   blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
+  sales?: import("./sales/types").SalesData;                         // workstream 2: prospecting runs, autopilot, the day's plan (lib/sales)
   platform?: import("./platform/history").PlatformData;              // workstream 6: scorecard history, models per role, weekly reports
   leads: Lead[];
   suppliers: Supplier[];

@@ -14,12 +14,12 @@ export const ACTIONS_HARD_BLOCK = ["pay_supplier", "transfer_money", "change_ban
 export const RECORD_ONLY = ["send_reminder", "publish_content", "reply_to_buyer", "price_exception"];
 
 /** 3. Events: types that existed at the freeze. Names are domain.past_tense_verb, lower case. */
-export const EVENTS = ["inquiry.received", "quote.proposed", "proposal.decided", "freight.rate_added", "supplier.changed", "shipment.decision_changed", "orders.at_risk", "routine.completed", "content.brief", "content.ready", "content.packaged"];
+export const EVENTS = ["inquiry.received", "quote.proposed", "proposal.decided", "freight.rate_added", "supplier.changed", "shipment.decision_changed", "orders.at_risk", "routine.completed", "content.brief", "content.ready", "content.packaged", "prospects.found"];
 export const EVENT_NAME = /^[a-z]+(\.[a-z_]+)+$/;
 
 /** 5. The store: required keys never change; every key added after the freeze is optional. */
 export const STORE_REQUIRED = ["version", "leads", "suppliers", "products", "inquiries", "orders", "shipments", "invoices", "channels", "settings", "proposals", "audit", "today"];
-export const STORE_OPTIONAL = ["freightRates", "events", "buyers", "shipmentDecisions", "rev", "contentAssets", "contentDays", "reliability", "leadRecords", "ads", "feedback", "agentRules", "routineRuns", "wa", "vessels", "blChecks", "platform"];
+export const STORE_OPTIONAL = ["freightRates", "events", "buyers", "shipmentDecisions", "rev", "contentAssets", "contentDays", "reliability", "leadRecords", "ads", "feedback", "agentRules", "routineRuns", "wa", "vessels", "blChecks", "platform", "sales"];
 /** One top-level key per workstream for anything new (the existing keys above stay where they are). */
 export const WORKSTREAM_KEYS: Record<string, string> = { ws1: "content", ws2: "sales", ws3: "ads", ws4: "logistics", ws5: "pricing", ws6: "platform" };
 

@@ -45,7 +45,7 @@ export function dueRoutines(cfg: RoutineConfig, runs: Record<string, string> | u
 
 export interface RoutineResult { id: RoutineId; ran: boolean; summary: string; proposals: number; demo: boolean }
 /** Runs one routine on a store. Once per local day unless forced. A demo run is marked as such everywhere it shows and does not use up the day's real run. */
-export function runRoutine(s: Store, id: RoutineId, o: { nowMs?: number; tzOffsetMin?: number; force?: boolean; demo?: boolean } = {}): RoutineResult {
+export function runRoutine(s: Store, id: RoutineId, o: { nowMs?: number; tzOffsetMin?: number; force?: boolean; demo?: boolean; texts?: Record<string, { text: string; meaning: string }> } = {}): RoutineResult {
   const def = ROUTINES.find((r) => r.id === id); if (!def) throw new Error(`unknown routine ${id}`);
   const nowMs = o.nowMs ?? Date.now(), tz = o.tzOffsetMin ?? new Date(nowMs).getTimezoneOffset(), { date } = localClock(nowMs, tz), demo = !!o.demo;
   if (!o.force && !demo && (s.routineRuns ?? {})[id] === date) return { id, ran: false, summary: "already ran today", proposals: 0, demo };
@@ -56,7 +56,7 @@ export function runRoutine(s: Store, id: RoutineId, o: { nowMs?: number; tzOffse
     const items = briefing(s), urgent = items.filter((i) => i.priority === 1).length;
     notices = [`Morning briefing ready: ${items.length} item(s), ${urgent} urgent. Open Today.`, ...(reg.moved.length ? [`Lead registry: ${reg.moved.length} lead(s) changed stage overnight.`] : []), ...(closed.length ? [`${closed.length} proposal(s) waited ${EXPIRE_DAYS} days without a decision and were closed: ${closed.join(", ")}.`] : [])];
   } else if (id === "followup") {
-    const made = runFollowUps(s, FOLLOWUP_BATCH);
+    const made = runFollowUps(s, FOLLOWUP_BATCH, o.texts);
     notices = [made.length ? `Follow-up scan: ${made.length} draft(s) filed for your approval.` : "Follow-up scan: nobody needs a follow-up today."];
   } else if (id === "freight") {
     const lanes = new Map<string, string>();

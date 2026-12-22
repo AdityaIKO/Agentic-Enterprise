@@ -15,7 +15,7 @@ import { buyerLang, detectLang, LANG_NAME } from "./lang";
 import { aiJson, aiConfig, obj, str, arr, type AiConfig, type Transport } from "../ai/gateway";
 import { detectInjection } from "../ai/guard";
 import { claimsCheck } from "../agents/marketing";
-import { STYLE, SPECS, PLAYS, checkDraft, loadFacts, type Situation } from "./playbook";
+import { noDashes, STYLE, SPECS, PLAYS, checkDraft, loadFacts, type Situation } from "./playbook";
 import { orderNotSample, type Read } from "./think";
 import { needLines } from "./intent";
 import { withBrief } from "../agents/briefs";
@@ -79,5 +79,5 @@ export async function assistReply(b: BuyerProfile, settings: Settings, o: { inst
   if (want !== "und" && got !== "und" && got !== want && !(want === "id" && got === "ms") && !(want === "ms" && got === "id"))
     problems.push(`it came out in ${LANG_NAME[got] ?? got}, but the buyer writes in ${LANG_NAME[want] ?? want}`);                            // always answer in the buyer's language
   if (problems.length || blocks.length) return { ok: false, usedModel: true, lang: r.value.lang, english: r.value.english, note: `The suggested reply was held back: ${[...problems, ...blocks].join("; ")}.` };
-  return { ok: true, usedModel: true, lang: r.value.lang, english: r.value.english, draft: pc.fixed, meaning: r.value.meaning.replace(/\s*[—–]\s*/g, ", "), decide: r.value.decide, ...(warnings.length ? { warnings } : {}) };
+  return { ok: true, usedModel: true, lang: r.value.lang, english: r.value.english, draft: pc.fixed, meaning: noDashes(r.value.meaning), decide: r.value.decide, ...(warnings.length ? { warnings } : {}) };
 }

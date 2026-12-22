@@ -82,6 +82,10 @@ export function scoreLead(l: Partial<Lead>, s: Settings): { score: number; tier:
   if (/purchas|procure|import|sourcing|buyer|owner|founder|director|ceo|managing|head of/i.test(l.contactTitle ?? "")) add(10, `decision-maker title (${l.contactTitle})`);
   if (l.email) { if (FREE_MAIL.test(l.email)) add(2, "email (free mailbox)"); else add(5, "business email"); }
   if (l.linkedinUrl) add(3, "LinkedIn profile known");
+  if (l.prospect) {
+    if (l.prospect.fit === "strong") add(8, "seen importing or distributing in volume"); else if (l.prospect.fit === "weak") { pts -= 25; flags.push("weak fit: the researcher found something that speaks against a full container (see the evidence)"); }
+    if (l.prospect.seen === "confirmed") add(12, "the source page names the company and charcoal (checked by KCMAS)"); else if (l.prospect.seen === "not reachable") { add(6, "a public source describes them as a charcoal buyer (page not reachable for a check)"); flags.push("open the source before writing: KCMAS could not read it"); } else flags.push("the source page does not clearly name this company with charcoal: check it");
+  }
   if (/container|fcl|\bmt\b|tons?\b|monthly volume|wholesale/.test(text)) add(7, "scale signal (containers / tonnes / wholesale)");
 
   if (l.verification?.found && (l.verification.entityStatus ?? "ACTIVE").toUpperCase() === "ACTIVE") add(10, "legal entity verified in GLEIF (active)");
@@ -98,7 +102,7 @@ const countryCode = (c: string) => CC[c.toLowerCase()] ?? c.toLowerCase().slice(
 /* ---------- website scan (public pages only, robots.txt respected) ---------- */
 const TERMS = ["shisha", "hookah", "nargile", "charcoal", "coconut", "briquette", "bbq", "barbecue", "hardwood", "importer", "distributor", "wholesale", "container", "private label", "oem"];
 
-async function robotsAllows(base: URL, f: FetchFn): Promise<boolean> {
+export async function robotsAllows(base: URL, f: FetchFn): Promise<boolean> {
   try {
     const r = await f(`${base.origin}/robots.txt`, { signal: AbortSignal.timeout(6000) });
     if (!r.ok) return true;

@@ -170,6 +170,22 @@ export const arr = <T>(v: Validator<T>, max = 50): Validator<T[]> => carry<T[]>(
   return { ok: true, value: out };
 }, v.json && { type: "array", items: v.json, maxItems: max });
 
+/** A question that needs the web. Only the owner's plan can do this (its app searches; nothing else may be read, written or run), so without
+ *  AI_PROVIDER=plan the answer is null and the caller uses its own way. Logged like every other call. */
+export async function aiResearch<T>(task: string, o: { system: string; user: string; validate: Validator<T>; model?: string; timeoutMs?: number }): Promise<{ value: T | null; error?: string }> {
+  if (!planOn()) return { value: null, error: "web research needs AI_PROVIDER=plan" };
+  if (modelPausedUntil()) return { value: null, error: "model paused by the owner" };
+  const t0 = Date.now(); let error: string, model = o.model ?? process.env.AI_PLAN_MODEL_RESEARCHER ?? PLAN_MODELS.researcher.model;
+  try {
+    const r = await planCall({ role: "researcher", model, system: o.system, user: o.user, schema: o.validate.json, search: true, timeoutMs: o.timeoutMs ?? 300000 }); model = r.model || model;
+    const v = o.validate(r.json ?? parseJson(r.text));
+    if (v.ok) { LOG.push({ t: new Date().toISOString(), task, role: "reader", model, ok: true, usedFallback: false, ms: Date.now() - t0, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: 0 }); return { value: v.value }; }
+    error = v.error;
+  } catch (e) { error = e instanceof Error ? e.message : String(e); }
+  LOG.push({ t: new Date().toISOString(), task, role: "reader", model, ok: false, usedFallback: true, ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, costUsd: 0, error });
+  return { value: null, error };
+}
+
 /** Usage summary used by the assurance page. */
 export function aiUsage(log: AiCall[] = LOG) {
   const n = log.length, fails = log.filter((c) => !c.ok).length;

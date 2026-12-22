@@ -1,5 +1,5 @@
 import type { Order, Store } from "./types";
-import { audit, uid } from "./store";
+import { audit, localDay, uid } from "./store";
 import { emit } from "./agents/bus";
 import { applyFix } from "./ops/fixes";
 import { syncLeads, getLead, setStage, mergeLeads, leadOfBuyer } from "./agents/registry";
@@ -39,10 +39,11 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     }
     case "create_order": {
       const o = d.order as Order;
+      if (s.orders.some((x) => x.id === o.id)) o.id = nextOrderId(s);        // two orders proposed at the same time must not share a number
       const inq0 = s.inquiries.find((i) => i.id === d.inquiryId);           // one lead ID from inquiry to order, invoice and shipment
       if (inq0) { o.inquiryId ??= inq0.id; o.buyerId ??= buyerKey(inq0).id; o.leadId ??= inq0.leadId ?? leadOfBuyer(s, o.buyerId)?.id; }
       s.orders.unshift(o);
-      s.invoices.push({ id: `INV-${o.id.replace("SO-", "")}-DP`, orderId: o.id, kind: "DP", amountUsd: Math.round(o.qtyT * o.priceUsdT * o.dpPercent / 100), due: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10), paid: false });
+      s.invoices.push({ id: `INV-${o.id.replace("SO-", "")}-DP`, orderId: o.id, kind: "DP", amountUsd: Math.round(o.qtyT * o.priceUsdT * o.dpPercent / 100), due: localDay(new Date(Date.now() + 5 * 86400000)), paid: false });
       const inq = s.inquiries.find((i) => i.id === d.inquiryId); if (inq) inq.status = "won";
       audit(s, "system", "order.created", o.id);
       break;
@@ -107,7 +108,7 @@ export function expireStale(s: Store, now = Date.now()): string[] {
 }
 
 export function nextOrderId(s: Store) {
-  const n = s.orders.map((o) => parseInt(o.id.replace("SO-", ""), 10)).filter((x) => !isNaN(x));
+  const n = [...s.orders.map((o) => o.id), ...s.proposals.filter((p) => p.status === "pending" && p.action.type === "create_order").map((p) => (p.action.data as { order?: Order }).order?.id ?? "")].map((id) => parseInt(id.replace("SO-", ""), 10)).filter((x) => !isNaN(x));
   return `SO-${(n.length ? Math.max(...n) : 2400) + 1}`;
 }
 export { uid };
