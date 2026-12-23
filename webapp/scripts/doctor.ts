@@ -55,7 +55,14 @@ async function main() {
       if (!has(key)) { note(`${name}: ${key} is not set`); continue; } try { const me = (await makeApi(process.env[key]!).call("getMe", {})) as { username?: string }; if (chat) ok(`${name}: @${me.username}, paired`); else note(`${name}: @${me.username} works but is not paired yet (Settings page)`); } catch (e) { fail(`${name}: ${(e as Error).message}`); }
     }
   }
-  head("Connections"); for (const [t, k] of [["krakacoal.com leads and blog", "SITE_URL"], ["WhatsApp Business", "WHATSAPP_TOKEN"], ["vessel positions", "AISSTREAM_API_KEY"], ["password for the app", "APP_PASSWORD"]] as const) console.log(`  ${has(k) ? "on " : "off"}    ${t} (${k})`);
+  head("Login"); const { authSetup } = await import("../src/lib/auth/session"), { probe } = await import("../src/lib/auth/website"), door = authSetup(process.env);
+  if (!door.on) note("no password is set: KCMAS opens on this computer only, and stays closed on any web address. To switch the login on: npm run login:setup");
+  else {
+    if (!door.password) note("there is no emergency password (APP_PASSWORD): when the website is down nobody can sign in"); else if (door.password.length < 12) fail("APP_PASSWORD is short, and the login page can be on the internet: make it at least 12 characters, or empty it and run npm run login:setup"); else ok("emergency password set");
+    if (!door.website) note("sign in with your website accounts is not connected: npm run login:setup");
+    else { const p = await probe(door.website); if (p.key.ok) ok("the website's sign-in key works"); else fail(p.key.message); if (p.site.ok) ok(`${door.website.url} answers who is an Admin`); else fail(`${door.website.url}: ${p.site.message}${p.site.detail ? ` (${p.site.detail})` : ""}`); }
+  }
+  head("Connections"); for (const [t, k] of [["krakacoal.com leads and blog", "SITE_EMAIL"], ["WhatsApp Business", "WHATSAPP_TOKEN"], ["vessel positions", "AISSTREAM_API_KEY"]] as const) console.log(`  ${has(k) ? "on " : "off"}    ${t} (${k})`);
   console.log(`\n${bad ? `${bad} thing(s) to fix` : "Everything needed is in place"}${warn ? `, ${warn} to look at` : ""}.`); process.exitCode = bad ? 1 : 0;
 }
 main().catch((e) => { console.error(`The check stopped: ${(e as Error).message}`); process.exitCode = 1; });

@@ -11,6 +11,7 @@
  *  Repairs: the thinker model (ops/fixes.ts) explains a finding and picks a repair from a fixed list; the repair is a proposal ("system_fix")
  *  and runs only when the owner approves it. About a minute later the next check says whether it worked. A critical finding without a repair
  *  becomes a "note" proposal, so it sits on Today until the owner has seen it. */
+import { authSetup } from "../auth/session";
 import fs from "node:fs";
 import path from "node:path";
 import type { Store } from "../types";
@@ -41,7 +42,7 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
   if (failed.length) out.push(f("7.1", "routines", "warn", `${failed.length} routine run(s) failed in the last 24 h`, failed.slice(-3).map((a) => a.detail).join(" | "), "Open Activity, read the error, and run the routine again from Settings."));
   for (const [name, tokenVar] of [["content", "TELEGRAM_BOT_TOKEN"], ["leads", "TELEGRAM_LEADS_BOT_TOKEN"], ["ops", "TELEGRAM_OPS_BOT_TOKEN"]] as const)
     if (rt.env[tokenVar] && !rt.bots[name]) out.push(f("7.1", `bot-${name}`, "warn", `The ${name} bot is not polling`, `${name === "content" ? "The content bot token" : tokenVar} is set but the bot loop is not running in this process.`, "Restart the app. If it stops again, check the token with @BotFather."));
-  if (rt.env.SITE_URL || rt.env.SITE_EMAIL) {                       // the krakacoal.com connection
+  if (rt.env.SITE_EMAIL || rt.env.SITE_PASSWORD) {                       // the krakacoal.com connection (SITE_URL and the key alone serve the login)
     const miss = ["SITE_URL", "SITE_FIREBASE_API_KEY", "SITE_EMAIL", "SITE_PASSWORD"].filter((k) => !rt.env[k]);
     if (miss.length) out.push(f("7.1", "site-config", "warn", "Website connection half set up", `${miss.join(", ")} missing in webapp/.env, so website leads and blog posts are paused.`, "Add the missing value(s) and restart."));
     const errs = since(s, DAY, rt.now).filter((a) => a.event === "site.error" || a.event === "site.blog_failed");
@@ -85,7 +86,13 @@ export function securityChecks(s: Store, rt: Runtime): Finding[] {
   const viol = recent.filter((a) => a.event === "policy.violation").length;
   if (viol) out.push(f("7.2", "policy", "critical", `${viol} blocked action(s) in 24 h`, "An agent tried an action that is hard-blocked (moving money, signing, disabling the floor).", "Read the entries on the Audit page."));
   if (!rt.env.CONTACT_KEY) out.push(f("7.2", "contact-key", "info", "Buyer numbers are sealed with a key stored next to the data", "CONTACT_KEY is not set, so a key file was made beside the data file. Losing that file means the sealed numbers cannot be read.", "Set CONTACT_KEY in .env and keep a copy of it somewhere safe."));
-  if (!rt.env.APP_PASSWORD) out.push(f("7.2", "app-password", "info", "No app password", "Fine on your own laptop. Anyone who can reach the server can open the app.", "Set APP_PASSWORD before running it anywhere other than localhost."));
+  const wrong = recent.filter((a) => a.event === "login.failed").length;
+  if (wrong >= 5) out.push(f("7.2", "login-failed", wrong >= 25 ? "critical" : "warn", `${wrong} wrong password(s) on the login page in 24 h`, "Each visitor gets a few tries, then has to wait, so guessing leads nowhere fast.", "If it was not you: set a new password with \"Forgot password?\" on the login page, and make sure APP_PASSWORD is long."));
+  const stuck = recent.filter((a) => a.event === "login.problem").at(-1);
+  if (stuck) out.push(f("7.2", "login-problem", "warn", "Signing in with a website account did not work", stuck.detail, "Run npm run doctor: it checks the key and the website. The emergency password works meanwhile."));
+  const door = authSetup(rt.env);
+  if (!door.on) out.push(f("7.2", "app-password", "info", "No login", "KCMAS answers only on the computer it runs on, and stays closed on any web address.", "To open it on another device, run npm run login:setup and restart."));
+  else if (!door.website) out.push(f("7.2", "app-password", "info", "One password for everybody", "The login uses APP_PASSWORD only, so the audit log cannot say who approved something.", "Run npm run login:setup to sign in with the website's admin accounts."));
   return out;
 }
 
