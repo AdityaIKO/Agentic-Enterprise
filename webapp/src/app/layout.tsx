@@ -1,8 +1,11 @@
 import "./globals.css";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
+import { BARE, EMERGENCY, userOf } from "@/lib/auth/session";
+import { SignedIn } from "@/components/SignedIn";
 
-export const metadata: Metadata = { title: "Kraka Ops Copilot", description: "Software agents that help a charcoal trader run quoting, purchasing, documents, shipping, cash and marketing." };
+export const metadata: Metadata = { title: "Kraka Ops Copilot", description: "Software agents that help a charcoal trader run quoting, purchasing, documents, shipping, cash and marketing.", robots: { index: false, follow: false }, icons: "/brand/icon.png" };
 
 const nav: [string, [string, string][]][] = [
   ["Overview", [["/", "Today"], ["/office", "Office"], ["/assurance", "Assurance"], ["/activity", "Agent activity"], ["/feedback", "Agent goals and feedback"], ["/eval", "Evaluation"], ["/audit", "Audit log"]]],
@@ -12,7 +15,9 @@ const nav: [string, [string, string][]][] = [
   ["Setup", [["/settings", "Settings"]]],
 ];
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const h = await headers(), user = userOf(h);
+  if (h.get(BARE)) return <html lang="en"><body className="bare">{children}</body></html>;      // the login page has no menu
   return (
     <html lang="en">
       <body>
@@ -26,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 {links.map(([h, t]) => <Link key={h} href={h}>{t}</Link>)}
               </div>
             ))}
+            {user && <SignedIn user={user} emergency={user === EMERGENCY} />}
           </nav>
           <main>{children}</main>
         </div>

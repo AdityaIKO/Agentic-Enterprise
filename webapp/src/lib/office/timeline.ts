@@ -61,7 +61,7 @@ export interface AgentPanel { id: string; name: string; division: string; role: 
 /** What the details panel shows for one agent (or the owner): tier, actions with their tiers, proposal counts and its latest recorded actions, newest first. */
 export function agentPanel(id: string, rec: Records, n = 6): AgentPanel | null {
   const isOwner = id === OWNER.id, a = agentById(id); if (!a && !isOwner) return null;
-  const mine = (actor: string) => (isOwner ? actor.trim().toLowerCase() === "owner" : agentForActor(actor)?.id === id);
+  const mine = (actor: string) => (isOwner ? /^owner\b/i.test(actor.trim()) : agentForActor(actor)?.id === id);
   const props = isOwner ? rec.proposals : rec.proposals.filter((p) => mine(p.agent));
   const lines: (PanelLine & { n: number })[] = [
     ...rec.audit.filter((x) => mine(x.actor)).map((x) => ({ t: x.t, n: ms(x.t), text: clip(maskAmounts(`${words(x.event)}: ${x.detail}`), 110) })),

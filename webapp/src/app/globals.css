@@ -57,3 +57,7 @@ ul.tight { margin:4px 0 8px 18px; padding:0; }
 .office-ask { border-top:1px solid var(--line); margin-top:8px; padding-top:2px; } .office-ask input, .office-ask textarea { width:100%; box-sizing:border-box; margin:4px 0; font:inherit; padding:4px 6px; } .office-ask .btn { padding:4px 10px; }
 .office-answer { margin-top:6px; padding:6px 8px; border:1px solid var(--line); border-radius:4px; } .office-answer a { display:block; margin-top:4px; font-weight:600; } .office-answer.flagged, .office-answer.blocked { border-color:#d9480f; } .office-answer.flagged b, .office-answer.blocked b { color:#d9480f; }
 table.small td, table.small th { font-size:13px; padding:4px 6px; }
+.side .who { margin-top:18px; padding:12px 8px 0; border-top:1px solid var(--line); font-size:13px; color:var(--mute); }
+.side .who > span { display:block; overflow:hidden; text-overflow:ellipsis; } .side .who > button { font:inherit; color:var(--ink); background:none; border:0; padding:4px 0; margin:0; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+.ended { position:fixed; left:0; right:0; top:0; z-index:50; background:var(--ink); color:#fff; padding:10px 16px; font-size:14px; text-align:center; } .side .ended a { display:inline; padding:0; color:#fff; text-decoration:underline; } .side .ended a:hover { background:none; }
+body.bare { background:#0b0b0d; }

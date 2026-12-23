@@ -3,6 +3,7 @@ import { transact } from "@/lib/store";
 import { decide } from "@/lib/governance";
 import { redraftAfterReject } from "@/lib/redraft";
 import { REJECT_CODES, type RejectCode } from "@/lib/feedback";
+import { actorOf } from "@/lib/auth/session";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (b.decision !== "approved" && b.decision !== "rejected") return NextResponse.json({ error: "decision must be approved or rejected" }, { status: 400 });
   const code = REJECT_CODES.some((c) => c.id === b.reason?.code) ? (b.reason!.code as RejectCode) : "other";
   try {
-    const p = transact((s) => decide(s, id, b.decision, "owner", { confirmLarge: !!b.confirmLarge, editedText: typeof b.editedText === "string" ? b.editedText.slice(0, 8000) : undefined,
+    const p = transact((s) => decide(s, id, b.decision, actorOf(req.headers), { confirmLarge: !!b.confirmLarge, editedText: typeof b.editedText === "string" ? b.editedText.slice(0, 8000) : undefined,
       reason: b.decision === "rejected" ? { code, text: b.reason?.text?.trim().slice(0, 600) || undefined } : undefined }));
     const redraft = b.decision === "rejected" ? await redraftAfterReject(id) : undefined;
     return NextResponse.json({ ok: true, proposal: p, redraft });
