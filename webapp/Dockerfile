@@ -1,4 +1,4 @@
-# Build:  docker build -t kraka-ops .      Run:  docker run -p 3000:3000 -v kraka-data:/data -e DATA_FILE=/data/store.json -e APP_PASSWORD=change-me kraka-ops
+# Build:  docker build -t kraka-ops .      Run:  docker run -p 3000:3000 -v kraka-data:/data -e DATA_FILE=/data/store.json -e APP_PASSWORD=<at least 12 characters> kraka-ops
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./

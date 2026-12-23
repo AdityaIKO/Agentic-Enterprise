@@ -63,7 +63,7 @@ A 3D picture (three.js, runs in the browser, no paid service) of the 13 agents a
 * The answer is text in the card. When something commits the business it is a proposal, with a "Needs your approval on Today" link. Nothing is decided from the Office.
 * **Simulate an inquiry** posts one of three built-in SAMPLE inquiries (two English, one Indonesian, no prices) to the normal RFQ intake. The text, the inquiry's source (`SAMPLE`) and the audit log (`sample.inquiry`) all say it is a sample. This is the demo path when no WhatsApp is connected.
 * Limits: a request is at most 1,200 characters; Ask allows 10 requests a minute, Simulate and the routine buttons 6 a minute (per client address, kept in the server process).
-* **There is no user login.** The only protection is the optional shared `APP_PASSWORD`. Ask, Simulate and the routine buttons are meant for a local or trusted deployment.
+* Ask, Simulate and the routine buttons work for everyone who is signed in (see "Signing in"). There are no separate roles inside KCMAS.
 
 ## Content studio (`/content`)
 A daily content pipeline for five product lines (Coconut shisha charcoal, Sawdust charcoal, Hardwood Halaban, Tamarind and Mixed). Grades and prices never appear in content.
@@ -144,9 +144,26 @@ npm install
 npm run dev          # http://localhost:3000   (or: npm run build && npm start)
 npm test             # agent unit tests (network calls are mocked)
 ```
-`npm run doctor` checks this machine: the model, the prices, the bots, the backup, and says what to fix. `npm run doctor -- clear-demo` removes the example orders and leads.
+`npm run doctor` checks this machine: the model, the prices, the bots, the login, the backup, and says what to fix. `npm run doctor -- clear-demo` removes the example orders and leads.
 
 Data lives in `data/store.json` (created from demo seed data on first run). If that file is ever damaged it is set aside as `store.unreadable-<time>.json` and the newest good backup takes its place. Edit products, suppliers and settings in the app, or reset from the Today page.
+
+## Signing in (`/login`, `src/lib/auth/`)
+KCMAS has its own login page, with "Forgot password?" and "Sign out". It takes the **admin accounts of the website**, so there is one e-mail and password for both.
+
+```
+npm run login:setup          # connects krakacoal.com; another site: npm run login:setup -- https://example.com
+npm run doctor               # the Login part checks the key and the website
+```
+The command reads the public key from the website's own admin page, checks it, writes `SITE_URL` and `SITE_FIREBASE_API_KEY` into `webapp/.env`, and makes an `APP_PASSWORD` when there is none. Restart KCMAS after it.
+
+* **Who gets in.** Only people with the role **Admin** on the website. An Editor does not: KCMAS holds prices, buyers and money. Add or remove people on the website's Admin Users page.
+* **Forgot password** sends the website's reset e-mail. The new password works in both places. The page never says whether an address has an account.
+* **The emergency password** is `APP_PASSWORD`. It opens KCMAS for 12 hours when the website or Google cannot be reached. Without the website connection it is the only password. Changing it signs everybody out.
+* **How long.** A session lasts an hour and is renewed while you use it; each renewal asks the website again. So a person taken off the website, or a changed password, is out within about an hour. When the website is down, a session goes on for at most a day. "Keep me signed in" lasts 30 days, without it until the browser closes (at most 12 hours).
+* **Without a login** (no `APP_PASSWORD`), KCMAS answers only on the computer it runs on. On a web address or another device it stays closed and shows how to switch the login on.
+* **Protection.** Passwords go to Google's sign-in service, as on the website, and are never stored or logged. The cookies are signed or encrypted and scripts cannot read them. Wrong tries are limited per visitor and per account, noted in the audit log with a masked address, and reported by Division 7. Changes are accepted only from KCMAS's own pages. An approval in the app is logged with the person's e-mail.
+* Open without a login: `/api/health` (no business figures), the WhatsApp webhook (Meta's signature is checked) and `/api/share` (signed links that expire).
 
 ## Your plan as the model (no API key, no extra bill)
 KCMAS can use the subscription you already pay for. It calls the plan's own command-line app on this machine; calls count toward your plan's normal usage limits.
@@ -180,7 +197,7 @@ What only you can know is recorded with one click: **Paid** on Finance or the or
 
 ## Deploy
 * **Docker (recommended, any VPS / Railway / Fly / Render)**: `docker build -t kraka-ops .` then
-  `docker run -p 3000:3000 -v kraka-data:/data -e APP_PASSWORD=change-me kraka-ops` (the volume keeps your data).
+  `docker run -p 3000:3000 -v kraka-data:/data -e APP_PASSWORD=<at least 12 characters> kraka-ops` (the volume keeps your data; add `SITE_URL` and `SITE_FIREBASE_API_KEY` to sign in with the website's accounts).
 * **Vercel / serverless**: the filesystem is read-only there. Replace `load()`/`save()` in `src/lib/store.ts` with a Postgres/KV client; the agents are pure functions and need no change.
 
 ## Messages in any language, and vague messages
@@ -238,7 +255,7 @@ Uses Meta's official Cloud API on your existing WhatsApp Business number, connec
 
 **Calls.** KCMAS works by message. If the Calling API is ever enabled on the number, a call attempt gets the "we handle enquiries by message" note in the buyer's language at once. On a coexistence number calls ring your phone instead and never reach KCMAS, so `/called B-005` in the Leads bot sends the same note (or, past the 24-hour window, gives you the text to send from your phone).
 
-**Hosting.** Meta must reach `/api/whatsapp/webhook` over public HTTPS. That path alone needs no password (Meta signs every request and the signature is checked); everything else stays behind `APP_PASSWORD`. Use a subdomain of your website (for example `ops.` your domain) pointing at the machine that runs KCMAS, through a reverse proxy or a tunnel, with the app password set. A shared web host that only serves the website cannot run KCMAS: it needs a Node server that stays on (bots, routines, AIS feed).
+**Hosting.** Meta must reach `/api/whatsapp/webhook` over public HTTPS. That path alone needs no password (Meta signs every request and the signature is checked); everything else stays behind the login. Use a subdomain of your website (for example `ops.` your domain) pointing at the machine that runs KCMAS, through a reverse proxy or a tunnel, with the login set up. A shared web host that only serves the website cannot run KCMAS: it needs a Node server that stays on (bots, routines, AIS feed).
 
 **What Meta charges** (rules from 1 October 2026): messages buyers send are free. Through the API, replies to a buyer who came from a Click-to-WhatsApp ad are free while the free entry window is open; other replies count against 1,000 free per number per month, then a small per-message fee by country. Messages you send from the phone app are always free and not counted. The model calls that read and draft are billed by your model provider, as before.
 
@@ -275,7 +292,7 @@ Its own token (`TELEGRAM_OPS_BOT_TOKEN`) and pairing (Settings page). By itself:
 Watches the system, not the business, every 10 minutes: 7.1 health (scheduler, bot loops, failed routines), 7.2 security (prompt injection, wrong pairing codes, blocked actions, missing keys), 7.3 integrity (audit chain, broken links between records, a daily copy of the data file to `data/backups`, 7 kept), 7.4 release (the result of `npm run guard`: tests, build into `.next-guard`, dependency audit), 7.5 model and cost (failure rate, latency, spend against `AI_DAILY_BUDGET_USD`, reviewer = writer). It alerts, explains and proposes; a repair runs only with your approval. The thinker model (`AI_MODEL_THINKER`, else the default model, else rules) diagnoses each new warning and picks a repair from a fixed list: start the scheduler again, restart a bot's polling loop, run the daily routines again, cancel open pairing codes, make a backup now, run the release guard again, or pause the language model (`/model on` in Bot Operasi ends the pause). The repair is a proposal (`system_fix`) on Today and a card in Bot Operasi; about a minute after approval the next check reports whether it worked. Code, secrets, deployments, data restores and the audit log are never repaired automatically. Findings are on the Assurance page and in `/api/health` (`ok` is false on a critical finding); a critical one also becomes a proposal on Today. The GitHub workflow `.github/workflows/guard.yml` runs tests and build on every push and weekly.
 
 ## Environment variables (`.env.example`)
-* `APP_PASSWORD`: HTTP Basic auth for the whole app (user `admin`). Set it on any public deployment.
+* `APP_PASSWORD`: switches the login on and is its emergency password. With `SITE_URL` and `SITE_FIREBASE_API_KEY` the website's admin accounts sign in (see "Signing in"). `AUTH_SECRET` (optional): signs the sessions instead of `APP_PASSWORD`, so you can run without an emergency password.
 * `AI_PROVIDER=plan`: your own subscription does every model job and the web research (see above). `AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`, `AI_PLAN_PARALLEL`, `AI_PLAN_MODEL_<ROLE>`, `AI_PLAN_COMMAND` (path of the app) are optional.
 * `BRAVE_SEARCH_API_KEY`: the older way to find buyers without the plan (search results only, no research; LinkedIn pages are never scraped).
 * `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (key only if the provider needs one), optional `AI_REVIEW_MODEL`: any OpenAI-compatible endpoint, including a free local model (Ollama). Lets a language model read free-form RFQs, review translations and polish drafts. Without them everything runs on rules and templates. The model never decides prices, numbers or claims; guards in code check it on the way in and out.
