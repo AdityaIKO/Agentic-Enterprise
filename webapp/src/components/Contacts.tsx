@@ -6,12 +6,12 @@ import { useRouter } from "next/navigation";
 let shown: Record<string, string> = {}; let until = 0; const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 const subscribe = (f: () => void) => { subs.add(f); return () => subs.delete(f); };
-const snap = () => shown;
+const snap = () => shown, empty: Record<string, string> = {}, none = () => empty;      // the server knows no numbers
 function show(n: Record<string, string>, seconds: number) { shown = n; until = Date.now() + seconds * 1000; emit(); setTimeout(() => { if (Date.now() >= until) { shown = {}; emit(); } }, seconds * 1000 + 50); }
 function hide() { shown = {}; until = 0; emit(); }
 
 export function PhoneCell({ id, masked }: { id: string; masked?: string }) {
-  const n = useSyncExternalStore(subscribe, snap, () => ({} as Record<string, string>));
+  const n = useSyncExternalStore(subscribe, snap, none);
   if (!masked) return <span className="mute">-</span>;
   return n[id] ? <b>{n[id]}</b> : <span>{masked}</span>;
 }
@@ -19,7 +19,7 @@ export function PhoneCell({ id, masked }: { id: string; masked?: string }) {
 export function PasskeyBar({ withPhone }: { withPhone: number }) {
   const [state, setState] = useState<{ passkeySet: boolean; locked: boolean } | null>(null);
   const [p, setP] = useState(""); const [cur, setCur] = useState(""); const [msg, setMsg] = useState(""); const [changing, setChanging] = useState(false); const [left, setLeft] = useState(0);
-  const n = useSyncExternalStore(subscribe, snap, () => ({} as Record<string, string>)); const open = Object.keys(n).length > 0;
+  const n = useSyncExternalStore(subscribe, snap, none); const open = Object.keys(n).length > 0;
   useEffect(() => { fetch("/api/contacts").then((r) => r.json()).then(setState).catch(() => undefined); }, []);
   useEffect(() => { if (!open) return; const t = setInterval(() => setLeft(Math.max(0, Math.round((until - Date.now()) / 1000))), 1000); setLeft(Math.round((until - Date.now()) / 1000)); return () => clearInterval(t); }, [open]);
   const post = async (body: unknown) => { const r = await fetch("/api/contacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); return { ok: r.ok, j: await r.json().catch(() => ({})) }; };
