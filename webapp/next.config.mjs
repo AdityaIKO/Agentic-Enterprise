@@ -8,6 +8,7 @@ const nextConfig = {
   experimental: { middlewareClientMaxBodySize: "310mb" },
   // no other site may show KCMAS inside its own page, and links from here do not tell where they came from
   headers: async () => [{ source: "/:path*", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }, { key: "X-Content-Type-Options", value: "nosniff" }, { key: "Referrer-Policy", value: "same-origin" }] }],
-  outputFileTracingIncludes: { "/**": ["./node_modules/ffmpeg-static/ffmpeg*", "./node_modules/@resvg/**"] },
+  images: { unoptimized: true },   // Next's image service is not used, so it is closed: it had several serious holes
+  outputFileTracingIncludes: { "/**": ["./brand/fonts/*", "./node_modules/ffmpeg-static/ffmpeg*", "./node_modules/@resvg/**"] },
 };
 export default nextConfig;
