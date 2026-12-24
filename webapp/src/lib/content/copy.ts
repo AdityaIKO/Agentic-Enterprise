@@ -3,7 +3,7 @@
  *  Every number comes from the stored product spec; every other statement is one of the verified claims (tested batches, FOB, full containers). */
 import type { Category, Product } from "../types";
 import { PACKS_FOR_REVIEW as PACKS, SITE, type LangId, type Platform } from "../agents/content";
-import type { AngleId } from "./types";
+import type { AngleId, ShotType } from "./types";
 
 export type HookId = "ash" | "burn" | "ashMax" | "burnMax" | "long" | "from" | "one" | "inside" | "tested" | "report" | "moq" | "port";
 type From = "coconut" | "sawdust" | "hardwood";
@@ -87,16 +87,20 @@ export function hookText(h: HookId, p: Product, lang: LangId): string {
 }
 export const typeName = (p: Product, lang: LangId) => `${PACKS[lang].type[p.category]}${p.variety ? ` (${p.variety})` : ""}`;
 
-export interface Texts { hook: string; kicker: string; statements: [string, string][]; facts: [string, string][]; ask: string; reply: string; site: string }
+export interface Texts { hook: string; hookId: HookId; kicker: string; statements: [string, string][]; about: string[]; facts: [string, string][]; ask: string; reply: string; site: string }
 /** Everything a day says on screen, in one language. The first statement answers the opening line. */
 export function dayTexts(angle: AngleId, p: Product, lang: LangId, date: string, skip = 0): Texts {
   const h = hookFor(angle, p, date, skip), w = WORDS[lang], pairs = factPairs(p, lang), get = (id: string) => pairs.find((x) => x.id === id)?.pair;
   const extra: Record<string, [string, string]> = { lab: w.lab, moq: w.moq, port: w.port }, by = (id: string) => get(id) ?? extra[id];
   const answer: Partial<Record<HookId, string>> = { ash: "ash", burn: "burn", moq: "moq", port: "port", inside: "moq" }, said: Partial<Record<HookId, string>> = { ashMax: "ash", burnMax: "burn", long: "long", one: "moq", tested: "lab" };
   const spec = pairs.map((x) => x.id), rest: Record<AngleId, string[]> = { "close-up": [...spec, "lab", "moq"], burn: [...spec, "lab", "moq"], process: [...spec.slice(0, 2), "lab", "moq", "port"], packing: ["moq", "port", ...spec.slice(0, 1), "lab"], quality: [...spec, "lab", "moq"], question: ["moq", "port", ...spec.slice(0, 2), "lab"] };
-  const order = [...new Set([answer[h], ...rest[angle]].filter((x): x is string => !!x && x !== said[h]))], statements = order.map(by).filter((x): x is [string, string] => !!x);
-  return { hook: hookText(h, p, lang), kicker: typeName(p, lang), statements, facts: statements.slice(0, 3), ask: w.ask, reply: w.reply, site: SITE };
+  const order = [...new Set([answer[h], ...rest[angle]].filter((x): x is string => !!x && x !== said[h]))], about = order.filter((x) => !!by(x)), statements = about.map((x) => by(x)!);
+  return { hook: hookText(h, p, lang), hookId: h, kicker: typeName(p, lang), statements, about, facts: statements.slice(0, 3), ask: w.ask, reply: w.reply, site: SITE };
 }
+
+/** What the picture must show for these words: a question about burning next to a container looks careless. */
+const SHOWS: Record<string, ShotType[]> = { ash: ["ember", "burn-test", "product"], burn: ["ember", "burn-test", "product"], energy: ["ember", "burn-test", "product"], size: ["product"], long: ["product"], moq: ["loading", "packing"], port: ["loading", "packing"], lab: ["lab", "product"], from: ["process", "product"], one: ["loading", "packing"], inside: ["loading", "packing"], tested: ["lab", "product"], report: ["lab", "product"] };
+export const showsFor = (id: string): ShotType[] => SHOWS[id.replace("Max", "")] ?? ["product"];
 
 // ---------------------------------------------------------------- captions
 const TAGS: Record<From, (l: LangId) => string[]> = { coconut: (l) => PACKS[l].tags.filter((t) => !/bbq|grillen|mangal|바베큐/i.test(t)), sawdust: (l) => PACKS[l].tags.filter((t) => !/shisha|hookah|شيشة|nargile|시샤|후카|シーシャ|水タバコ/i.test(t)), hardwood: (l) => TAGS.sawdust(l) };

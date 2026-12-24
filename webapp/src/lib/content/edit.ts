@@ -6,7 +6,7 @@ import { platformById, type LangId, type PlatformId } from "../agents/content";
 import { usable } from "./assets";
 import { ownerOrder, whyNotUsable } from "./pick";
 import { angleById } from "./plan";
-import { dayTexts } from "./copy";
+import { dayTexts, showsFor } from "./copy";
 import type { ContentAsset, ContentDay, EditParams, EditPlan, EditSlot, ShotType } from "./types";
 
 export const STYLE = { cardSec: 2.6, hookSec: 2.0, endSec: 2.5, shotVertical: 1.8, shotLandscape: 2.6, minShot: 1.0, maxShotVertical: 3.6, maxShotLandscape: 4.8, maxCardSec: 3.6, maxEndSec: 3.5, maxWords: 9, minTextHold: 1.6, minText: 26, skipStart: 0.4, lufs: -14, minContrast: 4.5, maxEnlarge: 1.7 };
@@ -64,8 +64,8 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   const shape = (a: ContentAsset, w: number, h: number) => (a.w && a.h ? Math.max(w / a.w, h / a.h) : 1);                 // how much a file has to be enlarged to fill an area
   if (plat.kind === "image") {
     // a real photo first, of a fitting shot type and a similar shape (less cropping); a frame from a clip only when there is no photo
-    const shots = [...angle.hook, ...angle.body], tall = plat.h > plat.w * 1.5, wide = plat.w > plat.h, ratio = wide ? (plat.w * 0.55) / plat.h : plat.w / (plat.h * (tall ? 0.6 : 0.62));
-    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 12) + (a.line === "all" && !angle.needs.some((n) => n.shots.includes(a.shot)) ? 6 : 0) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 3 : 2) + (a.quality.level === "warn" ? 1 : 0) + Math.max(0, shape(a, plat.w, plat.h * 0.6) - 1.2) * 3;
+    const fits = showsFor(tx.hookId), shots = pool.some((a) => fits.includes(a.shot)) ? fits : [...angle.hook, ...angle.body], tall = plat.h > plat.w * 1.5, wide = plat.w > plat.h, ratio = wide ? (plat.w * 0.55) / plat.h : plat.w / (plat.h * (tall ? 0.6 : 0.62));
+    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 12) + (a.line === "all" && !fits.includes(a.shot) ? 6 : 0) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 3 : 2) + (a.quality.level === "warn" ? 1 : 0) + Math.max(0, shape(a, plat.w, plat.h * 0.6) - 1.2) * 3;
     const ranked = [...pool].sort((a, b) => cost(a) - cost(b) || pool.indexOf(a) - pool.indexOf(b));
     // the photos good enough to choose from: same kind and shot type as the best one; every platform takes another of them
     const good = ranked.filter((a) => cost(a) - cost(ranked[0]) < (owner.length ? 60 : 5)), seat = (IMAGE_SEAT[platform] ?? 0) + (variant === "B" ? 1 : 0) + (params.hookSkip ?? 0) + (owner.length || good.length < 3 ? 0 : dayNo(day.date)), pick = good.length ? good[seat % good.length] : undefined;
@@ -78,20 +78,20 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   const total = videoSeconds(platform, day.seconds), landscape = plat.w > plat.h, clean = (landscape ? STYLE.shotLandscape : STYLE.shotVertical) / pacing, maxShot = landscape ? STYLE.maxShotLandscape : STYLE.maxShotVertical;
   const said = Math.min(maxShot, Math.max(STYLE.minTextHold, ((params.cardSec ?? STYLE.cardSec) + (landscape ? 0.6 : 0)) / Math.min(1.25, pacing))), middle = Math.max(STYLE.minShot, total - STYLE.hookSec - STYLE.endSec);
   // the beats after the opening: a statement on the panel, then a clean shot, as many as fit; the last beat is a statement
-  const beats: { text: string[]; dur: number }[] = []; let left = middle; const say = [...tx.statements];
+  const beats: { text: string[]; dur: number; shots?: ShotType[] }[] = []; let left = middle; const say = tx.statements.map((text, i) => ({ text, shots: showsFor(tx.about[i]) }));
   const maxBeats = params.maxSlots ? Math.max(1, params.maxSlots - 2) : 99;
   while (left > STYLE.minShot * 0.9 && beats.length < maxBeats) {
     const talk = say.length > 0 && (beats.length % 2 === 0 || left < clean * 1.2 + said * 0.5), d = Math.min(talk ? said : clean, left); if (d < (talk ? STYLE.minTextHold : STYLE.minShot)) break;
-    beats.push({ text: talk ? say.shift()! : [], dur: +d.toFixed(2) }); left -= d;
+    const next = talk ? say.shift()! : undefined; beats.push({ text: next?.text ?? [], dur: +d.toFixed(2), shots: next?.shots }); left -= d;
   }
   const pk = new Picker(pool, owner), slots: EditSlot[] = [], panels = params.cards !== false, byId = new Map(pool.map((a) => [a.id, a])), wideIn = (id?: string) => { const a = id ? byId.get(id) : undefined; return !!a && !landscape && framed({ w: plat.w, h: plat.h, params }, a); };
   // the owner's opening shot opens both versions; otherwise version B opens on a different shot
   const hookSkip = fp?.first && owner[0] === fp.first ? 0 : variant === "B" ? 1 : params.hookSkip ?? 0;
-  const hook = pk.take(angle.hook, STYLE.hookSec, hookSkip) ?? pk.take(angle.hook, STYLE.hookSec);
+  const open = pool.some((a) => showsFor(tx.hookId).includes(a.shot)) ? showsFor(tx.hookId) : angle.hook, hook = pk.take(open, STYLE.hookSec, hookSkip) ?? pk.take(open, STYLE.hookSec);
   slots.push({ role: "hook", assetId: hook?.asset.id, start: hook?.start ?? 0, dur: hook?.dur ?? STYLE.hookSec, still: hook?.still, text: [tx.hook, tx.kicker], panel: !hook || wideIn(hook.asset.id) || undefined });
   const bodyShots = variant === "B" && !owner.length ? [...angle.body].reverse() : angle.body;
   beats.forEach((bt, i) => {
-    const last = i === beats.length - 1 && beats.length > 1, p = pk.take(last ? angle.proof : bodyShots, bt.dur) ?? pk.take([...angle.proof, ...angle.body], bt.dur); if (!p) return;   // out of footage: the video gets shorter rather than repeating
+    const last = i === beats.length - 1 && beats.length > 1, want = bt.shots && pool.some((a) => bt.shots!.includes(a.shot)) ? bt.shots : last ? angle.proof : bodyShots, p = pk.take(want, bt.dur) ?? pk.take([...angle.proof, ...angle.body], bt.dur); if (!p) return;   // out of footage: the video gets shorter rather than repeating
     const prev = slots[slots.length - 1], carry = !bt.text.length && wideIn(p.asset.id) && prev.panel && prev.role !== "hook" ? prev.text : null;                // a wide clip without words of its own keeps the last answer on the panel
     slots.push({ role: last ? "proof" : "body", assetId: p.asset.id, start: p.start, dur: p.dur, still: p.still, text: carry ?? bt.text, panel: (panels && bt.text.length > 0) || !!carry || undefined });
   });

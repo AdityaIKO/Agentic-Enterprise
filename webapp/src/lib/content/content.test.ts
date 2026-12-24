@@ -129,6 +129,8 @@ test("pictures of one day: another photo per platform, and another layout the ne
   const s = store(), p = lineProduct("coconut", s.products), lib = ["p1", "p2", "p3", "p4"].map((id) => A(id, "product", "image", { w: 1500, h: 1600 })), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "close-up" });
   const used = (["ig-feed", "wa-status", "fb-feed", "linkedin"] as const).map((x) => planEdit(day, p, x, "A", lib).slots[0]); assert.equal(new Set(used.map((x) => x.assetId)).size, 4);
   const looks = new Set([0, 1, 2].map((d) => planEdit({ ...day, date: `2027-01-1${2 + d}` }, p, "ig-feed", "A", lib).slots[0].layout)); assert.equal(looks.size, 3);
+  const mixed = [A("box", "loading", "image", { line: "all", w: 1500, h: 1600 }), A("fire", "ember", "image", { w: 1500, h: 1600 }), A("cube", "product", "image", { w: 1500, h: 1600 })];
+  for (let d = 10; d < 18; d++) { const q = { ...makeBrief(s, `2027-01-${d}`, "x", { line: "coconut", angle: "question" }) }, sl = planEdit(q, p, "ig-feed", "A", mixed).slots[0], money = /order|ship/.test(sl.text[0]); assert.equal(sl.assetId === "box", money, `"${sl.text[0]}" beside ${sl.assetId}`); }
   assert.equal(planEdit({ ...day, date: "2027-01-12" }, p, "wa-status", "A", [A("low", "product", "image", { w: 600, h: 700 })]).slots[0].layout, "panel", "a small photo is not blown up to a full picture");
 });
 

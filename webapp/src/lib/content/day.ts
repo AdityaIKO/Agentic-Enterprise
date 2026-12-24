@@ -123,8 +123,8 @@ export async function runEdit(dayId: string): Promise<boolean> {
       const flagged = flaggedPicks(st, d); if (flagged.length) log(d, "Supervisor", `Footage you chose that the board flagged (kept in, your call): ${flagged.join(" | ")}. Replace it or say "tanpa klip N".`); sup.notes.slice(1).forEach((n) => log(d, "Supervisor", `Final check: ${n[0].toLowerCase()}${n.slice(1)}`));
       const pass = versionScore(final.reviews).pass, files = finals.filter((r) => r.file).length;
       const prop = propose(st, { agent: "Content studio agent", level: 2, title: `Post today's content: ${d.title} (${d.platforms.length} platforms)`,
-        summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} ${said[0] ?? pick.notes[0]} ${boardLine(final.reviews)}. Captions in ${d.langs.join(", ")}. Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
-        detail: `${files} file(s) ready. ${autoText(st, d)} Content page: /content`, action: { type: "publish_content", data: { dayId: d.id, versionId: final.id } } });
+        summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. Captions in ${d.langs.map((l) => LANGS.find((x) => x.id === l)?.name ?? l).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
+        detail: `${files} file(s) ready. ${autoText(st, d)}\n${said[0] ?? pick.notes[0]} ${boardLine(final.reviews)}.`, action: { type: "publish_content", data: { dayId: d.id, versionId: final.id } } });
       d.proposalId = prop.id; d.status = "awaiting-owner"; log(d, "Supervisor", `Sent to the owner for approval (${prop.id})`);
       emit(st, "content.ready", "Content studio agent", { date: d.date, proposalId: prop.id });
     });

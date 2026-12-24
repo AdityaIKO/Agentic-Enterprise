@@ -8,8 +8,8 @@ export function tone(r: number, g: number, b: number, t: Tone): [number, number,
   if (t.glow) {
     const v = Math.max(r, g, b), lo = Math.min(r, g, b), d = v - lo, s = v ? d / v : 0;
     if (r === v && d > 0) {
-      let h = (60 * ((g - b) / d) + 360) % 360; if (h < 60) h += 360;                   // reds run from 300 (magenta) over 360 (red) to 420 (yellow)
-      const w = step(0.16, 0.36, s) * step(0.2, 0.4, v) * step(300, 325, h) * (1 - step(368, 376, h));
+      let h = (60 * ((g - b) / d) + 360) % 360; if (h < 60) h += 360;                   // reds run from 290 (purple) over 360 (red) to 420 (yellow)
+      const w = step(0.16, 0.36, s) * step(0.2, 0.4, v) * step(288, 314, h) * (1 - step(368, 376, h));
       if (w > 0) { const to = 371 + 9 * step(0.8, 1, v), hue = h + (to - h) * 0.85 * w, x = ((hue - 360) / 60 + 6) % 6, p = v * (1 - s), f = x - Math.floor(x); [r, g, b] = x >= 5 ? [v, p, v * (1 - s * f)] : [v, v * (1 - s * (1 - f)), p]; }
     }
   }
