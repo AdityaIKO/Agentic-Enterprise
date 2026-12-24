@@ -293,3 +293,9 @@ test("every buyer gets a code; unnamed buyers are told apart; one hot-buyer noti
   const hot = st.events.flatMap((e) => e.notices).filter((n) => n.startsWith("Hot buyer"));
   assert.ok(hot.length <= 1, `hot notices: ${hot.length}`);
 });
+
+test("orchestrator: everyday questions reach the right agent, in English and Indonesian; a word inside another word does not count", async () => {
+  const { delegate, capability, AGENTS } = await import("./orchestrator"); const s = seedStore();
+  for (const [q, a] of [["The buyer wants 5% off, what do we do?", "quote"], ["pembeli minta diskon", "quote"], ["where is my ship", "logistics"], ["harga freight ke Hamburg", "logistics"], ["who still has to pay", "finance"], ["find new buyers in Turkey", "leads"], ["make a reel", "content"], ["the supplier has no capacity", "procurement"], ["what should I do today", "briefing"]] as const) assert.equal(delegate(s, q).chosen, a, q);
+  assert.equal(capability(AGENTS.find((x) => x.id === "procurement")!, "an important report"), 0); assert.equal(delegate(s, "hello there").chosen, null);
+});
