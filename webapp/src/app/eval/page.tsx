@@ -5,6 +5,11 @@ import { platform, series, decisionsByWeek } from "@/lib/platform/history";
 import { evaluateApproval, rankQueue, chooseModels, LIKELY_REJECT } from "@/lib/platform/routing";
 import { routingTable } from "@/lib/ai/gateway";
 import { ActionButton } from "@/components/Actions";
+import { Table } from "@/components/Table";
+import { Head, Sec } from "@/components/ui";
+import { dayOf } from "@/lib/format";
+
+export const metadata = { title: "Evaluation" };
 
 export const dynamic = "force-dynamic";
 
@@ -27,48 +32,38 @@ export default function EvalPage() {
   const ev = evaluateApproval(s), queue = rankQueue(s, ev), choices = chooseModels(s), routes = routingTable(), report = (p.reports ?? []).at(-1);
   return (
     <div>
-      <h2>Evaluation</h2>
-      <p className="lead">How each agent does over time, how you decide on their work, and which model does which job. Every number comes from the app&apos;s own data. Scorecards are saved each evening by the end-of-day routine, so the history starts on the first saved day; your decisions are counted from the proposals themselves and go back to the start.</p>
-      <div className="row"><ActionButton url="/api/platform" body={{ run: "snapshot" }} label="Save today's scorecards now" alt /><ActionButton url="/api/platform" body={{ run: "report" }} label="Build the weekly report now" alt /></div>
+      <Head title="Evaluation" actions={<><ActionButton url="/api/platform" body={{ run: "snapshot" }} label="Save today's scores" alt done="Today's scores are saved" /><ActionButton url="/api/platform" body={{ run: "report" }} label="Write the weekly report" alt done="The report is at the bottom of this page" /></>} how={<p>Every number comes from the app&apos;s own data. Scores are saved each evening, so the lines start on the first saved day. Your decisions are counted from the proposals themselves and go back to the start.</p>}>How well each agent does over time, and how you decide on its work.</Head>
+      <Sec title="Scores" /><p className="mute">{snaps.length ? `${snaps.length} ${snaps.length === 1 ? "day" : "days"} saved, ${dayOf(snaps[0].date)} to ${dayOf(snaps[snaps.length - 1].date)}.` : "No day saved yet."} The line runs from old to new.</p>
+      {cards.map((c) => <details className="card more" key={c.id}><summary style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}><b style={{ flex: "0 0 190px" }}>{c.agent}</b><span className={`tag ${STATUS[c.status].cls}`}>{STATUS[c.status].label}</span><span className="mute" style={{ fontWeight: 400 }}>{c.scores.filter((x) => x.status !== "no_data").map((x) => `${x.label} ${x.shown}`).join(", ") || "not enough data yet"}</span></summary>
+        <dl className="kv" style={{ marginTop: 16 }}>{c.scores.map((x) => <div key={x.id}><dt>{x.label}</dt><dd>{x.shown} <span className="mute small" style={{ fontWeight: 400 }}>target {x.target}</span><div><Spark pts={series(s, c.id, x.id)} /></div></dd></div>)}</dl></details>)}
 
-      <h3>Every agent&apos;s measures over time</h3>
-      <p className="mute">{snaps.length ? `${snaps.length} day(s) saved, ${snaps[0].date} to ${snaps[snaps.length - 1].date}.` : "No day saved yet."} The line shows the saved values, oldest on the left.</p>
-      <table><thead><tr><th>Agent</th><th>Measure</th><th>Now</th><th>Over time</th></tr></thead><tbody>
-        {cards.flatMap((c) => c.scores.map((x, i) => <tr key={`${c.id}-${x.id}`}>
-          <td>{i === 0 ? <><b>{c.agent}</b><br /><span className={`tag ${STATUS[c.status].cls}`}>{STATUS[c.status].label}</span></> : null}</td>
-          <td>{x.label}<br /><span className="mute">target {x.target}</span></td>
-          <td><span className={`tag ${STATUS[x.status].cls}`}>{STATUS[x.status].label}</span> <b>{x.shown}</b></td>
-          <td><Spark pts={series(s, c.id, x.id)} /></td>
-        </tr>))}
-      </tbody></table>
-
-      <h3>Your decisions per agent, by week</h3>
+      <Sec title="Your decisions, week by week" />
       <p className="mute">Approved as written / edited then approved / rejected. Proposals the system closed or replaced are not counted as your decisions.</p>
-      {weekIds.length ? <table><thead><tr><th>Agent</th>{weekIds.map((w) => <th key={w}>{w.slice(5)}</th>)}</tr></thead><tbody>
+      {weekIds.length ? <Table sort={false}><table><thead><tr><th>Agent</th>{weekIds.map((w) => <th key={w}>{w.slice(5)}</th>)}</tr></thead><tbody>
         {agents.map((a) => <tr key={a}><td>{a}</td>{weekIds.map((w) => { const r = weeks.find((x) => x.week === w && x.agent === a); return <td key={w}>{r && r.approved + r.edited + r.rejected ? `${r.approved} / ${r.edited} / ${r.rejected}` : <span className="mute">-</span>}{r && (r.sentAsIs || r.sentEdited) ? <><br /><span className="mute">sent {r.sentAsIs} as is, {r.sentEdited} changed</span></> : null}</td>; })}</tr>)}
-      </tbody></table> : <p className="mute">No proposals in the last eight weeks.</p>}
+      </tbody></table></Table> : <p className="mute">No proposals in the last eight weeks.</p>}
 
-      <h3>Approval model</h3>
+      <Sec title="What you are likely to approve" />
       <p className="mute">Learns from your own decisions how likely you are to approve each agent&apos;s kind of proposal. It never decides anything: when it proves itself, it puts the proposals you are most likely to reject at the top of the queue so they get a careful look, and marks them.</p>
-      {ev.ready ? <table><thead><tr><th></th><th>Right</th><th>Brier score (lower is better)</th><th>Log loss</th></tr></thead><tbody>
+      {ev.ready ? <Table sort={false}><table><thead><tr><th></th><th>Right</th><th title="Lower is better">Brier score</th><th title="Lower is better">Log loss</th></tr></thead><tbody>
         <tr><td>Per agent and action</td><td>{pct(ev.model!.accuracy)}</td><td>{ev.model!.brier.toFixed(3)}</td><td>{ev.model!.logLoss.toFixed(3)}</td></tr>
         <tr><td>One overall rate (baseline)</td><td>{pct(ev.baseline!.accuracy)}</td><td>{ev.baseline!.brier.toFixed(3)}</td><td>{ev.baseline!.logLoss.toFixed(3)}</td></tr>
-      </tbody></table> : null}
+      </tbody></table></Table> : null}
       <p>{ev.ready ? `Learned from ${ev.train} older decisions, tested on the ${ev.test} made from ${ev.split} on. ` : ""}{ev.note}</p>
-      {queue.rows.length ? <table><thead><tr><th>Waiting proposal</th><th>Agent</th><th>Chance you approve</th><th>Based on</th></tr></thead><tbody>
+      {queue.rows.length ? <Table sort={false}><table><thead><tr><th>Waiting proposal</th><th>Agent</th><th>Chance you approve</th><th>Based on</th></tr></thead><tbody>
         {queue.rows.map((r) => <tr key={r.id}><td>{r.flag ? <span className="tag high">look closely</span> : null} {r.title}</td><td>{r.agent}</td><td>{pct(r.p)}</td><td className="mute">{r.basis}</td></tr>)}
-      </tbody></table> : <p className="mute">Nothing waits for you.</p>}
+      </tbody></table></Table> : <p className="mute">Nothing waits for you.</p>}
       <p className="mute">{queue.ordered ? `Ordered by level, then lowest chance first. Marked below ${pct(LIKELY_REJECT)}.` : "Shown oldest first, the normal order."}</p>
 
-      <h3>Models per role</h3>
-      <table><thead><tr><th>Role</th><th>Job</th><th>Model now</th><th>From the saved calls (30 days)</th></tr></thead><tbody>
+      <Sec title="Models per job" />
+      <Table sort={false}><table><thead><tr><th>Role</th><th>Job</th><th>Model now</th><th>From the saved calls (30 days)</th></tr></thead><tbody>
         {routes.map((r) => { const c = choices.find((x) => x.role === r.role); return <tr key={r.role}>
           <td><b>{r.role}</b></td><td>{r.job}</td><td>{r.model ?? <span className="mute">none: rules only</span>}{r.provider ? <><br /><span className="mute">{r.provider}</span></> : null}</td>
           <td>{c ? <>{c.models.map((m) => <div key={m.model}>{m.model}: {m.calls} call(s), {pct(m.failRate)} failed or fell back, {Math.round(m.avgMs)} ms</div>)}<span className="mute">{c.pick && c.pick !== r.model ? `Suggests ${c.pick}. ` : ""}{c.note}</span></> : <span className="mute">no calls saved</span>}</td>
         </tr>; })}
-      </tbody></table>
+      </tbody></table></Table>
 
-      <h3>Weekly system report</h3>
+      <Sec title="Weekly report" />
       {report ? <><p className="mute">Week of {report.week}{report.byModel ? ", rewritten by the model from the facts below it" : ", from the rules"}.</p><pre style={{ whiteSpace: "pre-wrap" }}>{report.text}</pre></> : <p className="mute">None yet. It comes on Friday evening in Bot Operasi, or build one with the button above.</p>}
     </div>
   );

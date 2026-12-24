@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ActionButton } from "./Actions";
+import { ActionButton, send } from "./Actions";
+import { toast } from "./Shell";
 
 /** Upload an Ads Manager or Google Ads CSV export. The file is read in the browser and sent to this app only. */
 export function AdImport() {
@@ -32,4 +33,10 @@ export function CountriesEditor({ campaign, countries }: { campaign: string; cou
       {v !== countries.join(", ") && <ActionButton url="/api/ads/countries" body={{ campaign, countries: v }} label="Save" alt />}
     </span>
   );
+}
+
+/** What one channel cost and brought, typed in by you. */
+export function ChannelEditor({ c }: { c: { id: string; name: string; spendUsd: number; qualifiedRfqs: number } }) {
+  const [v, setV] = useState(c), [busy, setBusy] = useState(false), r = useRouter(), dirty = v.spendUsd !== c.spendUsd || v.qualifiedRfqs !== c.qualifiedRfqs;
+  return <><td className="num"><input className="n" type="number" min={0} aria-label={`Spent on ${c.name}, USD`} value={v.spendUsd} onChange={(e) => setV({ ...v, spendUsd: +e.target.value })} /></td><td className="num"><input className="n" type="number" min={0} aria-label={`Serious inquiries from ${c.name}`} value={v.qualifiedRfqs} onChange={(e) => setV({ ...v, qualifiedRfqs: +e.target.value })} style={{ width: 76 }} />{dirty && <button className="btn sm" style={{ marginInlineStart: 8 }} disabled={busy} onClick={async () => { setBusy(true); const j = await send("/api/channels", v, "PATCH"); setBusy(false); if (j) { toast(`${c.name} saved`); r.refresh(); } }}>Save</button>}</td></>;
 }

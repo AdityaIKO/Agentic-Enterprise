@@ -1,70 +1,56 @@
+import Link from "next/link";
 import { load } from "@/lib/store";
 import { briefing } from "@/lib/agents/briefing";
 import { receivables } from "@/lib/agents/finance";
-import { ProposalCard, ActionButton } from "@/components/Actions";
-import { usd } from "@/lib/format";
-import Link from "next/link";
-import { OrchestratorBox } from "@/components/Forms2";
+import { Decisions } from "@/components/Actions";
+import { Head, Kpi, Sec } from "@/components/ui";
+import { Icon } from "@/components/Icon";
+import { usd, when } from "@/lib/format";
+import { AskBox } from "@/components/Forms2";
 import { codeLabel } from "@/lib/feedback-shared";
 import { moves, pipeline } from "@/lib/sales/money";
 import { autopilotOf } from "@/lib/sales/autopilot";
 import { AutopilotBar } from "@/components/Sales";
+import { dayFor, localDate } from "@/lib/content/day";
+import { LINES } from "@/lib/content/lines";
 
 export const dynamic = "force-dynamic";
 
-export default function Home() {
-  const s = load();
-  const items = briefing(s);
+const STATE: Record<string, string> = { brief: "The idea is ready, editing has not started", editing: "The team is editing", "in-review": "In review", "awaiting-owner": "Ready for your OK", approved: "Approved, goes out at the posting times", changes: "Being changed as you asked", skipped: "Skipped today", done: "Delivered", failed: "Editing failed" };
+export default async function Home({ searchParams }: { searchParams: Promise<{ ask?: string }> }) {
+  const { ask } = await searchParams, s = load(), h = new Date().getHours(), hello = h < 11 ? "Good morning" : h < 15 ? "Good afternoon" : "Good evening";
+  const items = briefing(s).filter((i) => !(i.agent === "Governance" && i.href === "/")), urgent = items.filter((i) => i.priority === 1), soon = items.filter((i) => i.priority === 2), info = items.filter((i) => i.priority === 3);
   const rejected = s.proposals.filter((p) => p.status === "rejected").sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).slice(0, 5);
-  const open = s.orders.filter((o) => o.status !== "closed" && o.status !== "shipped");
-  const due = receivables(s).reduce((a, r) => a + r.invoice.amountUsd, 0);
+  const open = s.orders.filter((o) => o.status !== "closed" && o.status !== "shipped"), unpaid = receivables(s), due = unpaid.reduce((a, r) => a + r.invoice.amountUsd, 0), late = unpaid.filter((r) => r.status === "overdue").length;
   const money = pipeline(s), todo = moves(s), worth = new Map(todo.filter((m) => m.ready).map((m) => [m.ready!, m.usd]));
   const pending = s.proposals.filter((p) => p.status === "pending").sort((a, b) => (worth.get(b.id) ?? 0) - (worth.get(a.id) ?? 0));   // the decision that earns the most comes first
-  const tag = (p: number) => (p === 1 ? "high" : p === 2 ? "medium" : "low");
+  const day = dayFor(s, localDate()), pics = day?.versions.find((v) => v.id === day.chosen)?.renders.filter((r) => r.file && !r.error) ?? [], url = (f: string) => `/api/content/file?p=${encodeURIComponent(f)}`;
+  const line = [pending.length ? `${pending.length} ${pending.length === 1 ? "decision waits" : "decisions wait"} for you` : "Nothing waits for your decision", urgent.length ? `${urgent.length} urgent` : ""].filter(Boolean).join(", ");
+  const Todo = ({ list, tone }: { list: typeof items; tone: string }) => <>{list.map((i, k) => <li key={`${tone}${k}`}><Link className="line" href={i.href}><i className={`dot ${tone}`} /><span>{i.text}<small>{i.agent}</small></span><Icon name="arrow" size={18} /></Link></li>)}</>;
   return (
     <div>
-      <h2>Today</h2>
-      <p className="lead">Your software agents read the business data every time you open this page. They only propose; nothing changes until you approve. Your suppliers make the charcoal; the agents handle pricing, purchase orders, documents, shipment tracking, payments and marketing around it.</p>
+      <Head title={`${hello}.`}>{line}.</Head>
+      {money.deals > 0 ? <div className="gain"><b>{usd(money.expected)}</b><p>expected profit from {money.deals} open {money.deals === 1 ? "deal" : "deals"}.{money.example && <> These still use the example prices. <Link href="/products">Enter your own prices</Link> and the amounts are real.</>}</p></div>
+        : money.example && <div className="card row" style={{ justifyContent: "space-between" }}><span><b>Enter your own prices first.</b> <span className="mute">Then quotes are prepared for you with your real margin.</span></span><Link className="btn" href="/products">Open prices</Link></div>}
       <div className="kpis">
-        <div className="kpi"><b>{open.length}</b>open orders</div>
-        <div className="kpi"><b>{pending.length}</b>proposals to approve</div>
-        <div className="kpi"><b>{usd(due)}</b>unpaid invoices</div>
-        <div className="kpi"><b>{s.shipments.length}</b>active shipments</div>
+        <Kpi n={open.length} href="/orders">open orders</Kpi><Kpi n={usd(due)} href="/finance" hot={late > 0}>unpaid{late ? `, ${late} late` : ""}</Kpi><Kpi n={s.shipments.length} href="/orders">shipments under way</Kpi><Kpi n={s.leads.filter((l) => l.tier === "A" && ["new", "verified"].includes(l.status)).length} href="/leads">top leads not contacted</Kpi>
       </div>
-
-      <h3>What earns the most now</h3>
-      <p>{money.deals ? <>Expected profit from {money.deals} open deal(s): <b>{usd(money.expected)}</b>.</> : "No open deals yet. New inquiries and the buyers found on the Leads page show up here by themselves."}{money.example && <span className="warn"> The prices are still the examples the app came with: set yours on <Link href="/products">Products</Link>, then these amounts are real and quotes are prepared for you.</span>}</p>
-      {todo.length > 0 && <table><tbody>
-        {todo.slice(0, 8).map((m, i) => <tr key={`${m.kind}-${m.ref}`}><td style={{ width: 26 }}>{i + 1}</td><td><Link href={m.href}>{m.what}</Link>{m.ready && <span className="tag ok" style={{ marginLeft: 6 }}>{m.ready} is ready below</span>}<div className="mute">{m.why}</div></td></tr>)}
-      </tbody></table>}
-      <AutopilotBar v={autopilotOf(s)} />
-
-      <h3>Ask the orchestrator</h3>
-      <OrchestratorBox />
-
-      <h3>Needs your attention ({items.length})</h3>
-      <table><tbody>
-        {items.map((i, k) => (
-          <tr key={k}><td style={{ width: 80 }}><span className={"tag " + tag(i.priority)}>{i.priority === 1 ? "urgent" : i.priority === 2 ? "soon" : "info"}</span></td><td style={{ width: 110 }}>{i.agent}</td><td><Link href={i.href}>{i.text}</Link></td></tr>
-        ))}
-        {!items.length && <tr><td className="mute">Nothing urgent.</td></tr>}
-      </tbody></table>
-
-      <h3>Approval inbox ({pending.length})</h3>
-      {pending.map((p) => <ProposalCard key={p.id} p={p} />)}
-      {!pending.length && <p className="mute">No proposals waiting. Run an agent from Inquiries, Orders, Finance or Marketing.</p>}
-
-      {rejected.length > 0 && <>
-        <h3>Recently rejected</h3>
-        <table><tbody>
-          {rejected.map((p) => <tr key={p.id}><td style={{ width: 90 }}>{p.id}</td><td>{p.title}<br /><span className="mute">{codeLabel(p.reason?.code)}{p.reason?.text ? `: ${p.reason.text}` : ""}{p.decidedAt ? ` · ${p.decidedAt.slice(0, 10)}` : ""}</span></td><td className="mute">{p.redraftNote ?? (p.redraftId ? `Redrafted as ${p.redraftId}` : "")}</td></tr>)}
-        </tbody></table>
-        <p className="mute">Your reasons and edits are on <Link href="/feedback">Agent feedback</Link>, where repeated ones become rules you can confirm.</p>
-      </>}
-
-      <h3>Demo data</h3>
-      <p className="mute">The app starts with illustrative data (not KrakaCoal's real prices). Edit producers and settings to your real numbers, or reset.</p>
-      <ActionButton url="/api/reset" label="Reset demo data" alt />
+      <div className="split">
+        <div>
+          <Decisions list={pending.map((p) => (p.id === day?.proposalId ? { ...p, pictures: pics.slice(0, 6).map((r) => ({ src: url(r.thumb ?? r.file), name: r.platform })) } : p))} />
+          {todo.length > 0 && <><Sec title="What earns the most now" /><ol className="todo card" style={{ padding: "6px 16px" }}>{todo.slice(0, 6).map((m, i) => <li key={`${m.kind}-${m.ref}`}><Link className="line" href={m.ready ? `/#${m.ready}` : m.href}><span className="n" style={{ flex: "none" }}>{i + 1}</span><span style={{ flex: 1 }}>{m.what}<small>{m.why}</small></span>{m.ready && <span className="tag ok">ready to decide</span>}<Icon name="arrow" size={18} /></Link></li>)}</ol></>}
+          <Sec title="Ask the team" id="ask" /><AskBox start={ask} />
+        </div>
+        <div>
+          <Sec title="Needs attention" />
+          <ul className="todo card" style={{ padding: "6px 16px" }}><Todo list={urgent} tone="high" /><Todo list={soon} tone="medium" />{!urgent.length && !soon.length && <li><p className="mute" style={{ margin: "10px 0" }}>Nothing urgent today.</p></li>}</ul>
+          {info.length > 0 && <details className="more"><summary>{info.length} more, good to know</summary><ul className="todo"><Todo list={info} tone="low" /></ul></details>}
+          <Sec title="Today's content" href="/content" link="Open the studio" />
+          <div className="card">{day ? <><b>{LINES.find((l) => l.id === day.line)?.name}</b><p className="mute" style={{ margin: "2px 0 10px" }}>{STATE[day.status] ?? day.status}</p>{pics.length > 0 && <Link href="/content" className="thumbs">{pics.slice(0, 4).map((r) => <span key={r.platform} className="thumb" style={{ width: 76, height: 104 }}><img src={url(r.thumb ?? r.file)} alt={r.platform} loading="lazy" /></span>)}</Link>}</> : <p className="mute" style={{ margin: 0 }}>The idea of the day comes at the time set in the studio&apos;s schedule.</p>}</div>
+          <Sec title="Prepared for you" /><AutopilotBar v={autopilotOf(s)} />
+        </div>
+      </div>
+      {rejected.length > 0 && <details className="more"><summary>Recently rejected ({rejected.length})</summary><ul className="todo card" style={{ padding: "6px 16px" }}>{rejected.map((p) => <li key={p.id} style={{ padding: "10px 4px" }}>{p.title}<small className="mute" style={{ display: "block" }}>{codeLabel(p.reason?.code)}{p.reason?.text ? `: ${p.reason.text}` : ""}{p.decidedAt ? `, ${when(p.decidedAt)}` : ""}{p.redraftNote ? `. ${p.redraftNote}` : p.redraftId ? `. Second try: ${p.redraftId}` : ""}</small></li>)}</ul><p className="mute">Repeated reasons become rules you can confirm on <Link href="/feedback">Goals and rules</Link>.</p></details>}
     </div>
   );
 }

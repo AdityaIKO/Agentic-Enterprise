@@ -1,14 +1,15 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "./Shell";
 import type { AutopilotSettings } from "@/lib/sales/types";
 
 const post = async (url: string, body: unknown): Promise<string> => { const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), j = await r.json().catch(() => ({})); return r.ok ? "" : (j.error ?? "Failed"); };
-const LABEL: Record<keyof AutopilotSettings, string> = { quotes: "quotes for complete inquiries", orders: "orders and purchase orders", reminders: "payment reminders", outreach: "second and third outreach messages" };
+const LABEL: Record<keyof AutopilotSettings, [string, string]> = { quotes: ["Quotes", "for inquiries that say everything"], orders: ["Orders and purchase orders", "when a buyer agrees"], reminders: ["Payment reminders", "for late invoices"], outreach: ["Second and third messages", "to leads you contacted"] };
 /** Which next steps KCMAS prepares by itself. Each one still waits for approval. */
 export function AutopilotBar({ v }: { v: AutopilotSettings }) {
-  const [err, setErr] = useState(""), r = useRouter();
-  return <p className="mute">Prepared by itself, for your approval: {(Object.keys(LABEL) as (keyof AutopilotSettings)[]).map((k) => <label key={k} style={{ marginRight: 12 }}><input key={String(v[k])} type="checkbox" defaultChecked={v[k]} onChange={async (e) => { setErr(await post("/api/sales", { action: "autopilot", settings: { [k]: e.target.checked } })); r.refresh(); }} /> {LABEL[k]}</label>)}{err && <span className="bad">{err}</span>}</p>;
+  const r = useRouter();
+  return <div className="card">{(Object.keys(LABEL) as (keyof AutopilotSettings)[]).map((k) => <label key={k} className="switch"><span>{LABEL[k][0]}<small>{LABEL[k][1]}</small></span><input key={String(v[k])} type="checkbox" role="switch" defaultChecked={v[k]} onChange={async (e) => { const on = e.target.checked, err = await post("/api/sales", { action: "autopilot", settings: { [k]: on } }); toast(err || `${LABEL[k][0]}: ${on ? "prepared for you" : "off"}`, err ? "bad" : "ok"); r.refresh(); }} /></label>)}<p className="mute small" style={{ margin: "10px 0 0" }}>Each one waits for your approval.</p></div>;
 }
 
 type Sh = { carrier: string; vessel: string; closing: string; etd: string; eta: string; status: string };

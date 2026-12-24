@@ -5,13 +5,16 @@ import { useRouter } from "next/navigation";
 import { PLATFORMS, LANGS } from "@/lib/agents/content";
 import { LINES } from "@/lib/content/lines";
 import { ANGLES } from "@/lib/content/plan";
-import type { ContentDay, Render, Review } from "@/lib/content/types";
+import { SHOT_TYPES, type ContentDay, type Render, type Review } from "@/lib/content/types";
+import { send } from "./Actions";
+import { toast } from "./Shell";
+import { Steps } from "./ui";
 
 /** Upload of the owner's CapCut export for one platform, before the OK. The server measures and checks it. */
 function Polish({ day, platform, done }: { day: ContentDay; platform: string; done: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
-  return <label className="btn alt" style={{ cursor: "pointer" }} title="An MP4 exported from CapCut; the agents check length, size, shape, loudness and black frames">
-    {busy ? "Checking…" : "Replace with polished file"}
+  return <label className="btn sm alt" style={{ cursor: "pointer" }} title="An MP4 exported from CapCut; the agents check length, size, shape, loudness and black frames">
+    {busy ? "Checking…" : "Replace with my version"}
     <input type="file" accept="video/mp4,.mp4,.m4v" style={{ display: "none" }} disabled={busy} onChange={async (e) => {
       const f = e.target.files?.[0]; if (!f) return; setBusy(true); const fd = new FormData(); fd.append("file", f); fd.append("date", day.date); fd.append("platform", platform);
       const j = await fetch("/api/content/polish", { method: "POST", body: fd }).then((x) => x.json()).catch(() => ({ error: "Upload failed" })); setBusy(false); e.target.value = "";
@@ -23,85 +26,68 @@ const file = (p: string, download?: string) => `/api/content/file?p=${encodeURIC
 const pname = (id: string) => PLATFORMS.find((p) => p.id === id)?.name ?? id;
 const STATUS: Record<string, string> = { brief: "Idea ready", editing: "Editing", "in-review": "In review", "awaiting-owner": "Waiting for your OK", approved: "Approved", changes: "Re-editing after your changes", skipped: "Skipped", done: "All packages delivered", failed: "Editing failed" };
 
-function Media({ r, h = 360 }: { r: Render; h?: number }) {
-  if (r.error || !r.file) return <p className="bad">Render failed: {r.error}</p>;
-  return r.kind === "video" ? <video src={file(r.file)} poster={r.thumb ? file(r.thumb) : undefined} controls playsInline preload="none" style={{ width: "100%", maxHeight: h, background: "#000" }} />
-    : <img src={file(r.file)} alt={pname(r.platform)} style={{ width: "100%", maxHeight: h, objectFit: "contain", background: "#111" }} />;
+function Media({ r }: { r: Render }) {
+  if (r.error || !r.file) return <p className="bad" style={{ padding: 14, margin: 0 }}>This one could not be made: {r.error}</p>;
+  return r.kind === "video" ? <video src={file(r.file)} poster={r.thumb ? file(r.thumb) : undefined} controls playsInline preload="none" style={{ aspectRatio: `${r.plan.w}/${r.plan.h}` }} /> : <a href={file(r.file)} target="_blank" rel="noreferrer" title="Open in full size"><img src={file(r.file)} alt={pname(r.platform)} style={{ aspectRatio: `${r.plan.w}/${r.plan.h}` }} /></a>;
 }
 function Notes({ reviews, platform }: { reviews: Review[]; platform?: string }) {
-  return <table className="small"><tbody>{reviews.map((r) => {
-    const cs = r.checks.filter((c) => !c.ok && (!platform || !c.id.includes(":") || c.id.startsWith(`${platform}:`)));
-    return <tr key={r.role}><td style={{ whiteSpace: "nowrap" }}><b>{r.role}</b><br /><span className="mute">{r.score}/5</span></td><td>{cs.length ? <ul style={{ margin: 0, paddingLeft: 16 }}>{cs.map((c) => <li key={c.id} className={c.level === "fail" ? "bad" : ""}>{c.level === "fail" ? "Must fix: " : ""}{c.note}</li>)}</ul> : <span className="mute">No notes</span>}</td></tr>;
-  })}</tbody></table>;
+  const l = reviews.flatMap((r) => r.checks.filter((c) => !c.ok && (!platform || !c.id.includes(":") || c.id.startsWith(`${platform}:`))).map((c) => ({ ...c, role: r.role })));
+  return l.length ? <ul className="tight small">{l.map((c, i) => <li key={i} className={c.level === "fail" ? "bad" : "mute"}>{c.level === "fail" ? "Must be fixed: " : ""}{c.note}</li>)}</ul> : <p className="mute small" style={{ margin: 0 }}>Nothing to note.</p>;
+}
+/** The caption of one post, one language at a time, ready to copy. */
+function Caption({ list }: { list: { lang: string; text: string }[] }) {
+  const [i, setI] = useState(0), c = list[Math.min(i, list.length - 1)]; if (!c) return <p className="mute small" style={{ margin: "8px 0 0" }}>The words are on the picture; there is no caption here.</p>;
+  return <div style={{ marginTop: 10 }}>{list.length > 1 && <div className="chips" role="group" aria-label="Language of the caption">{list.map((x, k) => <button key={x.lang} className="chip" style={{ minHeight: 30, padding: "0 10px", fontSize: 13 }} aria-pressed={k === i} onClick={() => setI(k)}>{x.lang.replace(/ \(.*/, "")}</button>)}</div>}<pre className="small" dir={LANGS.find((l) => l.name === c.lang)?.rtl ? "rtl" : "ltr"} style={{ maxHeight: 210, overflow: "auto" }}>{c.text}</pre><button className="btn sm alt" onClick={() => { void navigator.clipboard?.writeText(c.text).then(() => toast("Caption copied")); }}>Copy caption</button></div>;
 }
 
+const WAY = ["Idea", "Editing", "Your OK", "Going out", "Done"], AT: Record<string, number> = { brief: 0, failed: 0, skipped: 0, editing: 1, changes: 1, "in-review": 1, "awaiting-owner": 2, approved: 3, done: 5 };
+const QUICK: [string, string][] = [["Other words", "other words"], ["Other photo", "another photo"], ["Other opening", "different opening"], ["Shorter", "shorter"], ["Slower", "slower"], ["Brighter", "brighter"], ["Bigger text", "bigger text"], ["No music", "no music"]];
+
 export function ContentDayView({ day, captions, job, footage }: { day: ContentDay | null; captions: Record<string, { lang: string; text: string }[]>; job: boolean; footage?: string }) {
-  const r = useRouter(), [busy, setBusy] = useState(false), [msg, setMsg] = useState(""), [text, setText] = useState(""), [line, setLine] = useState(""), [angle, setAngle] = useState("");
-  const live = day?.status === "editing" || day?.status === "changes" || job;
+  const r = useRouter(), [busy, setBusy] = useState(false), [text, setText] = useState(""), [line, setLine] = useState(day?.line ?? ""), [angle, setAngle] = useState(""), live = day?.status === "editing" || day?.status === "changes" || job;
   useEffect(() => { if (!live) return; const t = setInterval(() => r.refresh(), 5000); return () => clearInterval(t); }, [live, r]);
-  const post = async (body: Record<string, unknown>) => { setBusy(true); const res = await fetch("/api/content/day", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const j = await res.json().catch(() => ({})); setBusy(false); setMsg(j.error ?? j.message ?? ""); r.refresh(); };
+  const post = async (body: Record<string, unknown>) => { setBusy(true); const j = await send("/api/content/day", body); setBusy(false); if (j) { if (j.ok === false) toast(j.error, "bad"); else if (j.message) toast(j.message); r.refresh(); } return !!j; };
+  const change = async (t: string) => { if (await post({ action: "changes", text: t })) setText(""); };
+  if (!day) return <div className="empty"><b>No idea for today yet</b>It comes by itself at the time in the schedule. Or start now.<div className="row"><button className="btn go" disabled={busy} onClick={() => post({ action: "brief" })}>Make today&apos;s idea</button></div></div>;
 
-  if (!day) return (
-    <div className="card"><p>No content planned for today yet. The idea of the day is made automatically at the brief time (Schedule tab), or now:</p>
-      <button className="btn" disabled={busy} onClick={() => post({ action: "brief" })}>Make today&apos;s idea now</button> <span className="mute">{msg}</span></div>);
-
-  const final = day.versions.find((v) => v.id === day.chosen), leads = day.versions.filter((v) => !v.id.endsWith("F"));
+  const final = day.versions.find((v) => v.id === day.chosen), cuts = day.versions.filter((v) => !v.id.endsWith("F")), idea = ANGLES.find((a) => a.id === day.angle), short = day.needs.filter((n) => n.have < n.min), wait = day.status === "awaiting-owner";
   return (
     <div>
       <div className="card">
-        <div className="row"><b style={{ fontSize: 18 }}>{day.title}</b><span className="tag">{STATUS[day.status] ?? day.status}</span>{day.test && <span className="tag high">test footage</span>}<span className="mute">{day.date}</span></div>
-        <ul style={{ margin: "8px 0" }}>{day.why.map((w, i) => <li key={i}>{w}</li>)}</ul>
-        {day.footage && <p style={{ margin: "4px 0", whiteSpace: "pre-line" }}><b>Footage you chose:</b> {footage} <a href="/content?tab=library">Change in the Library tab</a></p>}
-        {!day.footage && <p style={{ margin: "4px 0" }}><b>Footage:</b> the editor chooses from the library. <a href="/content?tab=library">Choose it yourself</a> (tick files in the Library tab).</p>}
-        <p style={{ margin: "4px 0" }}><b>Footage needed:</b> {day.needs.map((n) => <span key={n.shot} className={"tag " + (n.have >= n.min ? "ok" : "medium")}>{n.shot} {n.have}/{n.min}</span>)} {day.needs.some((n) => n.have < n.min) && <span className="mute">Add clips or photos in the Library tab (or send them to the Telegram bot).</span>}</p>
-        <p style={{ margin: "4px 0" }}><b>Platforms and posting times:</b> {day.platforms.map((p) => <span key={p.platform} className="tag">{pname(p.platform)} {p.time}{day.packaged[p.platform] ? " · sent" : ""}</span>)}</p>
-        <p style={{ margin: "4px 0" }}><b>Captions:</b> {day.langs.map((l) => LANGS.find((x) => x.id === l)?.name ?? l).join(", ")}. <b>On-screen text:</b> {LANGS.find((x) => x.id === day.screenLang)?.name}. <b>Video length:</b> about {day.seconds} s.</p>
-        {["brief", "failed", "skipped"].includes(day.status) && (
-          <div className="row" style={{ marginTop: 8 }}>
-            <button className="btn" disabled={busy || job} onClick={() => post({ action: "edit" })}>Start editing now</button>
-            <select value={line} onChange={(e) => setLine(e.target.value)}><option value="">Any line</option>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
-            <select value={angle} onChange={(e) => setAngle(e.target.value)}><option value="">Any angle</option>{ANGLES.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-            <button className="btn alt" disabled={busy} onClick={() => post({ action: "brief", line, angle })}>Another idea</button>
-            {day.status === "brief" && <button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Skip today</button>}
-          </div>)}
-        {day.status === "brief" && day.needs.some((n) => n.have < n.min) && <p>Editing waits for the footage above. Upload it, or press Start editing now to use what there is.</p>}
-        {live && <p><b>The team is working on it.</b> <span className="mute">Editing takes a few minutes; this page updates by itself.</span></p>}
-        <p className="mute" role="status">{msg}</p>
+        <Steps all={WAY} now={AT[day.status] ?? 0} />
+        <div className="row" style={{ justifyContent: "space-between", margin: "20px 0 0" }}><div><b style={{ fontSize: 20 }}>{LINES.find((l) => l.id === day.line)?.name}: {idea?.name.toLowerCase()}</b><div className="mute">{idea?.what}</div></div>
+          <div className="row" style={{ margin: 0 }}>{day.test && <span className="tag high">test footage</span>}{live ? <span className="tag medium">Editing, this page updates by itself</span> : <span className={`tag ${wait ? "fire" : day.status === "failed" ? "high" : ["approved", "done"].includes(day.status) ? "ok" : ""}`}>{STATUS[day.status] ?? day.status}</span>}</div></div>
+        {short.length > 0 && !final && <p className="warn" style={{ margin: "14px 0 0" }}>It would be better with more footage: {short.map((n) => `${n.min - n.have} more of "${SHOT_TYPES.find((x) => x.id === n.shot)?.name.toLowerCase() ?? n.shot}"`).join(", ")}. <a href="/content?tab=library">Add photos or clips</a></p>}
+        {["brief", "failed", "skipped"].includes(day.status) && <div className="row" style={{ marginTop: 16 }}>
+          <button className="btn go" disabled={busy || job} onClick={() => post({ action: "edit" })}>Start editing</button>
+          <select value={line} onChange={(e) => setLine(e.target.value)} aria-label="Product">{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+          <select value={angle} onChange={(e) => setAngle(e.target.value)} aria-label="Idea"><option value="">Any idea</option>{ANGLES.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+          <button className="btn alt" disabled={busy} onClick={() => post({ action: "brief", line, angle })}>Change the idea</button>
+          {day.status === "brief" && <button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Skip today</button>}</div>}
+        <details className="more" style={{ marginBottom: 0 }}><summary>Why this idea, and where it goes</summary><ul className="tight">{day.why.map((w, i) => <li key={i}>{w}</li>)}</ul><p className="mute">Posts at: {day.platforms.map((p) => `${pname(p.platform)} ${p.time}${day.packaged[p.platform] ? " (sent)" : ""}`).join(", ")}. Captions in {day.langs.map((l) => LANGS.find((x) => x.id === l)?.name ?? l).join(", ")}.</p><p className="mute" style={{ whiteSpace: "pre-line" }}>{day.footage ? <>Footage you chose: {footage}</> : "The editor chose the footage."} <a href="/content?tab=library">Choose it yourself</a></p></details>
       </div>
 
-      {final && (
-        <div className="card pending">
-          <div className="row"><b style={{ fontSize: 16 }}>Final edit</b><span className="tag">score {final.score}</span>
-            {day.status === "awaiting-owner" && <><button className="btn" disabled={busy} onClick={() => post({ action: "approve" })}>OK to post</button><button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Skip today</button></>}
-            {["approved", "done"].includes(day.status) && <a className="btn" href={`/api/content/zip?date=${day.date}`}>Download all (ZIP)</a>}
-          </div>
-          {day.status === "awaiting-owner" && <div className="row" style={{ marginTop: 8 }}><input style={{ flex: 1, minWidth: 260 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="What should change? e.g. shorter, brighter, no music, bigger text, different opening" /><button className="btn alt" disabled={busy || text.trim().length < 3} onClick={() => post({ action: "changes", text })}>Ask for changes</button></div>}
-          {msg && <p role="status"><b>{msg}</b></p>}
-          <p className="mute">At each posting time the file and its captions are ready here, in the ZIP and in Telegram, and you post them. Only Facebook and Instagram formats you ticked "post by itself" for on the Schedule tab are posted by KCMAS, and only after your OK.</p>
-          <ul>{day.log.filter((l) => l.who === "Supervisor" && !/^Sent to the owner/.test(l.text)).slice(-2).map((l, i) => <li key={i}>{l.text}</li>)}</ul>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(300px,1fr))", gap: 14 }}>
-            {final.renders.map((x) => (
-              <div className="card" key={x.platform} style={{ margin: 0 }}>
-                <div className="row"><b>{pname(x.platform)}</b><span className="tag">{x.plan.w}x{x.plan.h}</span>{x.measured?.duration && <span className="tag">{x.measured.duration.toFixed(1)} s</span>}{x.measured?.loudness !== undefined && <span className="tag">{x.measured.loudness} LUFS</span>}<span className="tag">{day.platforms.find((p) => p.platform === x.platform)?.time}</span></div>
-                <div style={{ margin: "8px 0" }}><Media r={x} /></div>
-                {x.polished && <p style={{ margin: "4px 0" }}><span className="tag medium">Polished in CapCut</span> <span className="mute">by {x.polished.by}; text and effects added there were not reviewed by the agents.</span></p>}
-                {x.kind === "video" && x.file && day.status === "awaiting-owner" && <div className="row" style={{ margin: "4px 0" }}>
-                  <a className="btn alt" href={`/api/content/capcut?date=${day.date}&platform=${x.platform}`} title="Clean shots, music, captions (.srt), end card, logo, the agents' cut and a README">CapCut pack</a>
-                  <Polish day={day} platform={x.platform} done={(m) => { setMsg(m); r.refresh(); }} /></div>}
-                {x.file && ["approved", "done"].includes(day.status) && <a className="btn alt" href={file(x.file, `KrakaCoal_${day.line}_${x.platform}_${day.date}.${x.file.split(".").pop()}`)}>Download</a>}
-                {(captions[x.platform] ?? []).map((c) => <details key={c.lang} style={{ marginTop: 6 }}><summary>Caption {c.lang}</summary><pre dir={LANGS.find((l) => l.name === c.lang)?.rtl ? "rtl" : "ltr"}>{c.text}</pre><button className="btn alt" onClick={() => navigator.clipboard?.writeText(c.text)}>Copy</button></details>)}
-                <details style={{ marginTop: 6 }}><summary>Team notes</summary><Notes reviews={final.reviews} platform={x.platform} /></details>
-              </div>))}
-          </div>
-        </div>)}
+      {final && <>
+        {wait && <div className="card pending">
+          <div className="row" style={{ marginTop: 0 }}><button className="btn go" disabled={busy} onClick={() => post({ action: "approve" })}>OK to post</button><button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Skip today</button><span className="mute">Nothing goes out before your OK.</span></div>
+          <p style={{ margin: "16px 0 8px", fontWeight: 600 }}>Not quite? One click makes a new version.</p>
+          <div className="chips">{QUICK.map(([n, t]) => <button key={t} className="chip" disabled={busy} onClick={() => change(t)}>{n}</button>)}</div>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (text.trim().length > 2) void change(text); }}><input style={{ flex: 1, minWidth: 220 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Another change" placeholder="Or say it in your words, English or Indonesian" /><button className="btn alt" disabled={busy || text.trim().length < 3}>Change it</button></form>
+        </div>}
+        {["approved", "done"].includes(day.status) && <div className="row"><a className="btn go" href={`/api/content/zip?date=${day.date}`}>Download everything</a><span className="mute">All files and captions in one ZIP.</span></div>}
+        <div className="media-grid" style={{ marginTop: 18 }}>{final.renders.map((x) => (
+          <article className="media-card" key={x.platform}><Media r={x} />
+            <div className="in"><div className="row" style={{ margin: 0, justifyContent: "space-between" }}><b>{pname(x.platform)}</b><span className="mute small">{day.platforms.find((p) => p.platform === x.platform)?.time}{x.measured?.duration ? `, ${Math.round(x.measured.duration)} s` : ""}</span></div>
+              {day.published?.[x.platform as never] && <p className="small" style={{ margin: "4px 0 0" }}>{(day.published as Record<string, { url?: string; error?: string }>)[x.platform].error ? <span className="warn">Could not be posted by itself: {(day.published as Record<string, { error?: string }>)[x.platform].error}</span> : <span className="ok">Posted. {(day.published as Record<string, { url?: string }>)[x.platform].url && <a href={(day.published as Record<string, { url?: string }>)[x.platform].url} target="_blank" rel="noreferrer">See it</a>}</span>}</p>}
+              {x.polished && <p className="mute small" style={{ margin: "4px 0 0" }}>Finished in CapCut by {x.polished.by}.</p>}
+              <Caption list={captions[x.platform] ?? []} />
+              <details className="more small"><summary>More</summary><div className="row" style={{ marginTop: 6 }}>{x.file && <a className="btn sm alt" href={file(x.file, `KrakaCoal_${day.line}_${x.platform}_${day.date}.${x.file.split(".").pop()}`)}>Download</a>}{x.kind === "video" && x.file && wait && <><a className="btn sm alt" href={`/api/content/capcut?date=${day.date}&platform=${x.platform}`} title="Clean shots, music, captions, ending and a guide">CapCut pack</a><Polish day={day} platform={x.platform} done={(m) => { toast(m); r.refresh(); }} /></>}</div><Notes reviews={final.reviews} platform={x.platform} /></details></div>
+          </article>))}</div>
+      </>}
 
-      {leads.length > 0 && (
-        <details className="card"><summary><b>How the team got there</b> ({leads.length} cut(s) compared)</summary>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(240px,1fr))", gap: 12, marginTop: 8 }}>
-            {leads.map((v) => <div key={v.id} className="card" style={{ margin: 0 }}><b>Version {v.variant}</b> <span className="mute">round {v.round}, score {v.score}</span>{v.renders.filter((x) => x.kind === "video").slice(0, 1).map((x) => <div key={x.platform} style={{ marginTop: 6 }}><Media r={x} h={300} /></div>)}<details><summary>Notes</summary><Notes reviews={v.reviews} /></details></div>)}
-          </div>
-          <h4>Log</h4><table className="small"><tbody>{day.log.map((l, i) => <tr key={i}><td className="mute" style={{ whiteSpace: "nowrap" }}>{new Date(l.t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</td><td>{l.who}</td><td>{l.text}</td></tr>)}</tbody></table>
-        </details>)}
+      {cuts.length > 0 && <details className="more"><summary>How the team got there ({cuts.length} {cuts.length === 1 ? "cut" : "cuts"} compared)</summary>
+        <div className="media-grid" style={{ marginTop: 12 }}>{cuts.map((v) => <article key={v.id} className="media-card">{v.renders.filter((x) => x.kind === "video").slice(0, 1).map((x) => <Media key={x.platform} r={x} />)}<div className="in"><b>Version {v.variant}{v.round > 1 ? `, round ${v.round}` : ""}</b> <span className="mute">{v.score} points</span><Notes reviews={v.reviews} /></div></article>)}</div>
+        <ul className="todo card" style={{ padding: "6px 16px" }}>{day.log.map((l, i) => <li key={i} style={{ padding: "8px 0" }}>{l.text}<small>{l.who}, {new Date(l.t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</small></li>)}</ul></details>}
     </div>
   );
 }

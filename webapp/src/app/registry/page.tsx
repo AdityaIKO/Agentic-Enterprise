@@ -4,83 +4,39 @@ import { liveRecords, linksOf, recentChanges, STAGES, SIDE, STAGE_NAME, type Sta
 import { urgencyOf, interestOf } from "@/lib/leads/interest";
 import { LeadEditor, LinkPicker } from "@/components/Registry";
 import { ActionButton } from "@/components/Actions";
+import { Table } from "@/components/Table";
+import { Empty, Head, Sec } from "@/components/ui";
+import { dayOf } from "@/lib/format";
 
+export const metadata = { title: "Lead registry" };
 export const dynamic = "force-dynamic";
-
 const ALL: Stage[] = [...STAGES, ...SIDE];
-const day = (t?: string) => (t ? t.slice(0, 10) : "");
 
-export default async function RegistryPage({ searchParams }: { searchParams: Promise<{ stage?: string; origin?: string; lead?: string }> }) {
-  const q = await searchParams, s = load();
-  const live = liveRecords(s).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const rows = live.filter((r) => (!q.stage || r.stage === q.stage) && (!q.origin || r.origin === q.origin));
-  const counts = Object.fromEntries(ALL.map((st) => [st, live.filter((r) => r.stage === st).length]));
-  const sel = q.lead ? live.find((r) => r.id === q.lead) : undefined;
-  const stages = ALL.map((st) => [st, STAGE_NAME[st]] as [string, string]);
-  const opts = live.map((r) => [r.id, `${r.id} ${r.name}`] as [string, string]);
-  const unInq = s.inquiries.filter((i) => !i.leadId), unOrd = s.orders.filter((o) => !o.leadId);
-  const week = recentChanges(s, 7);
-  const href = (p: Record<string, string | undefined>) => "/registry?" + new URLSearchParams(Object.entries({ stage: q.stage, origin: q.origin, ...p }).filter(([, v]) => v) as [string, string][]).toString();
+export default async function RegistryPage({ searchParams }: { searchParams: Promise<{ stage?: string; origin?: string; lead?: string; view?: string }> }) {
+  const q = await searchParams, s = load(), live = liveRecords(s).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), rows = live.filter((r) => (!q.stage || r.stage === q.stage) && (!q.origin || r.origin === q.origin));
+  const sel = q.lead ? live.find((r) => r.id === q.lead) : undefined, stages = ALL.map((st) => [st, STAGE_NAME[st]] as [string, string]), opts = live.map((r) => [r.id, `${r.id} ${r.name}`] as [string, string]);
+  const unInq = s.inquiries.filter((i) => !i.leadId), unOrd = s.orders.filter((o) => !o.leadId), week = recentChanges(s, 7), list = q.view === "list";
+  const href = (p: Record<string, string | undefined>) => "/registry?" + new URLSearchParams(Object.entries({ stage: q.stage, origin: q.origin, view: q.view, ...p }).filter(([, v]) => v) as [string, string][]).toString();
+  const used = ALL.filter((st) => rows.some((r) => r.stage === st) || ["new", "engaged", "quoted", "order", "paid"].includes(st));
   return (
     <div>
-      <h2>Lead registry</h2>
-      <p className="lead">One record per lead, with one ID that every inquiry, proposal, order, invoice and shipment carries. The stage moves forward by itself from what happens in the app, and every move keeps its reason. Marking a lead lost and merging two leads wait for you on Today. Your own note stays as you write it.</p>
+      <Head title="Lead registry" actions={<><Link className="chip" aria-current={!list} href={href({ view: undefined })}>Board</Link><Link className="chip" aria-current={list} href={href({ view: "list" })}>List</Link></>} how={<p>One record per lead, with one number that every inquiry, proposal, order, invoice and shipment carries. The stage moves forward by itself from what happens in the app, and every move keeps its reason. Marking a lead lost and joining two leads wait for you on Today. The registry updates with every message and decision, and every 10 minutes.</p>}>Every lead from first contact to repeat orders. It moves by itself.</Head>
+      <div className="row"><Link className="chip" aria-current={!q.origin} href={href({ origin: undefined })}>All <i>{live.length}</i></Link><Link className="chip" aria-current={q.origin === "inbound"} href={href({ origin: "inbound" })}>They wrote first <i>{live.filter((r) => r.origin === "inbound").length}</i></Link><Link className="chip" aria-current={q.origin === "outbound"} href={href({ origin: "outbound" })}>We found them <i>{live.filter((r) => r.origin === "outbound").length}</i></Link>{q.stage && <Link className="chip" aria-current href={href({ stage: undefined })}>{STAGE_NAME[q.stage as Stage]} only, show all</Link>}<span style={{ marginInlineStart: "auto" }}><ActionButton url="/api/registry/sync" label="Update now" alt done="Registry is up to date" /></span></div>
 
-      <div className="row" style={{ gap: 8, alignItems: "center" }}><ActionButton url="/api/registry/sync" label="Update now" alt /><span className="mute">The registry also updates on every message, decision and every 10 minutes.</span></div>
-      <div className="row" style={{ flexWrap: "wrap", gap: 6, margin: "8px 0" }}>
-        <Link className={`tag ${!q.stage ? "ok" : ""}`} href={href({ stage: undefined })}>all {live.length}</Link>
-        {ALL.map((st) => <Link key={st} className={`tag ${q.stage === st ? "ok" : ""}`} href={href({ stage: st })}>{STAGE_NAME[st]} {counts[st]}</Link>)}
-        <span className="mute" style={{ marginLeft: 8 }}>Origin:</span>
-        <Link className={`tag ${!q.origin ? "ok" : ""}`} href={href({ origin: undefined })}>both</Link>
-        <Link className={`tag ${q.origin === "inbound" ? "ok" : ""}`} href={href({ origin: "inbound" })}>inbound</Link>
-        <Link className={`tag ${q.origin === "outbound" ? "ok" : ""}`} href={href({ origin: "outbound" })}>outbound</Link>
-      </div>
+      {sel && (() => { const L = linksOf(s, sel), b = sel.buyerId ? s.buyers?.[sel.buyerId] : undefined, i = b ? interestOf(s, b) : undefined, u = b && i ? urgencyOf(b, i.level) : undefined, link = (ids: string[], base: string) => ids.length ? ids.map((x, k) => <span key={x}>{k ? ", " : ""}<Link href={`${base}/${x}`}>{x}</Link></span>) : "none"; return (
+        <div className="card pending" id="lead"><div className="row" style={{ marginTop: 0, justifyContent: "space-between" }}><b style={{ fontSize: 19 }}>{sel.name}</b><Link className="btn sm alt" href={href({ lead: undefined })}>Close</Link></div>
+          <p className="mute">{sel.id}{b?.code ? `, ${b.code}` : ""}. {STAGE_NAME[sel.stage]} since {dayOf(sel.stageSince)}{i ? `, interest ${i.level}` : ""}{u ? `, follow-up ${u.urgency}${u.due ? ` (${dayOf(u.due)})` : ""}` : ""}</p>
+          <LeadEditor id={sel.id} stage={sel.stage} note={sel.note?.text} stages={stages} />
+          <dl className="kv" style={{ marginTop: 16 }}><div><dt>Inquiries</dt><dd>{link(L.inquiries, "/inquiries")}</dd></div><div><dt>Orders</dt><dd>{link(L.orders, "/orders")}</dd></div><div><dt>Invoices</dt><dd>{L.invoices.join(", ") || "none"}</dd></div><div><dt>Shipments</dt><dd>{L.shipments.join(", ") || "none"}</dd></div><div><dt>Decisions</dt><dd>{L.proposals.join(", ") || "none"}</dd></div>{b && <div><dt>Conversation</dt><dd><Link href={`/customers/${b.id}`}>{b.name}</Link></dd></div>}</dl>
+          <details className="more"><summary>How it got here ({sel.history.length})</summary><ul className="todo">{[...sel.history].reverse().map((h, k) => <li key={k} style={{ padding: "9px 0" }}>{h.from ? `${STAGE_NAME[h.from]} to ` : ""}<b>{STAGE_NAME[h.to]}</b>: {h.reason}<small>{dayOf(h.t)}, {h.by}</small></li>)}</ul></details></div>); })()}
 
-      {sel && (() => {
-        const L = linksOf(s, sel), b = sel.buyerId ? s.buyers?.[sel.buyerId] : undefined, i = b ? interestOf(s, b) : undefined, u = b && i ? urgencyOf(b, i.level) : undefined;
-        return (
-          <div className="card">
-            <div><span className="tag">{sel.id}</span><span className="tag">{sel.origin}</span>{b?.code && <span className="tag">{b.code}</span>}</div>
-            <p style={{ margin: "6px 0 2px" }}><b>{sel.name}</b> · stage <b>{STAGE_NAME[sel.stage]}</b> since {day(sel.stageSince)}{i ? ` · interest ${i.level}` : ""}{u ? ` · follow-up ${u.urgency}${u.due ? ` (${u.due})` : ""}` : ""}</p>
-            {sel.note && <p>Your note: <b>{sel.note.text}</b> <span className="mute">({day(sel.note.t)})</span></p>}
-            <LeadEditor id={sel.id} stage={sel.stage} note={sel.note?.text} stages={stages} />
-            <h3>Linked records</h3>
-            <p className="mute">
-              Inquiries: {L.inquiries.join(", ") || "none"} · Proposals: {L.proposals.join(", ") || "none"} · Orders: {L.orders.join(", ") || "none"} · Invoices: {L.invoices.join(", ") || "none"} · Shipments: {L.shipments.join(", ") || "none"}
-              {b && <> · conversation on <Link href="/customers">Customers</Link> ({b.code ?? b.name})</>}
-            </p>
-            <h3>Stage history</h3>
-            <table><tbody>{[...sel.history].reverse().map((h, i) => <tr key={i}><td style={{ width: 100 }}>{day(h.t)}</td><td>{h.from ? `${STAGE_NAME[h.from]} → ` : ""}<b>{STAGE_NAME[h.to]}</b></td><td>{h.reason}</td><td className="mute">{h.by}</td></tr>)}</tbody></table>
-          </div>
-        );
-      })()}
+      {!rows.length ? <Empty title="No leads here yet">They appear from inquiries, WhatsApp and the <Link href="/leads">Lead finder</Link>.</Empty> : list ? <Table find="leads"><table>
+        <thead><tr><th>Lead</th><th>Stage</th><th>Since</th><th>Your note</th><th>Last change</th></tr></thead>
+        <tbody>{rows.slice(0, 400).map((r) => <tr key={r.id}><td><Link href={href({ lead: r.id })}>{r.name}</Link><div className="mute">{r.id}</div></td><td data-v={ALL.indexOf(r.stage)}><span className="tag">{STAGE_NAME[r.stage]}</span></td><td data-v={r.stageSince}>{dayOf(r.stageSince)}</td><td>{r.note?.text ?? <span className="mute">-</span>}</td><td className="mute">{r.history.at(-1)!.reason}</td></tr>)}</tbody></table></Table>
+        : <div className="board">{used.map((st) => { const l = rows.filter((r) => r.stage === st); return <section key={st} aria-label={STAGE_NAME[st]}><h4>{STAGE_NAME[st]} <span>{l.length}</span></h4>{l.slice(0, 25).map((r) => <Link key={r.id} href={`${href({ lead: r.id })}#lead`} aria-current={r.id === q.lead}>{r.name}<small>{r.note?.text ?? `since ${dayOf(r.stageSince)}`}</small></Link>)}{l.length > 25 && <Link href={href({ stage: st, view: "list" })}>and {l.length - 25} more</Link>}</section>; })}</div>}
 
-      <table>
-        <thead><tr><th>Lead</th><th>Stage</th><th>Since</th><th>Your note</th><th>Linked</th><th>Last change</th></tr></thead>
-        <tbody>
-          {rows.slice(0, 300).map((r) => { const L = linksOf(s, r), last = r.history.at(-1)!; return (
-            <tr key={r.id}>
-              <td><Link href={href({ lead: r.id })}><b>{r.id}</b></Link><br />{r.name}<br /><span className="mute">{r.origin}</span></td>
-              <td>{STAGE_NAME[r.stage]}</td><td>{day(r.stageSince)}</td>
-              <td>{r.note?.text ?? <span className="mute">none</span>}</td>
-              <td className="mute">{L.inquiries.length} inq · {L.orders.length} orders · {L.proposals.length} proposals</td>
-              <td className="mute">{last.reason}</td>
-            </tr>); })}
-          {!rows.length && <tr><td colSpan={6} className="mute">No leads at this stage.</td></tr>}
-        </tbody>
-      </table>
-
-      <h3>Changes in the last 7 days ({week.length})</h3>
-      <table><tbody>{week.slice(0, 30).map(({ r, h }, i) => <tr key={i}><td style={{ width: 100 }}>{day(h.t)}</td><td><Link href={href({ lead: r.id })}>{r.id}</Link> {r.name}</td><td>{STAGE_NAME[h.from!]} → <b>{STAGE_NAME[h.to]}</b></td><td className="mute">{h.reason}</td></tr>)}
-        {!week.length && <tr><td className="mute">No stage changes this week.</td></tr>}</tbody></table>
-
-      <h3>Not linked to a lead ({unInq.length + unOrd.length})</h3>
-      <p className="mute">The registry links by phone number, buyer profile and buyer name. What it could not match is listed here for you to link.</p>
-      <table><tbody>
-        {unInq.map((i) => <tr key={i.id}><td>Inquiry {i.id}</td><td>{i.parsed.buyerName ?? i.source?.from ?? "unknown buyer"}: {i.raw.slice(0, 80)}</td><td><LinkPicker kind="inquiry" id={i.id} options={opts} /></td></tr>)}
-        {unOrd.map((o) => <tr key={o.id}><td>Order {o.id}</td><td>{o.buyer}, {o.country}</td><td><LinkPicker kind="order" id={o.id} options={opts} /></td></tr>)}
-        {!unInq.length && !unOrd.length && <tr><td className="mute">Everything is linked.</td></tr>}
-      </tbody></table>
+      {week.length > 0 && <details className="more"><summary>Moved in the last 7 days ({week.length})</summary><ul className="todo card" style={{ padding: "6px 16px" }}>{week.slice(0, 30).map(({ r, h }, i) => <li key={i} style={{ padding: "9px 0" }}><Link href={href({ lead: r.id })}>{r.name}</Link>: {STAGE_NAME[h.from!]} to <b>{STAGE_NAME[h.to]}</b><small>{dayOf(h.t)}, {h.reason}</small></li>)}</ul></details>}
+      {unInq.length + unOrd.length > 0 && <><Sec title={`Whose are these? (${unInq.length + unOrd.length})`} /><p className="mute">No phone number, buyer or name matched. Choose the lead.</p><Table sort={false}><table><thead><tr><th>Record</th><th>From</th><th>Lead</th></tr></thead><tbody>{unInq.map((i) => <tr key={i.id}><td><Link href={`/inquiries/${i.id}`}>{i.id}</Link></td><td>{i.parsed.buyerName ?? i.source?.from ?? "unknown buyer"}<div className="mute">{i.raw.slice(0, 80)}</div></td><td><LinkPicker kind="inquiry" id={i.id} options={opts} /></td></tr>)}{unOrd.map((o) => <tr key={o.id}><td><Link href={`/orders/${o.id}`}>{o.id}</Link></td><td>{o.buyer}, {o.country}</td><td><LinkPicker kind="order" id={o.id} options={opts} /></td></tr>)}</tbody></table></Table></>}
     </div>
   );
 }

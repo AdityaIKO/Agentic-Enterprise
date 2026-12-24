@@ -3,6 +3,7 @@
  *  Tick files to choose today's footage: the editor then cuts only those (or those first), in the order they were ticked. */
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { send } from "./Actions";
 import { LINES } from "@/lib/content/lines";
 import { SHOT_TYPES, type ContentAsset, type FootagePick } from "@/lib/content/types";
 import { numbers, whyNotUsable, ownerOrder } from "@/lib/content/pick";
@@ -33,61 +34,39 @@ export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAs
     setMsg(j.error ? [j.error] : j.results.map((x: { name: string; ok: boolean; error?: string; level?: string; flags?: string[] }) => x.ok ? `${x.name}: added (${x.level}${x.flags?.length ? `: ${x.flags.join("; ")}` : ""})` : `${x.name}: not added. ${x.error}`));
     if (input.current) input.current.value = ""; r.refresh();
   };
-  const patch = async (id: string, body: Record<string, unknown>) => { await fetch(`/api/content/assets/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); r.refresh(); };
-  const count = (l: string, k: string) => assets.filter((a) => !a.archived && a.line === l && a.kind === k).length;
+  const patch = async (id: string, body: Record<string, unknown>) => { if (await send(`/api/content/assets/${id}`, body, "PATCH")) r.refresh(); };
+  const live = assets.filter((a) => !a.archived), count = (l: string) => live.filter((a) => a.line === l && a.kind !== "music").length, [over, setOver] = useState(false), [names, setNames] = useState<string[]>([]);
+  const drop = (l: FileList | null) => { if (!l?.length || !input.current) return; const d = new DataTransfer(); for (const x of Array.from(l)) d.items.add(x); input.current.files = d.files; setNames(Array.from(l).map((x) => x.name)); };
   return (
     <div>
-      <div className="card">
-        <b>Add footage</b>
-        <div className="row" style={{ marginTop: 6 }}>
-          <input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.m4v,audio/mpeg,audio/mp4,audio/wav,.m4a" />
-          <select value={line} onChange={(e) => setLine(e.target.value)}><option value="">Product line…</option>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All lines (music, brand)</option></select>
-          <select value={shot} onChange={(e) => setShot(e.target.value)}><option value="">Shot type…</option>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id} title={s.hint}>{s.name}</option>)}</select>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" />
-          <label><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> I own these files or may use them in ads</label>
-          <button className="btn" disabled={busy || !line || !shot} onClick={upload}>Upload</button>
-        </div>
-        {shot && <p className="mute" style={{ margin: "4px 0 0" }}>{SHOT_TYPES.find((s) => s.id === shot)?.hint}</p>}
-        {msg.length > 0 && <ul style={{ margin: "6px 0 0" }}>{msg.map((m, i) => <li key={i}>{m}</li>)}</ul>}
-        <p className="mute" style={{ margin: "6px 0 0" }}>For the best edits: film vertical (9:16) for reels and TikTok, steady, in daylight, clips of 3 to 10 seconds, no music in the clip. Photos as JPEG (on iPhone: Settings, Camera, Formats, Most Compatible). Up to 300 MB per file. The app does not recognise what is in a picture; the tags you choose tell the editor where to use it.</p>
-      </div>
-      <table className="small"><thead><tr><th>Line</th><th>Clips</th><th>Photos</th></tr></thead><tbody>{LINES.map((l) => <tr key={l.id}><td>{l.name}</td><td>{count(l.id, "video")}</td><td>{count(l.id, "image")}</td></tr>)}<tr><td>Music (all lines)</td><td colSpan={2}>{assets.filter((a) => !a.archived && a.kind === "music").length} track(s)</td></tr></tbody></table>
-      <div className="row" style={{ margin: "10px 0" }}><b>Show</b>
-        <select value={fLine} onChange={(e) => setFLine(e.target.value)}><option value="">All lines</option>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">Shared (all lines)</option></select>
-        <select value={fKind} onChange={(e) => setFKind(e.target.value)}><option value="">Photos, clips and music</option><option value="video">Clips</option><option value="image">Photos</option><option value="music">Music</option></select>
-        <span className="mute">{shown.length} item(s)</span></div>
-      <div className="card" style={{ position: "sticky", top: 0, zIndex: 2, background: "var(--bg)", boxShadow: "0 2px 6px rgba(0,0,0,.08)" }}>
-        <div className="row"><b>Today&apos;s footage</b>
-          <span className="mute">{sel.length ? `${sel.length} ticked, in this order: ${sel.map((id, i) => `#${nums.get(id)}${i === 0 ? " (opening)" : ""}`).join(", ")}` : "Tick photos and clips (and a music track if you want one). The first one ticked opens the video."}</span></div>
-        <div className="row" style={{ marginTop: 6 }}>
-          <button className="btn" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("only", true)}>Edit with only these</button>
-          <button className="btn alt" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("plus", true)}>Edit with these + library</button>
-          <button className="btn alt" disabled={busy || !sel.length} onClick={() => choose("only", false)} title="Save the choice without starting the edit">Save choice</button>
-          {(picks || sel.length > 0) && <button className="btn alt" disabled={busy} onClick={clear}>Clear (editor chooses)</button>}
-        </div>
-        {picks && <p className="mute" style={{ margin: "6px 0 0" }}>Chosen for today ({picks.mode === "only" ? "only these" : "these first, then the library"}): {ownerOrder(picks).map((id) => `#${nums.get(id) ?? "?"}`).join(", ")}</p>}
-        {pickMsg && <p role="status" style={{ margin: "6px 0 0", whiteSpace: "pre-line" }}>{pickMsg}</p>}
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(220px,1fr))", gap: 12 }}>
-        {shown.map((a) => (
-          <div key={a.id} className="card" style={{ margin: 0 }}>
-            {a.kind === "music" ? <audio src={file(a.file)} controls preload="none" style={{ width: "100%" }} /> : a.thumb && <img src={file(a.thumb)} alt={a.original} style={{ width: "100%", height: 150, objectFit: "cover", background: "#111" }} />}
-            <label className="row" style={{ fontSize: 13, marginTop: 4, wordBreak: "break-all", alignItems: "flex-start" }} title={whyNotUsable(a) ?? "Use this file for today's edit"}>
-              <input type="checkbox" disabled={!!whyNotUsable(a)} checked={sel.includes(a.id)} onChange={() => toggle(a.id)} />
-              <span><b>#{nums.get(a.id)}</b>{sel.includes(a.id) ? <span className="tag ok">{sel.indexOf(a.id) + 1}</span> : null} <b>{a.original}</b></span></label>
-            <div className="mute" style={{ fontSize: 12 }}>{a.kind}{a.w ? ` · ${a.w}x${a.h}` : ""}{a.duration ? ` · ${a.duration.toFixed(1)} s` : ""} · used {a.used.length}x{a.source !== "upload" ? ` · from ${a.source}` : ""}</div>
-            <span className={"tag " + (a.quality.level === "good" ? "ok" : a.quality.level === "warn" ? "medium" : "high")}>{a.quality.level === "bad" ? "not used" : a.quality.level}</span>
-            {a.quality.flags.length > 0 && <ul style={{ margin: "4px 0", paddingLeft: 16, fontSize: 12 }}>{a.quality.flags.map((f, i) => <li key={i}>{f}</li>)}</ul>}
-            {a.kind !== "music" && <div className="row" style={{ marginTop: 4 }}>
-              <select value={a.line} onChange={(e) => patch(a.id, { line: e.target.value })}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All lines</option></select>
-              <select value={a.shot} onChange={(e) => patch(a.id, { shot: e.target.value })}>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
-            <div className="row" style={{ marginTop: 4 }}>
-              {!a.rights && <button className="btn alt" onClick={() => patch(a.id, { rights: true })}>I may use it</button>}
-              <button className="btn alt" onClick={() => patch(a.id, { archived: true })} title="Hidden from the editor; the file is kept">Archive</button>
-              <span className="mute" style={{ fontSize: 12 }}>{lineName(a.line)}</span>
-            </div>
-          </div>))}
-      </div>
+      <details className="card more" open={!live.length || undefined}><summary>Add photos, clips or music</summary>
+        <label onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); drop(e.dataTransfer.files); }} className="empty" style={{ display: "block", cursor: "pointer", borderColor: over ? "var(--fire)" : undefined }}><b>{names.length ? `${names.length} ${names.length === 1 ? "file" : "files"} chosen` : "Drop files here, or click to choose"}</b>{names.length ? names.slice(0, 4).join(", ") + (names.length > 4 ? ` and ${names.length - 4} more` : "") : "JPG, PNG, WebP, MP4, MOV, MP3 or M4A, up to 300 MB each"}<input ref={input} type="file" multiple className="hide" onChange={(e) => setNames(Array.from(e.target.files ?? []).map((x) => x.name))} accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.m4v,audio/mpeg,audio/mp4,audio/wav,.m4a" /></label>
+        <div className="form-grid"><label><span>Product</span><select value={line} onChange={(e) => setLine(e.target.value)}><option value="">Choose</option>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All products (music, factory)</option></select></label>
+          <label><span>What it shows</span><select value={shot} onChange={(e) => setShot(e.target.value)}><option value="">Choose</option>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label><span>Note</span><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" /></label></div>
+        {shot && <p className="mute" style={{ margin: "8px 0 0" }}>{SHOT_TYPES.find((s) => s.id === shot)?.hint}.</p>}
+        <label style={{ display: "block", margin: "14px 0" }}><input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} /> These are mine, or I may use them in adverts</label>
+        <button className="btn go" disabled={busy || !line || !shot || !names.length} onClick={async () => { await upload(); setNames([]); }}>{busy ? "Uploading…" : "Add to the library"}</button>
+        {msg.length > 0 && <ul className="tight" style={{ marginTop: 12 }} role="status">{msg.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+        <p className="mute" style={{ margin: "14px 0 0" }}>What makes posts look good: daylight, a clean background, the charcoal filling the frame, held still. Film upright, 3 to 10 seconds per clip. At least 1080 pixels wide. On an iPhone choose Settings, Camera, Formats, Most Compatible.</p>
+      </details>
+      <div className="row"><button className="chip" aria-pressed={!fLine} onClick={() => setFLine("")}>All <i>{live.length}</i></button>{LINES.map((l) => <button key={l.id} className="chip" aria-pressed={fLine === l.id} onClick={() => setFLine(l.id)}>{l.name.replace(" charcoal", "").replace("Hardwood: ", "")} <i>{count(l.id)}</i></button>)}<button className="chip" aria-pressed={fLine === "all"} onClick={() => setFLine("all")}>Shared <i>{live.filter((a) => a.line === "all").length}</i></button>
+        <select value={fKind} onChange={(e) => setFKind(e.target.value)} aria-label="Kind of file" style={{ marginInlineStart: "auto" }}><option value="">Everything</option><option value="video">Clips</option><option value="image">Photos</option><option value="music">Music</option></select></div>
+      {(sel.length > 0 || picks) && <div className="card pending" style={{ position: "sticky", top: 74, zIndex: 5 }}>
+        <div className="row" style={{ margin: 0 }}><b>{sel.length ? `${sel.length} for today` : "Chosen for today"}</b><span className="mute">{(sel.length ? sel : picks ? ownerOrder(picks) : []).map((id, i) => `#${nums.get(id) ?? "?"}${i === 0 ? " opens" : ""}`).join(", ")}</span></div>
+        <div className="row" style={{ marginBottom: 0 }}><button className="btn sm go" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("only", true)}>Edit with only these</button><button className="btn sm alt" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("plus", true)}>These first, then the library</button><button className="btn sm alt" disabled={busy || !sel.length} onClick={() => choose("only", false)}>Save for later</button><button className="btn sm alt" disabled={busy} onClick={clear}>Clear</button></div>
+        {pickMsg && <p role="status" style={{ margin: "10px 0 0", whiteSpace: "pre-line" }}>{pickMsg}</p>}</div>}
+      {!shown.length && <div className="empty"><b>Nothing here yet</b>{live.length ? "Choose another product or kind." : "Your own photos make the posts. Five good ones per product are a strong start."}</div>}
+      <div className="media-grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(158px,1fr))" }}>{shown.map((a) => { const no = whyNotUsable(a), at = sel.indexOf(a.id); return (
+        <article key={a.id} className="media-card" style={at >= 0 ? { borderColor: "var(--fire)", boxShadow: "0 0 0 2px var(--fire)" } : undefined}>
+          {a.kind === "music" ? <div style={{ padding: 12 }}><audio src={file(a.file)} controls preload="none" style={{ width: "100%" }} /></div> : a.thumb && <button type="button" disabled={!!no} onClick={() => toggle(a.id)} aria-pressed={at >= 0} title={no ?? "Use it today"} style={{ all: "unset", display: "block", position: "relative", cursor: no ? "default" : "pointer", width: "100%" }}><img src={file(a.thumb)} alt={a.original} loading="lazy" style={{ aspectRatio: "1", objectFit: "cover" }} />{at >= 0 && <b className="count" style={{ position: "absolute", top: 10, right: 10, width: 28, height: 28, borderRadius: 14, fontSize: 14 }}>{at + 1}</b>}{a.kind === "video" && <span className="tag" style={{ position: "absolute", left: 10, bottom: 10 }}>{a.duration?.toFixed(0)} s</span>}</button>}
+          <div className="in"><div className="row" style={{ margin: 0, gap: 6, flexWrap: "nowrap" }}><b>#{nums.get(a.id)}</b><span className="mute small" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.original}</span></div>
+            {a.kind === "music" && <label className="small"><input type="checkbox" disabled={!!no} checked={at >= 0} onChange={() => toggle(a.id)} /> Use it today</label>}
+            {a.quality.level !== "good" && <p className={`small ${a.quality.level === "bad" ? "bad" : "warn"}`} style={{ margin: "6px 0 0" }}>{a.quality.level === "bad" ? "Not used. " : ""}{a.quality.flags[0]}</p>}
+            <details className="small" style={{ marginTop: 6 }}><summary className="mute">{lineName(a.line).replace(" charcoal", "")}, used {a.used.length} times</summary>
+              {a.kind !== "music" && <div style={{ display: "grid", gap: 6, marginTop: 8 }}><select aria-label="Product" value={a.line} onChange={(e) => patch(a.id, { line: e.target.value })}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All products</option></select><select aria-label="What it shows" value={a.shot} onChange={(e) => patch(a.id, { shot: e.target.value })}>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
+              {a.quality.flags.length > 1 && <ul className="tight">{a.quality.flags.slice(1).map((f, i) => <li key={i}>{f}</li>)}</ul>}
+              <div className="row" style={{ marginBottom: 0 }}>{!a.rights && <button className="btn sm" onClick={() => patch(a.id, { rights: true })}>I may use it</button>}<button className="btn sm alt" onClick={() => patch(a.id, { archived: true })} title="Hidden from the editor; the file is kept">Hide</button></div></details></div>
+        </article>); })}</div>
     </div>
   );
 }

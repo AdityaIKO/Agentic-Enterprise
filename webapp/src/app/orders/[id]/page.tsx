@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { load } from "@/lib/store";
 import { procurementPlan } from "@/lib/agents/procurement";
@@ -5,104 +6,69 @@ import { checklist, HS, invoiceDraft, packingListDraft } from "@/lib/agents/docs
 import { shipmentRisk } from "@/lib/agents/logistics";
 import { estimateFreight } from "@/lib/agents/freight";
 import { ActionButton, ProposalCard } from "@/components/Actions";
-import { usd } from "@/lib/format";
+import { dayOf, usd, when } from "@/lib/format";
 import { trackText } from "@/lib/agents/vessel";
 import { MARK } from "@/lib/agents/blcheck";
 import { TrackForm, BlForm } from "@/components/Vessel";
 import { BookingForm } from "@/components/Sales";
+import { Table } from "@/components/Table";
+import { Head, Sec, Steps } from "@/components/ui";
+import { STEPS, stepOf } from "@/lib/sales/order-steps";
 
 export const dynamic = "force-dynamic";
+export const generateMetadata = async ({ params }: { params: Promise<{ id: string }> }) => ({ title: `Order ${(await params).id}` });
 
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  const s = load();
-  const o = s.orders.find((x) => x.id === id);
-  const prod = o && s.products.find((x) => x.id === o.productId);
+  const { id } = await params, s = load(), o = s.orders.find((x) => x.id === id), prod = o && s.products.find((x) => x.id === o.productId);
   if (!o || !prod) notFound();
   const days = Math.round((new Date(o.deadline).getTime() - new Date(s.today).getTime()) / 86400000);
-  let plan: ReturnType<typeof procurementPlan> | null = null;
-  let planErr = "";
+  let plan: ReturnType<typeof procurementPlan> | null = null, planErr = "";
   try { plan = procurementPlan(o, prod, s); } catch (e) { planErr = (e as Error).message; }
-  const docs = checklist(o);
-  const sh = s.shipments.find((x) => x.orderId === o.id);
-  const risk = sh ? shipmentRisk(sh, o, s.today, estimateFreight(s, o.destination, o.container, s.today, undefined, o.country)) : null;
-  const inv = s.invoices.filter((i) => i.orderId === o.id);
-  const vt = sh ? s.vessels?.[sh.id] : undefined, bl = sh ? s.blChecks?.[sh.id] : undefined;
-  const props = s.proposals.filter((p) => p.status === "pending" && ((p.action.data as any)?.orderId === o.id));
-  const sup = s.suppliers.find((x) => x.id === o.supplierId);
-  const markup = (100 * (o.priceUsdT - prod.supplierPriceUsdT) / prod.supplierPriceUsdT).toFixed(1);
+  const docs = checklist(o), sh = s.shipments.find((x) => x.orderId === o.id), risk = sh ? shipmentRisk(sh, o, s.today, estimateFreight(s, o.destination, o.container, s.today, undefined, o.country)) : null;
+  const inv = s.invoices.filter((i) => i.orderId === o.id), vt = sh ? s.vessels?.[sh.id] : undefined, bl = sh ? s.blChecks?.[sh.id] : undefined;
+  const props = s.proposals.filter((p) => p.status === "pending" && ((p.action.data as any)?.orderId === o.id)), sup = s.suppliers.find((x) => x.id === o.supplierId), margin = o.priceUsdT - prod.supplierPriceUsdT;
+  const has = (name: string) => !!sh?.docsDone.some((x) => name.toLowerCase().includes(x.toLowerCase().split(" ")[0]));
   return (
     <div>
-      <h2>{o.id}: {o.buyer}</h2>
-      <p className="lead">{prod.name}, {o.qtyT} t ({o.container}), {o.incoterm} {o.destination}, {o.country}. USD {o.priceUsdT}/t = {usd(o.qtyT * o.priceUsdT)}; your markup {markup}% (gross margin {usd(o.qtyT * (o.priceUsdT - prod.supplierPriceUsdT))}). Latest shipment {o.deadline} ({days} days). Status: <b>{o.status}</b>{o.readyDate ? `, cargo ready ${o.readyDate}` : ""}.</p>
+      <Head title={o.buyer}>{o.id}. {prod.name}, {o.qtyT} t in {o.container}, {o.incoterm} {o.destination}, {o.country}.</Head>
+      <div className="card"><Steps all={STEPS} now={stepOf(s, o)} />
+        <dl className="kv" style={{ marginTop: 20 }}><div><dt>Worth</dt><dd>{usd(o.qtyT * o.priceUsdT)} <span className="mute">at {o.priceUsdT} a ton</span></dd></div><div><dt>You earn</dt><dd>{usd(o.qtyT * margin)} <span className="mute">{((100 * margin) / prod.supplierPriceUsdT).toFixed(1)}%</span></dd></div><div><dt>Must sail by</dt><dd className={days < 14 ? "warn" : ""}>{dayOf(o.deadline)} <span className="mute">{days} days</span></dd></div><div><dt>Cargo ready</dt><dd>{o.readyDate ? dayOf(o.readyDate) : "not known yet"}</dd></div></dl></div>
       {props.map((x) => <ProposalCard key={x.id} p={x} />)}
 
-      <h3>Procurement agent: supplier and purchase order</h3>
+      <Sec title="Supplier and purchase order" />
       {planErr && <p className="bad">{planErr}</p>}
-      {plan && (
-        <>
-          <table><tbody>
-            <tr><th>Supplier</th><td>{sup?.name ?? plan.chosen.supplier.name}{plan.usedBackup ? " (backup recommended)" : ""}</td><th>PO status</th><td><b>{o.poStatus}</b></td></tr>
-            <tr><th>Lead time (production + packing)</th><td>{plan.chosen.leadDays} days, ready about {plan.chosen.readyDate}</td><th>Monthly capacity left</th><td>{plan.chosen.freeT} t of {plan.chosen.supplier.capacityTPerMonth} t</td></tr>
-            <tr><th>Cost to you</th><td>{usd(plan.supplierCostUsd)}</td><th>Gross margin</th><td>{usd(plan.grossMarginUsd)}</td></tr>
-          </tbody></table>
-          <ul className="tight">{plan.risks.map((r, i) => <li key={i} className="warn">{r}</li>)}{!plan.risks.length && <li className="ok">No supply risk flagged.</li>}</ul>
-          <pre>{plan.poText}</pre>
-          <div className="row">
-            {o.poStatus === "none" && <ActionButton url={`/api/orders/${o.id}/po`} label="Propose sending this purchase order" />}
-            {o.poStatus === "sent" && <ActionButton url={`/api/orders/${o.id}/po-confirm`} label="Supplier confirmed: set ready date" />}
-          </div>
-        </>
-      )}
+      {plan && <div className="card">
+        <dl className="kv"><div><dt>Supplier</dt><dd>{sup?.name ?? plan.chosen.supplier.name}{plan.usedBackup ? " (backup recommended)" : ""}</dd></div><div><dt>Purchase order</dt><dd>{o.poStatus === "none" ? "not sent" : o.poStatus}</dd></div><div><dt>Ready about</dt><dd>{dayOf(plan.chosen.readyDate)} <span className="mute">{plan.chosen.leadDays} days</span></dd></div><div><dt>Costs you</dt><dd>{usd(plan.supplierCostUsd)}</dd></div><div><dt>Free this month</dt><dd>{plan.chosen.freeT} of {plan.chosen.supplier.capacityTPerMonth} t</dd></div></dl>
+        {plan.risks.length ? <ul className="tight" style={{ marginTop: 14 }}>{plan.risks.map((r, i) => <li key={i} className="warn">{r}</li>)}</ul> : <p className="ok" style={{ marginTop: 14 }}>No supply risk found.</p>}
+        <div className="row">{o.poStatus === "none" && <ActionButton url={`/api/orders/${o.id}/po`} label="Prepare the purchase order" kind="go" done="The purchase order is on Today for your approval" />}{o.poStatus === "sent" && <ActionButton url={`/api/orders/${o.id}/po-confirm`} label="The supplier confirmed" kind="go" done="Confirmed, the ready date is set" />}</div>
+        <details className="more"><summary>Read the purchase order</summary><pre>{plan.poText}</pre></details></div>}
 
-      <h3>Documents agent</h3>
-      <p>HS code to confirm with your customs broker: <b>{HS[o.category].code}</b> ({HS[o.category].text}).</p>
-      <table>
-        <thead><tr><th>Document</th><th>Who provides</th><th>Why</th></tr></thead>
-        <tbody>{docs.map((d) => <tr key={d.name}><td>{d.name}{sh?.docsDone.some((x) => d.name.toLowerCase().includes(x.toLowerCase().split(" ")[0])) ? <span className="tag ok" style={{ marginLeft: 6 }}>done</span> : null}</td><td>{d.owner}</td><td className="mute">{d.why}</td></tr>)}</tbody>
-      </table>
-      <div className="row" style={{ alignItems: "flex-start", gap: 14 }}>
-        <pre style={{ flex: 1 }}>{invoiceDraft(o, prod)}</pre>
-        <pre style={{ flex: 1 }}>{packingListDraft(o, prod, s.settings.bagKg)}</pre>
+      <Sec title="Vessel booking" />
+      <div className="card">
+        {sh && risk ? <>
+          <p>{sh.carrier}, {sh.vessel}. Closing {dayOf(sh.closing)} ({risk.daysToClosing} days), leaves {dayOf(sh.etd)}, arrives {dayOf(sh.eta)}. <span className={`tag ${risk.level}`}>{risk.level === "low" ? "on time" : `${risk.level} risk of missing it`}</span></p>
+          {risk.reasons.length > 0 && <ul className="tight">{risk.reasons.map((r, i) => <li key={i} className="warn">{r}</li>)}</ul>}
+          <details className="more"><summary>What to do about the risk</summary><p className="mute">Chance to be rolled to the next vessel: {Math.round(risk.decision.pRoll * 100)}%. Expected cost: {risk.decision.rows.map((r) => `${r.action} $${Math.abs(r.eu)}`).join(", ")}. The cheapest is <b>{risk.decision.chosen}</b>{risk.decision.stableAcrossRange === false && ", but that changes within the freight range: ask for a fresh quote"}. {risk.decision.freight}</p></details>
+        </> : <p className="mute">No booking yet. Book a vessel that closes at least 3 days after the cargo is ready, and enter it here.</p>}
+        <BookingForm orderId={o.id} sh={sh ? { carrier: sh.carrier, vessel: sh.vessel, closing: sh.closing, etd: sh.etd, eta: sh.eta, status: sh.status } : undefined} docs={docs.map((d) => ({ name: d.name, done: has(d.name) }))} />
       </div>
 
-      <h3>Logistics agent</h3>
-      {sh && risk ? (
-        <>
-          <p>{sh.id}: {sh.carrier}, {sh.vessel}. Closing {sh.closing} ({risk.daysToClosing} days), ETD {sh.etd}, ETA {sh.eta}. Closing/roll-over risk: <span className={"tag " + risk.level}>{risk.level}</span></p>
-          <ul className="tight">{risk.reasons.map((r, i) => <li key={i} className="warn">{r}</li>)}</ul>
-          <p className="mute">Decision support (expected cost per option, P(roll) = {Math.round(risk.decision.pRoll * 100)}%): {risk.decision.rows.map((r) => `${r.action} $${Math.abs(r.eu)}`).join(" · ")}. Lowest expected cost: <b>{risk.decision.chosen}</b>{risk.decision.stableAcrossRange === false && " (changes within the freight range: get a fresh quote)"}. You decide.</p>
-          <p className="mute">{risk.decision.freight}</p>
-          {risk.missingDocs.length > 0 && <p className="mute">Not yet confirmed: {risk.missingDocs.join("; ")}</p>}
-        </>
-      ) : <p className="mute">No booking yet. Once the supplier confirms and the cargo has a ready date, book the vessel with closing at least 3 days after it, and enter it here.</p>}
-      <BookingForm orderId={o.id} sh={sh ? { carrier: sh.carrier, vessel: sh.vessel, closing: sh.closing, etd: sh.etd, eta: sh.eta, status: sh.status } : undefined} docs={docs.map((d) => ({ name: d.name, done: !!sh?.docsDone.some((x) => d.name.toLowerCase().includes(x.toLowerCase().split(" ")[0])) }))} />
+      <Sec title="Documents"><span className="tag">{docs.filter((d) => has(d.name)).length} of {docs.length} done</span></Sec>
+      <Table sort={false}><table><thead><tr><th>Document</th><th>From</th><th>Why</th><th>Done</th></tr></thead><tbody>{docs.map((d) => <tr key={d.name}><td>{d.name}</td><td>{d.owner}</td><td className="mute">{d.why}</td><td>{has(d.name) ? <span className="tag ok">done</span> : <span className="mute">not yet</span>}</td></tr>)}</tbody></table></Table>
+      <p className="mute">HS code to confirm with your customs broker: <b>{HS[o.category].code}</b> ({HS[o.category].text}).</p>
+      <details className="more"><summary>Invoice and packing list drafts</summary><div className="grid2"><pre>{invoiceDraft(o, prod)}</pre><pre>{packingListDraft(o, prod, s.settings.bagKg)}</pre></div></details>
 
-      <h3>Documents agent: B/L check</h3>
-      {sh ? (
-        <>
-          {bl ? (
-            <>
-              <p>Last draft checked {bl.at.slice(0, 16).replace("T", " ")} UTC{bl.fields.blNo ? `, B/L ${bl.fields.blNo}` : ""}: <span className={"tag " + (bl.accept ? "ok" : "high")}>{bl.accept ? "matches the order" : "needs corrections"}</span>{sh.blNo ? ` · accepted as ${sh.blNo}` : ""}</p>
-              <table><thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>
-                <tbody>{bl.findings.map((x, i) => <tr key={i}><td>{x.rule}</td><td className={x.level === "ok" ? "ok" : x.level === "warn" ? "warn" : "bad"}>{MARK[x.level]}</td><td className="mute">{x.text}</td></tr>)}</tbody></table>
-            </>
-          ) : <p className="mute">Paste the forwarder's draft before the B/L is issued. A wrong consignee, port, weight or HS code is cheap to fix now and expensive at destination.</p>}
-          <BlForm orderId={o.id} />
-        </>
-      ) : <p className="mute">No booking yet.</p>}
+      {sh && <>
+        <Sec title="Check the B/L draft" />
+        <div className="card">{bl ? <><p>Checked {when(bl.at)}{bl.fields.blNo ? `, B/L ${bl.fields.blNo}` : ""}. <span className={"tag " + (bl.accept ? "ok" : "high")}>{bl.accept ? "matches the order" : "needs corrections"}</span>{sh.blNo ? ` Accepted as ${sh.blNo}.` : ""}</p>
+          <table><tbody>{bl.findings.map((x, i) => <tr key={i}><td>{x.rule}</td><td className={x.level === "ok" ? "ok" : x.level === "warn" ? "warn" : "bad"}>{MARK[x.level]}</td><td className="mute">{x.text}</td></tr>)}</tbody></table></> : <p className="mute">Paste the forwarder&apos;s draft before the B/L is issued. A wrong consignee, port, weight or HS code is cheap to fix now and expensive at the destination.</p>}<BlForm orderId={o.id} /></div>
+        <Sec title="Where the ship is" />
+        <div className="card">{vt ? <pre style={{ marginTop: 0 }}>{trackText(s, vt)}</pre> : <p className="mute">When the B/L is out, enter the ship&apos;s name, MMSI or IMO and the B/L number. Positions then come in by themselves{process.env.AISSTREAM_API_KEY ? "" : " (they start when AISSTREAM_API_KEY is set in webapp/.env)"}.</p>}<TrackForm orderId={o.id} current={vt ? `${vt.vessel} ${vt.mmsi ?? vt.imo ?? ""}${vt.bl ? ` ${vt.bl}` : ""}` : sh.vessel} /></div>
+      </>}
 
-      <h3>Vessel tracker</h3>
-      {sh ? (
-        <>
-          {vt ? <pre>{trackText(s, vt)}</pre> : <p className="mute">Once the B/L is out, link the vessel: name, MMSI (9 digits) or IMO (7 digits), and the B/L number. AIS positions then come in by themselves{process.env.AISSTREAM_API_KEY ? "" : " (the feed starts when AISSTREAM_API_KEY is set in .env)"}.</p>}
-          <TrackForm orderId={o.id} current={vt ? `${vt.vessel} ${vt.mmsi ?? vt.imo ?? ""}${vt.bl ? ` ${vt.bl}` : ""}` : sh.vessel} />
-        </>
-      ) : <p className="mute">No booking yet.</p>}
-
-      <h3>Invoices</h3>
-      <table><thead><tr><th>Invoice</th><th>Type</th><th className="num">Amount</th><th>Due</th><th>Paid</th><th></th></tr></thead>
-        <tbody>{inv.map((i) => <tr key={i.id}><td>{i.id}</td><td>{i.kind}</td><td className="num">{usd(i.amountUsd)}</td><td>{i.due}</td><td>{i.paid ? "yes" : "no"}</td><td>{i.paid ? <ActionButton url="/api/finance/paid" body={{ invoiceId: i.id, undo: true }} label="Undo" alt /> : <ActionButton url="/api/finance/paid" body={{ invoiceId: i.id }} label="Paid" />}</td></tr>)}</tbody></table>
+      <Sec title="Invoices" href="/finance" link="All invoices" />
+      {inv.length ? <Table sort={false}><table><thead><tr><th>Invoice</th><th className="num">Amount</th><th>Due</th><th>Paid</th><th></th></tr></thead><tbody>{inv.map((i) => <tr key={i.id}><td>{i.kind === "DP" ? "Down payment" : i.kind}<div className="mute">{i.id}</div></td><td className="num">{usd(i.amountUsd)}</td><td>{dayOf(i.due)}</td><td>{i.paid ? <span className="tag ok">paid</span> : <span className="mute">not yet</span>}</td><td>{i.paid ? <ActionButton url="/api/finance/paid" body={{ invoiceId: i.id, undo: true }} label="Undo" alt done="Marked as not paid" /> : <ActionButton url="/api/finance/paid" body={{ invoiceId: i.id }} label="Money received" ask="Yes, it is in my account" done={`${i.id} is paid`} />}</td></tr>)}</tbody></table></Table> : <p className="mute">No invoices yet.</p>}
+      <p><Link href="/orders">All orders</Link></p>
     </div>
   );
 }

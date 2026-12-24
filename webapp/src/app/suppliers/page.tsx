@@ -1,19 +1,17 @@
 import { load } from "@/lib/store";
 import { SupplierEditor, AddSupplier } from "@/components/Actions";
+import { Head } from "@/components/ui";
+import { CATEGORY_LABEL } from "@/lib/agents/rfq";
 
+export const metadata = { title: "Suppliers" };
 export const dynamic = "force-dynamic";
 
 export default function Suppliers() {
-  const s = load();
+  const s = load(), used = (id: string) => s.orders.filter((o) => o.supplierId === id && !["shipped", "closed"].includes(o.status)).reduce((a, o) => a + o.qtyT, 0);
   return (
     <div>
-      <h2>Suppliers</h2>
-      <p className="lead">One or two suppliers per product line; each can fill a container on its own. The Procurement agent uses these numbers to pick the supplier, check the lead time against the buyer's deadline, and check monthly capacity. Enter real payment terms: the agent will not send a purchase order without reminding you if they are missing.</p>
-      <table>
-        <thead><tr><th>Supplier</th><th>Region</th><th>Supplies</th><th>Role</th><th>Capacity t/month</th><th>Lead 20ft (days)</th><th>Lead 40ft (days)</th><th>Packing (days)</th><th>Reliability</th><th>Payment terms</th><th>Active</th><th></th></tr></thead>
-        <tbody>{s.suppliers.map((p) => <tr key={p.id}><td>{p.name}</td><td>{p.region}</td><td>{p.categories.join(", ")}</td><td>{p.role}</td><SupplierEditor p={p} /></tr>)}</tbody>
-      </table>
-      <p className="mute">Lead times default to the ones on krakacoal.com (10 days for a 20ft, 14 days for a 40ft, plus 3-6 days packing). Change them per supplier and press Save on that row. To stop using a supplier, untick Active; its history stays.</p>
+      <Head title="Suppliers" how={<p>These numbers choose the supplier for an order, check the time against the buyer&apos;s deadline, and check how much a supplier can still make this month. Enter the real payment terms: without them you are reminded before every purchase order. To stop using a supplier, untick &ldquo;In use&rdquo;; the history stays.</p>}>Who makes your charcoal, how much, and how fast.</Head>
+      {[...s.suppliers].sort((a, b) => Number(b.active) - Number(a.active)).map((p) => <article className="card" key={p.id} style={p.active ? undefined : { opacity: 0.6 }}><div className="row" style={{ marginTop: 0 }}><b style={{ fontSize: 17 }}>{p.name}</b><span className="tag">{p.role === "primary" ? "first choice" : p.role}</span><span className="mute">{p.region}. {p.categories.map((c) => CATEGORY_LABEL[c] ?? c).join(", ")}</span>{(!p.paymentTerms || /^not entered$/i.test(p.paymentTerms)) && p.active && <span className="tag medium">payment terms missing</span>}</div><SupplierEditor p={/^not entered$/i.test(p.paymentTerms) ? { ...p, paymentTerms: "" } : p} usedT={used(p.id)} /></article>)}
       <AddSupplier />
     </div>
   );

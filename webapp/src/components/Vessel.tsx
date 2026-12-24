@@ -12,7 +12,7 @@ export function TrackForm({ orderId, current }: { orderId: string; current?: str
   const [v, setV] = useState(current ?? ""), [msg, setMsg] = useState(""), r = useRouter();
   return (
     <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="MV Baltic Star 563012345 BL-123" aria-label="Vessel, MMSI or IMO, B/L number" style={{ minWidth: 320 }} />
+      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="MV Baltic Star 563012345 BL-123" aria-label="Vessel, MMSI or IMO, B/L number" style={{ flex: "1 1 260px" }} />
       <button className="btn" onClick={async () => { const { ok, j } = await post("/api/vessels", { line: `${orderId} ${v}` }); setMsg(ok ? (j.feed === "on" ? "Tracking. Positions come in as the ship reports them." : "Saved. The AIS feed is off until AISSTREAM_API_KEY is set in .env.") : j.error); if (ok) r.refresh(); }}>Track vessel</button>
       {msg && <span className="mute">{msg}</span>}
     </div>
@@ -45,7 +45,7 @@ export function WatchForm() {
   return (
     <div style={{ display: "grid", gap: 8 }}>
       <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <input value={v} onChange={(e) => setV(e.target.value)} placeholder="MSC AMEERA III, or 636022078, or IMO 9346017 (add: to Jeddah)" aria-label="Vessel name, MMSI or IMO, destination" style={{ minWidth: 380 }} />
+        <input value={v} onChange={(e) => setV(e.target.value)} placeholder="MSC AMEERA III, or 636022078, or IMO 9346017 (add: to Jeddah)" aria-label="Vessel name, MMSI or IMO, destination" style={{ flex: "1 1 260px" }} />
         <button className="btn" disabled={!v.trim()} onClick={async () => { const { ok, j } = await post("/api/vessels", { line: v }); done(ok, j); }}>Watch vessel</button>
         <button className="btn alt" onClick={() => setShowBl(!showBl)}>{showBl ? "Hide B/L" : "Paste a B/L instead"}</button>
       </div>

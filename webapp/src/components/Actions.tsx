@@ -1,28 +1,30 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Proposal } from "@/lib/types";
+import { toast } from "./Shell";
+import { Icon } from "./Icon";
 import { REJECT_CODES, editableText, type RejectCode } from "@/lib/feedback-shared";
 
-export function ActionButton({ url, body, label, alt, onDone }: { url: string; body?: unknown; label: string; alt?: boolean; onDone?: (j: any) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const r = useRouter();
-  return (
-    <span>
-      <button className={"btn" + (alt ? " alt" : "")} disabled={busy} onClick={async () => {
-        setBusy(true); setErr("");
-        const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
-        const j = await res.json().catch(() => ({}));
-        setBusy(false);
-        if (!res.ok) setErr(j.error || "Failed"); else { onDone?.(j); r.refresh(); }
-      }}>{busy ? "Working..." : label}</button>
-      {err && <span className="bad"> {err}</span>}
-    </span>
-  );
+/** Sends a change to the server. Returns the answer, or null after showing what went wrong. Nothing says "saved" unless the server said so. */
+export async function send(url: string, body: unknown = {}, method = "POST"): Promise<any | null> {
+  try {
+    const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), j = await res.json().catch(() => ({}));
+    if (res.ok) return j; toast(j.error || "That did not work. Try again.", "bad"); return null;
+  } catch { toast("No connection to KCMAS. Check that the app is running, then try again.", "bad"); return null; }
+}
+/** One button, one action. ask: a second click is needed, for steps that are hard to undo. done: what to say when it worked; {name} is filled from the answer. */
+export function ActionButton({ url, body, label, alt, kind = "", ask, done, onDone }: { url: string; body?: unknown; label: string; alt?: boolean; kind?: "" | "go" | "no" | "sm"; ask?: string; done?: string | ((j: any) => string); onDone?: (j: any) => void }) {
+  const [busy, setBusy] = useState(false), [sure, setSure] = useState(false), r = useRouter();
+  useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 6000); return () => clearTimeout(t); }, [sure]);
+  return <button className={`btn ${alt ? "alt" : ""} ${sure ? "go" : kind}`} disabled={busy} aria-busy={busy} onClick={async () => {
+    if (ask && !sure) return setSure(true);
+    setSure(false); setBusy(true); const j = await send(url, body); setBusy(false);
+    if (j) { const t = typeof done === "function" ? done(j) : done?.replace(/\{(\w+)\}/g, (_, k) => String(j[k] ?? "")); if (t) toast(t); onDone?.(j); r.refresh(); }
+  }}>{busy ? "Working…" : sure ? ask : label}</button>;
 }
 
-type CardP = { id: string; agent: string; title: string; summary: string; detail?: string; level: number; large?: boolean; action: { type: string; data: unknown }; redraftOf?: string };
+type CardP = { id: string; agent: string; title: string; summary: string; detail?: string; level: number; large?: boolean; action: { type: string; data: unknown }; redraftOf?: string; pictures?: { src: string; name: string }[] };
 /** Approve, edit and approve, or reject with a reason. A rejection with a reason goes back to the agent for one redraft where that makes sense. */
 export function ProposalCard({ p }: { p: CardP }) {
   const [ok, setOk] = useState(false);
@@ -31,62 +33,70 @@ export function ProposalCard({ p }: { p: CardP }) {
   const [text, setText] = useState(editable ?? "");
   const [code, setCode] = useState<RejectCode | "">("");
   const [why, setWhy] = useState("");
-  const [note, setNote] = useState("");
   const approveBlocked = p.large && !ok;
   return (
-    <div className="card pending">
-      <div><span className="tag">{p.agent}</span><span className="tag">needs your approval (level {p.level})</span>{p.large && <span className="tag high">large order</span>}{p.redraftOf && <span className="tag">redraft of {p.redraftOf}</span>}</div>
-      <p style={{ margin: "6px 0 2px" }}><b>{p.title}</b></p>
-      <p className="mute" style={{ margin: "0 0 6px", whiteSpace: "pre-line" }}>{p.summary}</p>
-      {mode === "edit" ? <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 160 }} aria-label="Edit the draft" /> : p.detail && <pre>{p.detail}</pre>}
-      {p.large && <label style={{ display: "block", margin: "6px 0" }}><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> Second confirmation: I checked buyer credit, supplier capacity and the down payment.</label>}
+    <article className="card pending decide" id={p.id}>
+      <div className="meta"><span>{p.agent}</span>{p.large && <span className="tag high">Large order</span>}{p.redraftOf && <span className="tag">Second try of {p.redraftOf}</span>}<span style={{ marginInlineStart: "auto" }}>{p.id}</span></div>
+      <h4>{p.title}</h4>
+      <p className="mute" style={{ whiteSpace: "pre-line" }}>{p.summary}</p>
+      {!!p.pictures?.length && <a href="/content" className="thumbs" aria-label="Look at the posts">{p.pictures.map((x) => <span key={x.src} className="thumb" style={{ width: 104, height: 142 }}><img src={x.src} alt={x.name} /></span>)}</a>}
+      {mode === "edit" ? <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 200 }} aria-label="Edit the draft" /> : p.detail && <pre dir="auto">{p.detail}</pre>}
+      {p.large && <label className="confirm"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> <span>I checked the buyer&apos;s credit, the supplier&apos;s capacity and the down payment.</span></label>}
       {mode === "reject" && (
         <div style={{ margin: "8px 0" }}>
-          <p style={{ margin: "0 0 4px" }}>Why not? The agent learns from it{editable ? " and tries once more" : ""}.</p>
-          <div className="row" role="radiogroup" aria-label="Reason">
-            {REJECT_CODES.map((c) => <label key={c.id} title={c.hint} style={{ marginRight: 10 }}><input type="radio" name={`why-${p.id}`} checked={code === c.id} onChange={() => setCode(c.id)} /> {c.label}</label>)}
-          </div>
-          <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="In a few words (optional, helps the redraft)" style={{ width: "100%", marginTop: 6 }} aria-label="Reason in your words" />
+          <p style={{ marginBottom: 8 }}>Why not? The agent learns from it{editable ? " and tries once more" : ""}.</p>
+          <div className="chips" role="group" aria-label="Reason">{REJECT_CODES.map((c) => <button type="button" key={c.id} className="chip" title={c.hint} aria-pressed={code === c.id} onClick={() => setCode(c.id)}>{c.label}</button>)}</div>
+          <input value={why} onChange={(e) => setWhy(e.target.value)} placeholder="In a few words (optional, helps the second try)" style={{ width: "100%", marginTop: 10 }} aria-label="Reason in your words" />
         </div>
       )}
-      <p className="mute" style={{ margin: "0 0 6px" }}>Nothing happens until you decide. Agents cannot approve for you.</p>
       <div className="row">
         {mode === "" && <>
-          {approveBlocked ? <button className="btn" disabled>Approve</button> : <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok }} label="Approve" />}
-          {editable !== undefined && <button className="btn alt" onClick={() => setMode("edit")}>Edit and approve</button>}
-          <button className="btn alt" onClick={() => setMode("reject")}>Reject</button>
+          {approveBlocked ? <button className="btn go" disabled title="Tick the check above first">Approve</button> : <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok }} label={p.pictures?.length ? "OK to post" : "Approve"} kind="go" done={`Approved: ${p.title}`} />}{!!p.pictures?.length && <a className="btn alt" href="/content">Look or change</a>}
+          {editable !== undefined && <button className="btn alt" onClick={() => setMode("edit")}>Edit first</button>}
+          <button className="btn no" onClick={() => setMode("reject")}>Reject</button>
         </>}
         {mode === "edit" && <>
-          <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok, editedText: text }} label="Approve my version" />
+          <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok, editedText: text }} label="Approve my version" kind="go" done="Approved with your changes" />
           <button className="btn alt" onClick={() => { setMode(""); setText(editable ?? ""); }}>Cancel</button>
         </>}
         {mode === "reject" && <>
-          {code ? <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "rejected", reason: { code, text: why } }} label="Reject" alt onDone={(j) => setNote(j.redraft?.note ?? "")} /> : <button className="btn alt" disabled>Pick a reason</button>}
+          {code ? <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "rejected", reason: { code, text: why } }} label="Reject" kind="no" done={(j) => j.redraft?.note || "Rejected. The agent remembers why."} /> : <button className="btn no" disabled>Pick a reason</button>}
           <button className="btn alt" onClick={() => setMode("")}>Cancel</button>
         </>}
       </div>
-      {note && <p className="mute">{note}</p>}
-    </div>
+    </article>
+  );
+}
+
+/** The decisions one at a time, the one that earns the most first, or all of them in a list. */
+export function Decisions({ list }: { list: CardP[] }) {
+  const [i, setI] = useState(0), [all, setAll] = useState(false), n = list.length, at = Math.min(i, Math.max(0, n - 1));
+  useEffect(() => { const jump = () => { const k = list.findIndex((p) => `#${p.id}` === location.hash); if (k >= 0) setI(k); }; jump(); addEventListener("hashchange", jump); return () => removeEventListener("hashchange", jump); }, [list]);
+  if (!n) return <div className="empty"><b>Nothing waits for your decision</b>The agents bring quotes, orders, reminders and posts here when they are ready.</div>;
+  return (
+    <section aria-label="Decisions">
+      <div className="sec" style={{ marginTop: 0 }}><h3>Decide {n > 1 ? `(${n})` : ""}</h3>{n > 1 && <div className="deck-nav">{!all && <><button className="icon-btn" aria-label="Previous" disabled={!at} onClick={() => setI(at - 1)}><Icon name="back" size={18} /></button><span>{at + 1} of {n}</span><button className="icon-btn" aria-label="Next" disabled={at >= n - 1} onClick={() => setI(at + 1)}><Icon name="arrow" size={18} /></button></>}<button className="btn sm alt" onClick={() => setAll(!all)}>{all ? "One at a time" : "Show all"}</button></div>}</div>
+      {all ? list.map((p) => <ProposalCard key={p.id} p={p} />) : <ProposalCard key={list[at].id} p={list[at]} />}
+      <p className="mute small">Nothing happens until you decide. No agent can approve for you.</p>
+    </section>
   );
 }
 
 export function RfqForm() {
-  const [text, setText] = useState(""); const [phone, setPhone] = useState(""); const [note, setNote] = useState("");
-  const r = useRouter();
+  const [text, setText] = useState(""), [phone, setPhone] = useState(""), [note, setNote] = useState(""), r = useRouter();
   return (
-    <div>
-      <p><label>Buyer's WhatsApp number (optional, with country code) <input value={phone} onChange={(e) => { setPhone(e.target.value); setNote(""); }} placeholder="+49 151 2345 6789" style={{ width: 220 }} autoComplete="off" /></label>
-        <span className="mute"> The same number is always the same buyer. It is stored encrypted and shown masked.</span></p>
-      <textarea value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} placeholder="Paste the buyer's email or WhatsApp message here..." />
-      <div className="row">
-        <ActionButton url="/api/agents/rfq" body={{ text, phone }} label="Run RFQ agent" onDone={(j) => {
+    <div className="card" id="new" style={{ scrollMarginTop: 80 }}>
+      <label className="field"><span>What the buyer wrote</span><textarea value={text} onChange={(e) => { setText(e.target.value); setNote(""); }} placeholder="Paste the e-mail or WhatsApp message, in any language" dir="auto" /></label>
+      <div className="row" style={{ alignItems: "flex-end" }}>
+        <label className="field"><span>WhatsApp number <small className="mute">(optional)</small></span><input value={phone} onChange={(e) => { setPhone(e.target.value); setNote(""); }} placeholder="+49 151 2345 6789" autoComplete="off" inputMode="tel" title="Stored encrypted and shown masked. The same number is always the same buyer." /></label>
+        <ActionButton url="/api/agents/rfq" body={{ text, phone }} label="Read it and price it" kind="go" onDone={(j) => {
           if (j.id) return r.push(`/inquiries/${j.id}`);
-          if (j.kind === "reply") { setText(""); setNote(`Logged as a reply from ${j.buyer} (${j.masked}). Follow-ups for this buyer now count from today.`); return; }
-          setNote(`Already logged: this message from ${j.buyer ?? "this buyer"} (${j.masked}) is on file.`);
+          if (j.kind === "reply") { setText(""); setNote(`Kept as a reply from ${j.buyer} (${j.masked}). Follow-ups for this buyer now count from today.`); return; }
+          setNote(`Already here: this message from ${j.buyer ?? "this buyer"} (${j.masked}) is on file.`);
         }} />
-        <button className="btn alt" onClick={() => setText(SAMPLE)}>Use sample message</button>
+        {!text && <button className="btn alt" onClick={() => setText(SAMPLE)}>Try an example</button>}
       </div>
-      {note && <p className="mute">{note}</p>}
+      {note && <p role="status">{note}</p>}
     </div>
   );
 }
@@ -97,56 +107,52 @@ We are a hookah charcoal distributor in Hamburg. Please quote 1 x 20ft container
 Best regards,
 Hookah Supply GmbH`;
 
-export function SupplierEditor({ p }: { p: { id: string; capacityTPerMonth: number; leadDays20ft: number; leadDays40ft: number; packingDays: number; reliability: number; paymentTerms: string; active: boolean } }) {
-  const [v, setV] = useState(p);
-  const [saved, setSaved] = useState(false);
-  const r = useRouter();
-  const set = (k: string, val: number | boolean | string) => { setV({ ...v, [k]: val } as any); setSaved(false); };
+const Save = ({ dirty, save }: { dirty: boolean; save: () => Promise<boolean> }) => { const [busy, setBusy] = useState(false); return !dirty && !busy ? null : <button className="btn sm" disabled={busy} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? "Saving…" : "Save"}</button>; };
+type Sup = { id: string; name?: string; capacityTPerMonth: number; leadDays20ft: number; leadDays40ft: number; packingDays: number; reliability: number; paymentTerms: string; active: boolean };
+/** One supplier as a card with its numbers. */
+export function SupplierEditor({ p, usedT }: { p: Sup; usedT?: number }) {
+  const [v, setV] = useState(p), [dirty, setDirty] = useState(false), r = useRouter();
+  const set = (k: keyof Sup, val: number | boolean | string) => { setV({ ...v, [k]: val }); setDirty(true); };
+  const N = (k: keyof Sup, label: string, more: Record<string, unknown> = {}) => <label className="field"><span>{label}</span><input className="n" type="number" min={0} value={v[k] as number} onChange={(e) => set(k, +e.target.value)} {...more} /></label>;
   return (
-    <>
-      <td><input className="n" type="number" value={v.capacityTPerMonth} onChange={(e) => set("capacityTPerMonth", +e.target.value)} /></td>
-      <td><input className="n" type="number" value={v.leadDays20ft} onChange={(e) => set("leadDays20ft", +e.target.value)} /></td>
-      <td><input className="n" type="number" value={v.leadDays40ft} onChange={(e) => set("leadDays40ft", +e.target.value)} /></td>
-      <td><input className="n" type="number" value={v.packingDays} onChange={(e) => set("packingDays", +e.target.value)} /></td>
-      <td><input className="n" type="number" step="0.05" min="0" max="1" value={v.reliability} onChange={(e) => set("reliability", +e.target.value)} /></td>
-      <td><input style={{ width: 130 }} value={v.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} /></td>
-      <td><input type="checkbox" checked={v.active} onChange={(e) => set("active", e.target.checked)} /></td>
-      <td><button className="btn alt" onClick={async () => { await fetch(`/api/suppliers/${p.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(v) }); setSaved(true); r.refresh(); }}>{saved ? "Saved" : "Save"}</button></td>
-    </>
+    <div>
+      <div className="row" style={{ gap: 18, alignItems: "flex-end" }}>
+        {N("capacityTPerMonth", "Tons a month")}{N("leadDays20ft", "Days, 20 ft")}{N("leadDays40ft", "Days, 40 ft")}{N("packingDays", "Packing days")}{N("reliability", "On time (0 to 1)", { step: 0.05, max: 1 })}
+        <label className="field"><span>Payment terms</span><input value={v.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} placeholder="30% first, 70% before loading" style={{ width: 230 }} /></label>
+        <label style={{ paddingBottom: 9 }}><input type="checkbox" checked={v.active} onChange={(e) => set("active", e.target.checked)} /> In use</label>
+        <Save dirty={dirty} save={async () => { const j = await send(`/api/suppliers/${p.id}`, v, "PATCH"); if (j) { setDirty(false); toast("Supplier saved"); r.refresh(); } return !!j; }} />
+      </div>
+      {usedT !== undefined && usedT > 0 && <p className="mute small" style={{ margin: 0 }}>{usedT} t of open orders are with this supplier.</p>}
+    </div>
   );
 }
 
-export function ProductEditor({ p }: { p: { id: string; listPriceUsdT: number; listPriceAltUsdT?: number; supplierPriceUsdT: number; supplierPriceAltUsdT?: number } }) {
-  const [v, setV] = useState(p);
-  const [saved, setSaved] = useState(false);
-  const r = useRouter();
-  const set = (k: string, val: number) => { setV({ ...v, [k]: val } as any); setSaved(false); };
+type Pr = { id: string; listPriceUsdT: number; listPriceAltUsdT?: number; supplierPriceUsdT: number; supplierPriceAltUsdT?: number };
+/** Prices of one product, with the margin moving while you type. */
+export function ProductEditor({ p }: { p: Pr }) {
+  const [v, setV] = useState(p), [dirty, setDirty] = useState(false), r = useRouter(), set = (k: keyof Pr, val: number) => { setV({ ...v, [k]: val }); setDirty(true); };
+  const cell = (k: keyof Pr, label: string) => (v[k] !== undefined ? <input className="n" type="number" min={0} aria-label={label} value={v[k] as number} onChange={(e) => set(k, +e.target.value)} /> : null), m = v.listPriceUsdT - v.supplierPriceUsdT, pct = v.supplierPriceUsdT ? (100 * m) / v.supplierPriceUsdT : 0;
   return (
     <>
-      <td><input className="n" type="number" value={v.supplierPriceUsdT} onChange={(e) => set("supplierPriceUsdT", +e.target.value)} /></td>
-      <td>{v.supplierPriceAltUsdT !== undefined ? <input className="n" type="number" value={v.supplierPriceAltUsdT} onChange={(e) => set("supplierPriceAltUsdT", +e.target.value)} /> : <span className="mute">-</span>}</td>
-      <td><input className="n" type="number" value={v.listPriceUsdT} onChange={(e) => set("listPriceUsdT", +e.target.value)} /></td>
-      <td>{v.listPriceAltUsdT !== undefined ? <input className="n" type="number" value={v.listPriceAltUsdT} onChange={(e) => set("listPriceAltUsdT", +e.target.value)} /> : <span className="mute">-</span>}</td>
-      <td><button className="btn alt" onClick={async () => { await fetch(`/api/products/${p.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(v) }); setSaved(true); r.refresh(); }}>{saved ? "Saved" : "Save"}</button></td>
+      <td>{cell("supplierPriceUsdT", "You pay, USD per ton")}{v.supplierPriceAltUsdT !== undefined && <div className="row" style={{ margin: "6px 0 0", gap: 6 }}>{cell("supplierPriceAltUsdT", "You pay with inner box")}<small className="mute">inner box</small></div>}</td>
+      <td>{cell("listPriceUsdT", "Buyer pays, USD per ton")}{v.listPriceAltUsdT !== undefined && <div className="row" style={{ margin: "6px 0 0", gap: 6 }}>{cell("listPriceAltUsdT", "Buyer pays with inner box")}<small className="mute">inner box</small></div>}</td>
+      <td data-v={pct}><b className={m <= 0 ? "bad" : ""}>{pct.toFixed(1)}%</b><div className="mute">USD {Math.round(m).toLocaleString("en-US")} a ton</div></td>
+      <td className="num" data-v={m * 27}><b>USD {Math.round(m * 27).toLocaleString("en-US")}</b></td>
+      <td><Save dirty={dirty} save={async () => { const j = await send(`/api/products/${p.id}`, v, "PATCH"); if (j) { setDirty(false); toast("Price saved"); r.refresh(); } return !!j; }} /></td>
     </>
   );
 }
 
 export function NegotiationBox({ productId, listFob, floor, withInner }: { productId: string; listFob: number; floor: number; withInner?: boolean }) {
-  const [counter, setCounter] = useState<number>(Math.round(listFob * 0.95));
-  const [round, setRound] = useState(1);
-  const [res, setRes] = useState<any>(null);
+  const [counter, setCounter] = useState<number>(Math.round(listFob * 0.95)), [round, setRound] = useState(1), [res, setRes] = useState<any>(null), [busy, setBusy] = useState(false);
+  const lo = Math.round(Math.min(floor * 0.9, counter)), hi = Math.round(listFob * 1.03);
   return (
     <div className="card">
-      <div className="row">
-        <span>Buyer counter (USD/t FOB):</span>
-        <input className="n" type="number" value={counter} onChange={(e) => setCounter(+e.target.value)} />
-        <span>Round:</span>
-        <select value={round} onChange={(e) => setRound(+e.target.value)}>{[1, 2, 3, 4].map((x) => <option key={x} value={x}>{x}</option>)}</select>
-        <button className="btn" onClick={async () => { const r = await fetch("/api/agents/negotiate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId, counterFob: counter, round, withInner }) }); setRes(await r.json()); }}>Ask negotiation agent</button>
-      </div>
-      <p className="mute" style={{ margin: 0 }}>Your list: USD {listFob} FOB. Floor: USD {floor} FOB.</p>
-      {res && <p><span className={"tag " + (res.decision === "accept" ? "ok" : res.decision === "decline" ? "high" : "medium")}>{res.decision}</span> <b>USD {res.offerFobUsdT}</b>. {res.message}</p>}
+      <label className="field"><span>The buyer offers USD {counter} per ton FOB</span><input type="range" min={lo} max={hi} value={counter} onChange={(e) => { setCounter(+e.target.value); setRes(null); }} style={{ width: "100%", accentColor: counter < floor ? "var(--bad)" : "#1f8a4c", padding: 0, border: 0 }} /></label>
+      <p className={counter < floor ? "bad" : "mute"}>{counter < floor ? `USD ${floor - counter} below your floor of ${floor}` : `USD ${counter - floor} above your floor of ${floor}`}. Your list price is {listFob}.</p>
+      <div className="row"><label>Round <select value={round} onChange={(e) => setRound(+e.target.value)}>{[1, 2, 3, 4].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+        <button className="btn" disabled={busy} onClick={async () => { setBusy(true); setRes(await send("/api/agents/negotiate", { productId, counterFob: counter, round, withInner })); setBusy(false); }}>What should I answer?</button></div>
+      {res && <p role="status"><span className={"tag " + (res.decision === "accept" ? "ok" : res.decision === "decline" ? "high" : "medium")}>{res.decision}</span> <b>USD {res.offerFobUsdT}</b>. {res.message}</p>}
     </div>
   );
 }
@@ -158,22 +164,27 @@ export function ContentForm() {
     <div className="row">
       <select value={kind} onChange={(e) => setKind(e.target.value)}><option value="linkedin">LinkedIn post</option><option value="email">Outreach e-mail</option><option value="google-ads">Google Ads text</option></select>
       <select value={product} onChange={(e) => setProduct(e.target.value)}><option value="coconut">Coconut shisha charcoal</option><option value="sawdust">Sawdust charcoal</option><option value="hardwood">Hardwood charcoal</option></select>
-      <ActionButton url="/api/marketing/draft" body={{ kind, product }} label="Draft content" />
+      <ActionButton url="/api/marketing/draft" body={{ kind, product }} label="Write a draft" done="The draft is on Today for your approval" />
     </div>
   );
 }
 
 export function SettingsForm({ s }: { s: Record<string, number> }) {
-  const [v, setV] = useState(s);
-  const [msg, setMsg] = useState("");
-  const r = useRouter();
-  const labels: Record<string, string> = { maxDiscountPct: "Max discount off list price in negotiation (%)", minMarkupPct: "Never sell below supplier price plus this markup (%)", idrPerUsd: "IDR per USD (for supplier quotes in IDR)", bagKg: "Box/bag size on packing list (kg)", largeOrderContainers40ft: "A LARGE order = at least this many 40ft containers (N x 25 t); approving it needs a second confirmation" };
+  const [v, setV] = useState(s), [dirty, setDirty] = useState(false), r = useRouter();
+  const rows: [string, string, string, string][] = [["maxDiscountPct", "Largest discount", "off the list price in a negotiation", "%"], ["minMarkupPct", "Smallest markup", "over the supplier's price; nothing is sold below it", "%"], ["idrPerUsd", "Rupiah per dollar", "for supplier quotes in rupiah", "IDR"], ["bagKg", "Master box", "weight on the packing list", "kg"], ["largeOrderContainers40ft", "A large order starts at", "approving it needs a second confirmation", "× 40 ft"]];
   return (
-    <div>
-      <table><tbody>{Object.keys(labels).map((k) => (
-        <tr key={k}><td>{labels[k]}</td><td><input className="n" type="number" step="any" value={v[k]} onChange={(e) => setV({ ...v, [k]: +e.target.value })} /></td></tr>
-      ))}</tbody></table>
-      <button className="btn" onClick={async () => { await fetch("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(v) }); setMsg("Saved"); r.refresh(); }}>Save settings</button> <span className="ok">{msg}</span>
+    <div className="card">{rows.map(([k, name, help, unit]) => <label key={k} className="switch"><span>{name}<small>{help}</small></span><input className="n" type="number" step="any" min={0} value={v[k]} onChange={(e) => { setV({ ...v, [k]: +e.target.value }); setDirty(true); }} /><b className="mute" style={{ width: 52, fontWeight: 500 }}>{unit}</b></label>)}
+      <div className="row"><Save dirty={dirty} save={async () => { const j = await send("/api/settings", v, "PATCH"); if (j) { setDirty(false); toast("Settings saved"); r.refresh(); } return !!j; }} /></div></div>
+  );
+}
+/** Puts the sample data back. It wipes the business data, so it needs the word typed, and a copy is kept first. */
+export function ResetBox({ real }: { real: string }) {
+  const [t, setT] = useState(""), [busy, setBusy] = useState(false), r = useRouter(), ok = t.trim().toLowerCase() === "erase";
+  return (
+    <div className="card">
+      <p>This removes {real} and puts the example data back. A copy of today&apos;s data is saved in <code>data/backups</code> first.</p>
+      <div className="row"><label>Type <b>erase</b> to go on <input value={t} onChange={(e) => setT(e.target.value)} autoComplete="off" style={{ width: 120 }} /></label>
+        <button className="btn no" disabled={!ok || busy} onClick={async () => { setBusy(true); const j = await send("/api/reset", { confirm: "erase" }); setBusy(false); if (j) { setT(""); toast(j.backup ? `Example data is back. Your copy: ${j.backup}` : "Example data is back"); r.refresh(); } }}>Erase and start over</button></div>
     </div>
   );
 }
@@ -184,59 +195,40 @@ Example Grill Import BV,Netherlands,,,Owner,info@example-grill.test,BBQ charcoal
 
 export function LeadTools() {
   const [text, setText] = useState("");
-  const [msg, setMsg] = useState("");
-  const r = useRouter();
   return (
-    <div>
-      <h3>Import leads</h3>
-      <p className="mute">Paste rows exported from LinkedIn Sales Navigator, a trade-data service (importer lists), a B2B marketplace, or your own sheet. Columns are detected by header (Company, Country, Website, Contact, Title, Email, LinkedIn, Notes). Duplicates are skipped by website or name.</p>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Company,Country,Website,Contact,Title,Email,Notes" style={{ minHeight: 90 }} />
-      <div className="row">
-        <ActionButton url="/api/leads/import" body={{ text }} label="Import and score" onDone={(j) => setMsg(`${j.added} added, ${j.duplicates} duplicates skipped`)} />
-        <button className="btn alt" onClick={() => setText(SAMPLE_LEADS)}>Use sample rows</button>
-        <span className="ok">{msg}</span>
-      </div>
-      <div className="row"><ActionButton url="/api/leads/rescore" label="Re-score all leads" alt /></div>
-    </div>
+    <details className="more card" id="import"><summary>Import leads from a list</summary>
+      <p className="mute">Paste rows from Sales Navigator, an importer list, a marketplace or your own sheet. The first row names the columns (Company, Country, Website, Contact, Title, Email, LinkedIn, Notes). Companies you already have are skipped.</p>
+      <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Company,Country,Website,Contact,Title,Email,Notes" aria-label="Rows to import" />
+      <div className="row"><ActionButton url="/api/leads/import" body={{ text }} label="Import and score" done={(j) => `${j.added} added, ${j.duplicates} already there`} onDone={() => setText("")} /><button className="btn alt" onClick={() => setText(SAMPLE_LEADS)}>Try an example</button><ActionButton url="/api/leads/rescore" label="Score all leads again" alt done="All leads scored again" /></div>
+    </details>
   );
 }
 
 export function LeadStatusForm({ id, status, notes }: { id: string; status: string; notes: string }) {
-  const [st, setSt] = useState(status);
-  const [nt, setNt] = useState(notes);
-  const [saved, setSaved] = useState(false);
-  const r = useRouter();
+  const [st, setSt] = useState(status), [nt, setNt] = useState(notes), [dirty, setDirty] = useState(false), r = useRouter();
   return (
     <div>
-      <div className="row">
-        <select value={st} onChange={(e) => { setSt(e.target.value); setSaved(false); }}>{["new", "verified", "contacted", "replied", "rfq", "won", "lost", "skip"].map((x) => <option key={x}>{x}</option>)}</select>
-        <button className="btn alt" onClick={async () => { await fetch(`/api/leads/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: st, notes: nt }) }); setSaved(true); r.refresh(); }}>{saved ? "Saved" : "Save status and notes"}</button>
-      </div>
-      <textarea value={nt} onChange={(e) => { setNt(e.target.value); setSaved(false); }} style={{ minHeight: 70 }} />
+      <div className="chips" role="group" aria-label="Status">{["new", "verified", "contacted", "replied", "rfq", "won", "lost", "skip"].map((x) => <button key={x} type="button" className="chip" aria-pressed={st === x} onClick={() => { setSt(x); setDirty(true); }}>{x === "rfq" ? "asked for a price" : x}</button>)}</div>
+      <textarea value={nt} onChange={(e) => { setNt(e.target.value); setDirty(true); }} style={{ minHeight: 90, marginTop: 10 }} aria-label="Notes" placeholder="Notes for yourself" />
+      <Save dirty={dirty} save={async () => { const j = await send(`/api/leads/${id}`, { status: st, notes: nt }, "PATCH"); if (j) { setDirty(false); toast("Lead saved"); r.refresh(); } return !!j; }} />
     </div>
   );
 }
 
 export function AddSupplier() {
   const blank = { name: "", region: "", categories: [] as string[], role: "primary", capacityTPerMonth: 50, leadDays20ft: 10, leadDays40ft: 14, packingDays: 4, reliability: 0.8, paymentTerms: "" };
-  const [v, setV] = useState(blank); const [msg, setMsg] = useState(""); const r = useRouter();
-  const set = (k: string, val: unknown) => { setV({ ...v, [k]: val } as typeof blank); setMsg(""); };
-  const lines: [string, string][] = [["coconut", "Coconut shisha"], ["sawdust", "Sawdust"], ["hardwood", "Hardwood (Halaban, Tamarind, Mixed)"]];
+  const [v, setV] = useState(blank), r = useRouter(), set = (k: string, val: unknown) => setV({ ...v, [k]: val } as typeof blank);
+  const lines: [string, string][] = [["coconut", "Coconut shisha"], ["sawdust", "Sawdust"], ["hardwood", "Hardwood"]], N = (k: keyof typeof blank, label: string, more = {}) => <label><span>{label}</span><input type="number" min={0} value={v[k] as number} onChange={(e) => set(k, +e.target.value)} {...more} /></label>;
   return (
-    <div className="card">
-      <h3>Add a supplier</h3>
-      <p className="row"><input placeholder="Supplier name" value={v.name} onChange={(e) => set("name", e.target.value)} /> <input placeholder="Region, for example Central Java" value={v.region} onChange={(e) => set("region", e.target.value)} />
-        <select value={v.role} onChange={(e) => set("role", e.target.value)}><option value="primary">primary</option><option value="backup">backup</option></select></p>
-      <p className="row">Supplies: {lines.map(([id, name]) => <label key={id} style={{ marginRight: 12 }}><input type="checkbox" checked={v.categories.includes(id)} onChange={(e) => set("categories", e.target.checked ? [...v.categories, id] : v.categories.filter((x) => x !== id))} /> {name}</label>)}</p>
-      <p className="row">
-        <label>Capacity t/month <input className="n" type="number" value={v.capacityTPerMonth} onChange={(e) => set("capacityTPerMonth", +e.target.value)} /></label>
-        <label> Lead 20ft <input className="n" type="number" value={v.leadDays20ft} onChange={(e) => set("leadDays20ft", +e.target.value)} /></label>
-        <label> Lead 40ft <input className="n" type="number" value={v.leadDays40ft} onChange={(e) => set("leadDays40ft", +e.target.value)} /></label>
-        <label> Packing <input className="n" type="number" value={v.packingDays} onChange={(e) => set("packingDays", +e.target.value)} /></label>
-        <label> Reliability <input className="n" type="number" step="0.05" min="0" max="1" value={v.reliability} onChange={(e) => set("reliability", +e.target.value)} /></label>
-        <label> Payment terms <input style={{ width: 280 }} placeholder="for example 30% DP, 70% before loading" value={v.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} /></label></p>
-      <p><button className="btn" onClick={async () => { const res = await fetch("/api/suppliers", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(v) }); const j = await res.json().catch(() => ({})); if (res.ok) { setV(blank); setMsg(`Added ${j.id}.`); r.refresh(); } else setMsg(j.error ?? "Failed"); }}>Add supplier</button> <span className="mute">{msg}</span></p>
-    </div>
+    <details className="more card"><summary>Add a supplier</summary>
+      <form className="form-grid" style={{ marginTop: 12 }} onSubmit={async (e) => { e.preventDefault(); const j = await send("/api/suppliers", v); if (j) { setV(blank); toast(`Added ${v.name}`); r.refresh(); } }}>
+        <label><span>Name</span><input required value={v.name} onChange={(e) => set("name", e.target.value)} /></label><label><span>Region</span><input value={v.region} onChange={(e) => set("region", e.target.value)} placeholder="Central Java" /></label>
+        <label><span>Role</span><select value={v.role} onChange={(e) => set("role", e.target.value)}><option value="primary">First choice</option><option value="backup">Backup</option></select></label>
+        <fieldset className="wide"><legend>Supplies</legend><div className="chips">{lines.map(([id, name]) => <button type="button" key={id} className="chip" aria-pressed={v.categories.includes(id)} onClick={() => set("categories", v.categories.includes(id) ? v.categories.filter((x) => x !== id) : [...v.categories, id])}>{name}</button>)}</div></fieldset>
+        {N("capacityTPerMonth", "Tons a month")}{N("leadDays20ft", "Days for a 20 ft")}{N("leadDays40ft", "Days for a 40 ft")}{N("packingDays", "Packing days")}{N("reliability", "On time (0 to 1)", { step: 0.05, max: 1 })}
+        <label><span>Payment terms</span><input placeholder="30% first, 70% before loading" value={v.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} /></label>
+        <button className="btn">Add supplier</button>
+      </form>
+    </details>
   );
 }
-

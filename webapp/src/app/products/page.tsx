@@ -1,26 +1,23 @@
 import { load } from "@/lib/store";
 import { marginTable } from "@/lib/agents/quote";
 import { ProductEditor } from "@/components/Actions";
-import { usd } from "@/lib/format";
+import { Table } from "@/components/Table";
+import { Bar, Head } from "@/components/ui";
+import { pipeline } from "@/lib/sales/money";
 
+export const metadata = { title: "Prices" };
 export const dynamic = "force-dynamic";
 
 export default function Products() {
-  const s = load();
-  const rows = marginTable(s.products);
+  const s = load(), rows = marginTable(s.products), top = Math.max(1, ...rows.map((r) => r.marginPerContainer)), example = pipeline(s).example;
   return (
     <div>
-      <h2>Products and prices</h2>
-      <p className="lead">Your buyer price list (USD/MT, FOB Central Java, freight not included) and what you pay the supplier. Your income is the difference; the markup differs per grade because it is simply list price over supplier price. Values come from your price sheets (hardwood supplier quotes are in IDR at {s.settings.idrPerUsd.toLocaleString("en-US")} IDR/USD, taken as per MT).</p>
-      <table>
-        <thead><tr><th>Product</th><th>Supplier</th><th>Supplier price</th><th>Supplier + inner box</th><th>List price</th><th>List + inner box</th><th></th><th className="num">Markup</th><th className="num">Margin / t</th><th className="num">Margin / 40ft</th></tr></thead>
-        <tbody>{rows.map((r) => (
-          <tr key={r.product.id}><td><b>{r.product.name}</b><div className="mute">{r.product.spec}</div><div className="mute">{r.product.packing}{r.product.supplierNote ? `; ${r.product.supplierNote}` : ""}</div></td><td>{s.suppliers.find((x) => x.id === r.product.supplierId)?.name}</td>
-            <ProductEditor p={r.product} />
-            <td className="num">{r.markupPct}%{r.variants[1] ? <div className="mute">{r.variants[1].markupPct}% inner</div> : null}</td><td className="num">{usd(r.marginPerT)}</td><td className="num">{usd(r.marginPerContainer)}</td></tr>
-        ))}</tbody>
-      </table>
-      <p className="mute">Margin per 40ft uses 27 t.</p>
+      <Head title="Prices" how={<p>Your income is the list price minus what you pay the supplier. Prices are in dollars per ton, FOB, without freight. Hardwood suppliers quote in rupiah, turned into dollars at {s.settings.idrPerUsd.toLocaleString("en-US")} (change it in Settings). A full 40 ft container is counted as 27 tons.</p>}>What you pay, what the buyer pays, and what stays with you. Change a number and the margin moves with it.</Head>
+      {example && <p className="card warn" style={{ background: "var(--warn-bg)", borderColor: "transparent" }}><b>These are still example prices.</b> Quotes and margins become real when you enter yours.</p>}
+      <Table find="products"><table>
+        <thead><tr><th>Product</th><th>You pay</th><th>Buyer pays</th><th>Markup</th><th className="num">On a 40 ft</th><th></th><th>Compared</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.product.id}><td><b>{r.product.name}</b><div className="mute">{r.product.spec}</div><div className="mute small">{r.product.packing}{r.product.supplierNote ? `; ${r.product.supplierNote}` : ""}</div></td><ProductEditor p={r.product} /><td data-v={r.marginPerContainer}><Bar part={r.marginPerContainer / top} tone="ok" label={`${Math.round((100 * r.marginPerContainer) / top)}% of the best margin`} /></td></tr>)}</tbody>
+      </table></Table>
     </div>
   );
 }
