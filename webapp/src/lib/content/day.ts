@@ -7,7 +7,7 @@ import type { Store } from "../types";
 import { transact, update, load, propose, audit } from "../store";
 import { decide } from "../governance";
 import { emit } from "../agents/bus";
-import { PLATFORMS, platformById, caption, LANGS, type PlatformId } from "../agents/content";
+import { PLATFORMS, platformById, LANGS, type PlatformId } from "../agents/content";
 import { lineProduct, lineById } from "./lines";
 import { makeBrief, contentSettings, needsNow } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
@@ -17,7 +17,7 @@ import { renderPlan, logoFile } from "./render";
 import { publishTo, isMetaPlatform, readInsights } from "./publish";
 import { shareUrl } from "./share";
 import { metaConfig } from "../meta/graph";
-import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine } from "./review";
+import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine, dayCaption } from "./review";
 import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
@@ -172,7 +172,7 @@ function sync(s: Store, d: ContentDay) {
 }
 
 export const captionsFor = (s: Store, d: ContentDay, platform: PlatformId) => caps(s, d, platform);
-const caps = (s: Store, d: ContentDay, platform: PlatformId) => d.langs.map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: caption(product(s, d), l, platformById(platform)) })).filter((c) => c.text);
+const caps = (s: Store, d: ContentDay, platform: PlatformId) => d.langs.map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(d, product(s, d), l, platformById(platform)) })).filter((c) => c.text);
 /** Writes the ready-to-post package for one platform: the file and one caption file per language. */
 function writePackage(s: Store, d: ContentDay, platform: PlatformId): string[] {
   const v = d.versions.find((x) => x.id === d.chosen), r = v?.renders.find((x) => x.platform === platform); if (!r?.file) return [];

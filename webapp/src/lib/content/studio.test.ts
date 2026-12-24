@@ -2,9 +2,8 @@ import "./test-env";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
-import { withCards, applyFeedback, fillToMin, STYLE } from "./edit";
-import { cardSvg, logoSpot } from "./overlay";
-import { framed } from "./review";
+import { applyFeedback, fillToMin, framed, planEdit, STYLE } from "./edit";
+import { tone, pinkGlow, toneBuffer, whiteContrast } from "./grade";
 import { saveLogo } from "./brand";
 import { DEFAULT_PARAMS } from "./plan";
 import type { EditPlan, EditSlot, ContentDay, ContentAsset, Render, Review, Version } from "./types";
@@ -18,27 +17,29 @@ import type { Report } from "../agents/linguist";
 
 const S = (role: EditSlot["role"], dur: number, text: string[] = []): EditSlot => ({ role, start: 0, dur, text });
 
-test("text scenes: the words of middle shots move onto their own scene; the hook keeps its words", () => {
-  const slots = [S("hook", 2, ["Hook"]), S("body", 1.8, ["Low ash · long burn"]), S("body", 1.8), S("proof", 1.8, ["Lab-verified"])];
-  withCards(slots, 1.9);
-  assert.deepEqual(slots.map((x) => x.role), ["hook", "card", "body", "body", "card", "proof"]);
-  assert.deepEqual(slots[0].text, ["Hook"]); assert.deepEqual(slots[1].text, ["Low ash · long burn"]); assert.deepEqual(slots[2].text, []);
+test("answers stand on a panel below the running footage; without the panel they go onto the footage; a story stays within 15 seconds", () => {
+  const p = lineProduct("coconut", seedStore().products), clip = (id: string, shot: ContentAsset["shot"], o: Partial<ContentAsset> = {}) => asset(id, { kind: "video", shot, duration: 8, w: 1080, h: 1920, ...o });
+  const lib = [clip("e1", "ember"), clip("e2", "burn-test"), clip("e3", "ember"), clip("p1", "product"), clip("p2", "product"), clip("l1", "lab")], d = { ...day({ date: "2026-12-24" }), params: { ...DEFAULT_PARAMS, music: false } };
+  const a = planEdit(d, p, "ig-story-video", "A", lib); assert.ok(a.seconds <= 15 && a.seconds >= 14, String(a.seconds)); assert.deepEqual(a.slots[0].text, ["How long does it burn?", "Coconut shisha charcoal"]);
+  assert.deepEqual(a.slots[1].text, ["2–3 h", "burn time"]); assert.equal(a.slots[1].panel, true); assert.ok(a.slots.some((x) => x.role === "body" && !x.text.length && !x.panel), "a clean shot in between");
+  assert.ok(planEdit({ ...d, params: { ...d.params, cards: false } }, p, "ig-reel", "A", lib).slots.slice(1, -1).every((x) => !x.panel));
+  const wide = lib.map((x) => ({ ...x, w: 1920, h: 1080 })), w = planEdit(d, p, "ig-reel", "A", wide); assert.ok(w.slots.slice(0, -1).every((x) => x.panel), "landscape clips stand above the panel instead of being blown up"); assert.ok(w.slots.slice(1, -1).every((x) => x.text.length), "and keep the last answer until the next one");
 });
 
-test("text scenes fit a 15-second story: a wordless shot goes first, then the last scene", () => {
-  const slots = [S("hook", 2, ["Hook"]), S("body", 1.75, ["A"]), S("body", 1.75), S("body", 1.75, ["B"]), S("body", 1.75), S("body", 1.75), S("proof", 1.75, ["C"])];
-  withCards(slots, 1.9, 15);
-  const total = slots.reduce((a, x) => a + x.dur, 0) + STYLE.endSec;
-  assert.ok(total <= 15, String(total));
-  assert.ok(slots.filter((x) => x.role === "card").length >= 2, "keeps text scenes by dropping quiet shots first");
-  assert.ok(slots.every((x, i) => x.role !== "card" || slots[i + 1]?.text.length === 0), "a scene's words are not repeated on its shot");
+test("colour: only embers the camera recorded as pink are turned back to orange; charcoal, skin, boxes and orange embers stay as filmed", () => {
+  const hue = ([r, g, b]: number[]) => { const v = Math.max(r, g, b), d = v - Math.min(r, g, b); return ((60 * (v === r ? (g - b) / d : v === g ? 2 + (b - r) / d : 4 + (r - g) / d)) + 360) % 360; }, on = { glow: true, lift: 0 };
+  const pink = tone(1, 0.3, 0.55, on), h = hue(pink); assert.ok(h < 20 || h > 355, `pink ember becomes orange-red: ${h}`); assert.equal(Math.max(...pink), 1, "as bright as before");
+  for (const [n, c] of [["charcoal", [0.12, 0.12, 0.13]], ["skin", [0.78, 0.58, 0.46]], ["blue bag", [0.1, 0.2, 0.6]], ["green box", [0.4, 0.6, 0.3]], ["orange ember", [1, 0.45, 0.1]]] as const) tone(c[0], c[1], c[2], on).forEach((x, i) => assert.ok(Math.abs(x - c[i]) < 0.02, `${n} stays: ${x} vs ${c[i]}`));
+  assert.deepEqual(tone(1, 0.3, 0.55, { glow: false, lift: 0 }), [1, 0.3, 0.55]);
+  const px = Buffer.from(Array.from({ length: 300 }, (_, i) => (i < 60 ? [255, 70, 140] : [40, 40, 42])).flat()); assert.ok(pinkGlow(px, 3) > 0.1); assert.ok(pinkGlow(toneBuffer(Buffer.from(px), 3, on), 3) < 0.01, "after the repair nothing glows pink");
+  assert.ok(whiteContrast(Buffer.alloc(300, 20), 3) > 15); assert.ok(whiteContrast(Buffer.alloc(300, 230), 3) < 1.5);
 });
 
 test("change requests understood: bigger footage, text too fast, no text scenes", () => {
   const p = { ...DEFAULT_PARAMS };
   assert.equal(applyFeedback(p, "the video is too small, zoom in").params.frame, "fill");
   const slow = applyFeedback(p, "text too fast, can't read it"); assert.equal(slow.params.cards, true); assert.ok(slow.params.cardSec! > STYLE.cardSec);
-  assert.equal(applyFeedback(p, "no text scenes please").params.cards, false);
+  assert.equal(applyFeedback(p, "no text scenes please").params.cards, false); assert.equal(applyFeedback(p, "ganti teks").params.words, 1); assert.equal(applyFeedback(p, "another photo please").params.hookSkip, 1); assert.equal(applyFeedback(p, "use the original colours").params.glow, false);
   assert.equal(applyFeedback(p, "show the whole frame, don't crop").params.frame, "framed");
   assert.notEqual(applyFeedback(p, "text too small").params.frame, "fill", "small text is not a request for bigger footage");
 });
@@ -50,14 +51,6 @@ test("landscape footage in a vertical video is framed, unless the owner asked to
   assert.equal(framed({ ...plan, params: { ...plan.params, frame: "fill" } }, { w: 848, h: 480 }), false);
 });
 
-test("a text scene splits at the dot, first line white and the next in ember, inside the safe zone", () => {
-  const plan = { platform: "ig-reel", variant: "A", w: 1080, h: 1920, kind: "video", slots: [], lang: "en", seconds: 0, params: { ...DEFAULT_PARAMS } } as EditPlan;
-  const c = cardSvg(plan, S("card", 1.9, ["Low ash · long burn"]));
-  assert.match(c.svg, /fill="#ffffff"[^>]*>Low ash</); assert.match(c.svg, /fill="#ff8a1f"[^>]*>long burn</);
-  assert.ok(c.boxes[0].y > 250 && c.boxes[0].y + c.boxes[0].h < 1920 - 420);
-  const L = logoSpot(plan); assert.ok(L.x + L.size <= 1080 && L.y >= 220);
-});
-
 test("logo upload: too small refused, a picture without transparency accepted with a note", async () => {
   const tiny = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#f60" } }).png().toBuffer();
   assert.equal((await saveLogo(tiny)).ok, false);
@@ -67,19 +60,10 @@ test("logo upload: too small refused, a picture without transparency accepted wi
   const r2 = await saveLogo(clear); assert.ok(r2.ok); if (r2.ok) assert.equal(r2.note, "");
 });
 
-test("short library: the cut is stretched on text scenes and photos to reach the platform minimum, clips keep their length", () => {
-  const slots = [S("hook", 2, ["Hook"]), S("card", 1.9, ["a"]), { ...S("body", 1.9), still: true }, S("card", 1.9, ["b"]), S("proof", 1.9), S("end", 2.5)];
-  fillToMin(slots, 13, STYLE.maxShotVertical);
-  const total = slots.reduce((a, x) => a + x.dur, 0);
-  assert.ok(total >= 13, `total ${total}`);
-  assert.equal(slots[0].dur, 2); assert.equal(slots[4].dur, 1.9);                 // hook and the clip untouched
-  assert.ok(slots.every((x) => x.role !== "card" || x.dur <= STYLE.maxCardSec));
-});
-
-test("a text scene may run to three lines and shrinks before it is cut", () => {
-  const plan = { platform: "tiktok", variant: "A", w: 1080, h: 1920, kind: "video", slots: [], lang: "en", seconds: 10, params: DEFAULT_PARAMS } as unknown as EditPlan;
-  const b = cardSvg(plan, S("card", 1.9, ["Coconut shisha charcoal direct from Indonesia"])).boxes[0];
-  assert.ok(b.lines <= STYLE.cardLines && b.lines <= (b.maxLines ?? 0));
+test("short library: the cut is stretched on shots with words and on photos to reach the platform minimum, never past the end of a clip", () => {
+  const slots: EditSlot[] = [S("hook", 2, ["Hook"]), { ...S("body", 1.9, ["a"]), panel: true, assetId: "v" }, { ...S("body", 1.9), still: true }, { ...S("proof", 1.9, ["b"]), panel: true, still: true }, S("end", 2.5)];
+  fillToMin(slots, 13, STYLE.maxShotVertical, new Map([["v", asset("v", { kind: "video", duration: 2.4 })]]));
+  const total = slots.reduce((a, x) => a + x.dur, 0); assert.ok(total >= 13, `total ${total}`); assert.equal(slots[0].dur, 2, "the opening stays short"); assert.ok(slots[1].dur <= 2.31, "a clip of 2.4 s is not stretched past its end"); assert.ok(slots.every((x) => x.dur <= STYLE.maxShotVertical + 0.01));
 });
 
 // ---------------------------------------------------------------- learning, board, supervisor
@@ -97,9 +81,9 @@ test("results: approvals, skips and post numbers move a line's score a little, w
 });
 
 test("taste: a change request stays for the next days; per-day fixes do not", () => {
-  const before = { ...DEFAULT_PARAMS }, after = { ...DEFAULT_PARAMS, frame: "fill" as const, cardSec: 2.3, avoid: ["x"] };
+  const before = { ...DEFAULT_PARAMS }, after = { ...DEFAULT_PARAMS, frame: "fill" as const, cardSec: 3, avoid: ["x"] };
   const st = learnTaste(undefined, before, after, "bigger video, text too fast", ["footage fills the screen"]);
-  assert.deepEqual(st.params, { frame: "fill", cardSec: 2.3 }); assert.equal(st.notes.length, 1);
+  assert.deepEqual(st.params, { frame: "fill", cardSec: 3 }); assert.equal(st.notes.length, 1);
   assert.ok(tasteText(st).some((t) => /fills the screen/.test(t)));
   assert.equal(learnTaste(st, before, before, "nice", []).notes.length, 1, "nothing changed, nothing noted");
 });
@@ -141,10 +125,10 @@ test("linguist: hard caption problems fail, a missing language model is said pla
   const s = seedStore(), p = lineProduct("coconut", s.products); let calls = 0;
   const fakeReview = async (text: string, lang: LangId): Promise<Report> => { calls++; return { lang, checks: [{ id: "numbers", ok: lang !== "tr", detail: "a number changed" }], rounds: 0, finalText: text, score: 4, status: "pass", notes: [] }; };
   const rs = [R(), R({ platform: "ig-feed", kind: "image" })], cache = new Map();
-  const r = await linguistReview(rs, "A", { langs: ["en", "ar", "tr"] }, p, s.settings, cache, { review: fakeReview });
+  const r = await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en", "ar", "tr"] }), p, s.settings, cache, { review: fakeReview });
   assert.equal(calls, 2); assert.ok(!r.pass); assert.ok(r.notes.some((n) => /Türkçe caption: a number changed/.test(n))); assert.ok(r.notes.some((n) => /not checked by a language model/.test(n)));
-  await linguistReview(rs, "A", { langs: ["en", "ar", "tr"] }, p, s.settings, cache, { review: fakeReview }); assert.equal(calls, 2, "cached for the next version");
-  assert.ok((await linguistReview(rs, "A", { langs: ["en"] }, p, s.settings, new Map())).pass);
+  await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en", "ar", "tr"] }), p, s.settings, cache, { review: fakeReview }); assert.equal(calls, 2, "cached for the next version");
+  assert.ok((await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en"] }), p, s.settings, new Map())).pass);
 });
 
 test("supervisor: the board's findings become fixes for another cut; the owner gets one line per reviewer", () => {

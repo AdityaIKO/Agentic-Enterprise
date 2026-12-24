@@ -21,7 +21,7 @@ const westernDigits = (t: string) => t.replace(/[٠-٩۰-۹]/g, (c) => ARABIC_DI
 const nums = (t: string): string[] => ((westernDigits(t).replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []) as string[]).sort();
 
 // risky claims in every language (organic, certified, guaranteed, best, cheapest, 100%)
-const RISKY_ML = /(organic|organik|عضوي|bio\b|유기농|有機|certified|bersertifikat|معتمد|sertifikalı|zertifiziert|gecertificeerd|인증|認証|guarantee|garansi|ضمان|garanti|garantiert|geruzaar|보장|保証|\bbest\b|terbaik|الأفضل|en iyi|beste|최고|最高|cheapest|termurah|الأرخص|en ucuz|günstigste|goedkoopste|최저가|最安|100\s?%)/i;
+const RISKY_ML = /(organic|organik|عضوي|bio\b|유기농|有機|certified|bersertifikat|معتمد|sertifikalı|zertifiziert|gecertificeerd|인증|認証|guarantee|garansi|ضمان|garanti|garantiert|geruzaar|보장|保証|\bbest\b|terbaik|الأفضل|en iyi|\bbeste[nrsm]?\b|최고|最高|cheapest|termurah|الأرخص|en ucuz|günstigste|goedkoopste|최저가|最安|100\s?%)/i;
 
 export function ruleChecks(text: string, lang: LangId, plat: Platform | null, source: string | null, s: Settings): Check[] {
   const out: Check[] = []; const add = (id: string, ok: boolean, detail: string) => out.push({ id, ok, detail });

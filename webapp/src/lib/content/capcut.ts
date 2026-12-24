@@ -5,14 +5,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
-import { Resvg } from "@resvg/resvg-js";
 import type { Store } from "../types";
 import { audit, load, transact } from "../store";
 import { platformById, type PlatformId } from "../agents/content";
 import { ffmpeg, probe, frameAt, mediaPath, dirs, ensureDirs, rel } from "./media";
-import { endCardSvg } from "./overlay";
-import { framed } from "./review";
-import { measureVideo, logoFile } from "./render";
+import { cube, type Tone } from "./grade";
+import { layout, COAL } from "./overlay";
+import { measureVideo, logoFile, brandOf, renderImage, toneOf } from "./render";
 import { contentSettings } from "./plan";
 import { captionsFor } from "./day";
 import { numbers } from "./pick";
@@ -20,7 +19,6 @@ import { zip } from "./zip";
 import type { ContentAsset, ContentDay, EditPlan, EditSlot, Measured, Render } from "./types";
 
 const even = (n: number) => Math.round(n / 2) * 2;
-const png = (svg: string) => Buffer.from(new Resvg(svg, { font: { loadSystemFonts: true, defaultFontFamily: "Arial" }, fitTo: { mode: "original" } }).render().asPng());
 
 /** The video render the pack is for: the asked platform, else the first video platform of the day. */
 export function videoRender(d: ContentDay, platform?: PlatformId): Render | undefined {
@@ -38,7 +36,7 @@ export function platformIn(d: ContentDay, text: string): PlatformId | undefined 
 
 // ---------------------------------------------------------------- the on-screen text as subtitles, timed to the shots as the pack lays them out
 const ts = (sec: number) => { const ms = Math.round(sec * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60; return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms % 1000).padStart(3, "0")}`; };
-/** The pack's timeline: every shot and the end card, without the text scenes. A text scene's words go on the shot that followed it. */
+/** The pack's timeline: every shot and the ending. Days made before the panel layout have text scenes; their words go on the shot that followed. */
 export function packTimeline(plan: EditPlan): { slot: EditSlot; start: number; dur: number; text: string[] }[] {
   const out: { slot: EditSlot; start: number; dur: number; text: string[] }[] = []; let t = 0, carry: string[] = [];
   for (const s of plan.slots) {
@@ -48,17 +46,17 @@ export function packTimeline(plan: EditPlan): { slot: EditSlot; start: number; d
   return out;
 }
 export function srt(plan: EditPlan): string {
-  return packTimeline(plan).filter((x) => x.text.length && x.slot.role !== "end").map((x, i) => `${i + 1}\n${ts(x.start)} --> ${ts(x.start + x.dur - 0.05)}\n${x.text.join("\n")}\n`).join("\n");
+  const said = packTimeline(plan).filter((x) => x.text.length && x.slot.role !== "end").reduce<{ start: number; dur: number; text: string[] }[]>((l, x) => { const p = l.at(-1); if (p && p.text.join() === x.text.join() && Math.abs(p.start + p.dur - x.start) < 0.05) p.dur += x.dur; else l.push({ start: x.start, dur: x.dur, text: x.text }); return l; }, []);
+  return said.map((x, i) => `${i + 1}\n${ts(x.start)} --> ${ts(x.start + x.dur - 0.05)}\n${x.text.join("\n")}\n`).join("\n");
 }
 
 /** One clean shot (no text, no logo) at the platform's size, cut and framed like the agents' edit. */
-async function shotFile(plan: EditPlan, s: EditSlot, a: ContentAsset, out: string) {
-  const W = even(plan.w), H = even(plan.h), d = s.dur.toFixed(3), fps = 30, bright = (plan.params.brightness || 0).toFixed(3);
-  const grade = `eq=contrast=1.05:saturation=1.06:brightness=${bright}`;
-  const fa = Math.max(W / H, Math.min(1, (a.w ?? W) / (a.h ?? H))), fgH = even(Math.min(H, W / fa)), fy = Math.round((H - fgH) / 2);
-  const fit = framed(plan, a)
-    ? `split[x][y];[x]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=30:3,eq=brightness=-0.3[bg];[y]crop='min(iw,ih*${fa.toFixed(4)})':'min(ih,iw/${fa.toFixed(4)})',scale=${W}:${fgH}:flags=lanczos[fg];[bg][fg]overlay=0:${fy}`
-    : `scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}`;
+async function shotFile(plan: EditPlan, s: EditSlot, a: ContentAsset, out: string, tone: Tone, tmp: string) {
+  const W = even(plan.w), H = even(plan.h), d = s.dur.toFixed(3), fps = 30, lut = path.join(tmp, `${path.basename(out)}.cube`);
+  if (tone.glow || tone.lift) fs.writeFileSync(lut, cube(tone));
+  const grade = tone.glow || tone.lift ? `format=gbrp,lut3d=file='${lut.replace(/\\/g, "/").replace(/:/g, "\\:")}',format=yuv420p` : "null";
+  // the shot stands where it stands in the agents' cut: full screen, or above the dark panel that holds the words
+  const at = layout(plan, s).photo, aw = even(at.w), ah = even(at.h), fit = `scale=${aw}:${ah}:force_original_aspect_ratio=increase:flags=lanczos,crop=${aw}:${ah}${aw === W && ah === H ? "" : `,pad=${W}:${H}:${at.x}:${at.y}:color=${COAL.replace("#", "0x")}`}`;
   const still = s.still || a.kind === "image";
   const input = a.kind === "image" ? ["-loop", "1", "-framerate", String(fps), "-t", d, "-i", mediaPath(a.file)]
     : still ? ["-ss", s.start.toFixed(3), "-i", mediaPath(a.file)] : ["-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(a.file)];
@@ -95,7 +93,7 @@ export function computerUsePrompt(d: ContentDay, r: Render, zipName: string): st
     "1. Unzip it in Downloads. Read README.txt first.",
     `2. In CapCut: new project, ratio ${pl.ratio}. Import everything in shots/ plus endcard.png and music.* (if present).`,
     "3. Put the shots on the timeline in file-name order, then endcard.png at the end with the length given in README.txt.",
-    `4. Import captions_${r.plan.lang}.srt as captions. Style: bold, white text with a dark outline, centred, kept out of the top and bottom areas named in README.txt.`,
+    `4. Import captions_${r.plan.lang}.srt as captions. Style: bold white text, no outline, no box, on the dark panel below the footage (or the upper part of a full-screen shot), kept out of the top and bottom areas named in README.txt.`,
     "5. Put the music on the audio track at a comfortable level, fade it out over the last second, and mute the shots' own sound.",
     "6. Add simple cut transitions only where they help; no stickers or extra text unless I ask.",
     `7. Export MP4, ${r.plan.w}x${r.plan.h}, 30 fps, to Downloads as KrakaCoal_${d.date}_${r.platform}_final.mp4. Stop and tell me when done; do not post anything.`,
@@ -114,12 +112,12 @@ export async function capcutPack(s: Store, d: ContentDay, platform?: PlatformId)
     let i = 0;
     for (const x of packTimeline(plan)) {
       if (x.slot.role === "end") {
-        const card = png(endCardSvg(plan, x.slot).svg); files.push({ name: "endcard.png", data: card }); listed.push({ name: "endcard.png", dur: x.dur, text: x.text }); continue;
+        const end = lib.find((y) => y.id === x.slot.assetId), card = await sharp((await renderImage(plan, x.slot, end, { logo: await brandOf(logoFile(contentSettings(s).logo)) })).data).png().toBuffer(); files.push({ name: "endcard.png", data: card }); listed.push({ name: "endcard.png", dur: x.dur, text: x.text }); continue;
       }
       const a = lib.find((y) => y.id === x.slot.assetId); i++;
       const nm = `shots/${String(i).padStart(2, "0")}_${x.slot.role}${a ? `_n${nums.get(a.id)}` : ""}.mp4`;
       if (!a) continue;
-      const f = path.join(tmp, `${i}.mp4`); await shotFile(plan, x.slot, a, f); files.push({ name: nm, data: fs.readFileSync(f) }); listed.push({ name: nm, dur: x.dur, text: x.text });
+      const f = path.join(tmp, `${i}.mp4`); await shotFile(plan, x.slot, a, f, await toneOf(a, x.slot.start, plan.params), tmp); files.push({ name: nm, data: fs.readFileSync(f) }); listed.push({ name: nm, dur: x.dur, text: x.text });
     }
     const music = lib.find((a) => a.id === plan.musicId);
     if (music) { const ext = music.file.split(".").pop(); files.push({ name: `music.${ext}`, data: fs.readFileSync(mediaPath(music.file)) }); listed.push({ name: `music.${ext}` }); }

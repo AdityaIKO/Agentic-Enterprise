@@ -2,10 +2,11 @@
  *  the best version and asks for revisions when a problem can be fixed by re-editing. These are checklists, not opinions from a language model;
  *  the Linguist, Brand and Visual check experts are in board.ts. */
 import type { Settings } from "../types";
-import { platformById, caption, captionCheck, type LangId, type Platform } from "../agents/content";
+import { platformById, captionCheck, type LangId, type Platform } from "../agents/content";
+import { captionFor, slopIn } from "./copy";
 import { daysSinceUse } from "./assets";
-import { STYLE } from "./edit";
-import { overlaySvg, endCardSvg, cardSvg } from "./overlay";
+import { STYLE, framed } from "./edit";
+import { layout, slotWords } from "./overlay";
 import type { Check, ContentAsset, ContentDay, EditParams, EditPlan, Render, Review, Role, Version } from "./types";
 import type { Product } from "../types";
 
@@ -14,7 +15,9 @@ const c = (id: string, ok: boolean, level: Check["level"], note: string): Check 
 const score = (checks: Check[]) => Math.max(0, +(5 - checks.filter((x) => !x.ok && x.level === "fail").length * 2 - checks.filter((x) => !x.ok && x.level === "warn").length * 0.5).toFixed(1));
 const review = (role: Role, variant: "A" | "B", checks: Check[]): Review => ({ role, variant, checks, score: score(checks), pass: !checks.some((x) => !x.ok && x.level === "fail"), notes: checks.filter((x) => !x.ok).map((x) => x.note) });
 const inside = (p: Platform, b: { y: number; h: number }) => b.y >= p.safeTop - 2 && b.y + b.h <= p.h - p.safeBottom + 2;
-const texts = (r: Render) => r.plan.slots.flatMap((s) => s.text);
+const texts = (r: Render) => r.plan.slots.flatMap(slotWords);
+/** The caption of a day on one platform: the same opening line as the pictures. */
+export const dayCaption = (d: Pick<ContentDay, "angle" | "date"> & { params?: EditParams }, p: Product, l: LangId, pl: Platform) => captionFor(p, l, pl, { angle: d.angle, date: d.date, skip: d.params?.words });
 
 export function editorReview(rs: Render[], variant: "A" | "B", library: ContentAsset[]): Review {
   const out: Check[] = [];
@@ -22,11 +25,14 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     const p = platformById(r.platform), tag = p.name;
     if (r.error) { out.push(c(`${r.platform}:render`, false, "fail", `${tag}: render failed (${r.error.slice(0, 120)})`)); continue; }
     const m = r.measured; out.push(c(`${r.platform}:size`, !!m && m.w === p.w && m.h === p.h, "fail", `${tag}: size ${m?.w}x${m?.h}, should be ${p.w}x${p.h}`));
-    const boxes = r.plan.slots.flatMap((s) => (s.role === "end" ? endCardSvg(r.plan, s).boxes : s.role === "card" ? cardSvg(r.plan, s).boxes : s.text.length ? overlaySvg(r.plan, r.kind === "image" ? { ...s, role: "hook", text: [s.text[0]] } : s).boxes : []));
-    if (r.kind === "image") boxes.push(...overlaySvg(r.plan, { ...r.plan.slots[0], role: "body", text: r.plan.slots[0].text.slice(1) }).boxes);
-    out.push(c(`${r.platform}:safe`, boxes.every((b) => inside(p, b)), "fail", `${tag}: text reaches into the area covered by the app's buttons or bars`));
-    out.push(c(`${r.platform}:lines`, boxes.every((b) => b.lines <= (b.maxLines ?? STYLE.maxLines)), "fail", `${tag}: more than ${STYLE.maxLines} lines of text on footage, or ${STYLE.cardLines} on a text scene`));
-    out.push(c(`${r.platform}:words`, boxes.every((b) => b.words <= STYLE.maxWords), "warn", `${tag}: more than ${STYLE.maxWords} words on screen at once`));
+    const boxes = r.plan.slots.filter((s) => s.role !== "card").flatMap((s) => layout(r.plan, s).boxes);
+    out.push(c(`${r.platform}:safe`, boxes.every((b) => inside(p, b)) && boxes.every((b) => b.x >= 0 && b.x + b.w <= p.w), "fail", `${tag}: text reaches into the area covered by the app's buttons or bars`));
+    out.push(c(`${r.platform}:lines`, boxes.every((b) => b.lines <= b.maxLines), "fail", `${tag}: the words need more lines than the layout has room for`));
+    out.push(c(`${r.platform}:words`, boxes.every((b) => b.words <= STYLE.maxWords), "warn", `${tag}: more than ${STYLE.maxWords} words in one line of text`));
+    out.push(c(`${r.platform}:small`, boxes.every((b) => b.size >= STYLE.minText * Math.min(p.w, p.h) / 1080), "fail", `${tag}: some words are too small to read on a phone`));
+    out.push(c(`${r.platform}:contrast`, m?.contrast === undefined || m.contrast >= 3, "fail", `${tag}: the words are hard to read on this photo (contrast ${m?.contrast}, needs ${STYLE.minContrast})`));
+    out.push(c(`${r.platform}:sharp`, m?.enlarged === undefined || m.enlarged <= STYLE.maxEnlarge, "warn", `${tag}: a photo or clip had to be enlarged ${m?.enlarged} times and looks soft; a larger original fixes it`));
+    const machine = [...new Set(r.plan.slots.flatMap(slotWords).map(slopIn).filter(Boolean))]; out.push(c(`${r.platform}:plain`, !machine.length, "fail", `${tag}: advertising phrase or symbol "${machine[0]}"`));
     if (r.kind === "image") { out.push(c(`${r.platform}:photo`, !!r.plan.slots[0].assetId, "warn", `${tag}: no photo for this line yet, plain background used`)); continue; }
     const shots = r.plan.slots.filter((s) => s.role !== "end" && s.role !== "card"), maxShot = p.w > p.h ? STYLE.maxShotLandscape : STYLE.maxShotVertical;
     out.push(c(`${r.platform}:length`, !!m?.duration && m.duration >= (p.secMin ?? 0) - 0.2 && m.duration <= (p.secMax ?? 999) + 0.2, "fail", `${tag}: ${m?.duration?.toFixed(1)} s, the platform takes ${p.secMin}-${p.secMax} s`));
@@ -39,15 +45,14 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     if (!r.plan.musicId) out.push(c(`${r.platform}:loud`, false, "warn", `${tag}: silent, no music track in the library yet (send an MP3 or M4A to the bot)`));
     else out.push(c(`${r.platform}:loud`, m?.loudness === undefined || (m.loudness >= -16 && m.loudness <= -12), "warn", `${tag}: loudness ${m?.loudness} LUFS, target ${STYLE.lufs}`));
     out.push(c(`${r.platform}:black`, (m?.blackSec ?? 0) <= 0.4, "warn", `${tag}: ${m?.blackSec} s of black picture`));
-    const crop = shots.filter((s) => { const a = library.find((x) => x.id === s.assetId); return a?.w && a.h && p.h > p.w && a.w > a.h && !framed(r.plan, a); }).length;
-    out.push(c(`${r.platform}:crop`, crop === 0, "warn", `${tag}: ${crop} landscape clip(s) cropped to the middle for a vertical video; film vertical for reels`));
   }
+  // one photo on every platform is what makes a feed look automatic
+  const pics = rs.filter((r) => r.kind === "image" && r.plan.slots[0]?.assetId), photos = library.filter((a) => a.kind === "image" && !a.archived && a.rights && a.quality.level !== "bad").length;
+  if (pics.length > 1) out.push(c("pictures:varied", photos < pics.length || new Set(pics.map((r) => r.plan.slots[0].assetId)).size > 1, "warn", "All pictures of the day show the same photo"));
   return review("Editor", variant, out);
 }
 
-/** True when the renderer shows this footage whole on a blurred copy instead of cropping it (see render.ts). */
-export const framed = (plan: Pick<EditPlan, "w" | "h" | "params">, a: Pick<ContentAsset, "w" | "h">) =>
-  plan.params.frame === "framed" || (plan.params.frame !== "fill" && !!a.w && !!a.h && (a.w / a.h) / (plan.w / plan.h) > 1.4);
+export { framed };
 
 export function assetReview(rs: Render[], variant: "A" | "B", library: ContentAsset[], today: string): Review {
   const out: Check[] = [], ids = (r: Render) => r.plan.slots.map((s) => s.assetId).filter((x): x is string => !!x).concat(r.plan.musicId ? [r.plan.musicId] : []);
@@ -69,8 +74,8 @@ export function marketingReview(rs: Render[], variant: "A" | "B", day: ContentDa
   out.push(c("langs", lineLangs.every((l) => day.langs.includes(l)), "warn", `Captions do not cover all markets for this line (${lineLangs.join(", ")})`));
   for (const r of rs) {
     const p = platformById(r.platform), tag = p.name;
-    for (const l of day.langs) { const t = caption(product, l, p); out.push(c(`${r.platform}:${l}:caption`, p.maxCaption === 0 || (t.length <= p.maxCaption && (t.match(/#/g) ?? []).length <= p.maxHashtags), "fail", `${tag} (${l}): caption too long or too many hashtags`)); }
-    const cta = r.kind === "video" ? r.plan.slots.at(-1)?.role === "end" : p.maxCaption > 0 || texts(r).some((x) => /krakacoal\.com/.test(x));
+    for (const l of day.langs) { const t = dayCaption(day, product, l, p); out.push(c(`${r.platform}:${l}:caption`, p.maxCaption === 0 || (t.length <= p.maxCaption && (t.match(/#/g) ?? []).length <= p.maxHashtags), "fail", `${tag} (${l}): caption too long or too many hashtags`)); }
+    const cta = r.kind === "video" ? r.plan.slots.at(-1)?.role === "end" : p.maxCaption > 0 || !!r.plan.slots[0]?.cta;
     out.push(c(`${r.platform}:cta`, cta, "fail", `${tag}: no call to action`));
     out.push(c(`${r.platform}:hooktext`, !!r.plan.slots[0]?.text.length, "warn", `${tag}: opening has no words`));
     if (r.kind === "video" && r.measured?.duration) out.push(c(`${r.platform}:runtime`, r.measured.duration >= Math.min(day.seconds, p.secMax ?? 60) * 0.7, "warn", `${tag}: ${r.measured.duration.toFixed(0)} s, shorter than planned (${day.seconds} s): more footage would fill it`));
@@ -79,9 +84,10 @@ export function marketingReview(rs: Render[], variant: "A" | "B", day: ContentDa
 }
 
 export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentDay, product: Product, s: Pick<Settings, "verifiedClaims" | "maxDiscountPct" | "minMarkupPct" | "bagKg" | "largeOrderContainers40ft" | "idrPerUsd" | "priorityMarkets">): Review {
-  const out: Check[] = [], all = [...new Set(rs.flatMap(texts))], caps = rs.flatMap((r) => day.langs.map((l) => caption(product, l, platformById(r.platform)))).filter(Boolean);
+  const out: Check[] = [], all = [...new Set(rs.flatMap(texts))], caps = rs.flatMap((r) => day.langs.map((l) => dayCaption(day, product, l, platformById(r.platform)))).filter(Boolean);
   const claims = [...all, ...caps].map((t) => captionCheck(t, s as Settings)).filter((x) => !x.ok);
   out.push(c("claims", !claims.length, "fail", `Claims check: ${[...new Set(claims.flatMap((x) => x.flags))].join(", ")}`));
+  const pushy = caps.map(slopIn).filter(Boolean); out.push(c("plain", !pushy.length, "fail", `A caption uses an advertising phrase or symbol: "${pushy[0]}"`));
   const priced = [...all, ...caps].filter((t) => PRICE.test(t)); out.push(c("prices", !priced.length, "fail", `A price appears: "${priced[0]?.slice(0, 60)}"`));
   return review("Compliance", variant, out);
 }
@@ -101,9 +107,9 @@ export function fixesFor(v: Version, library: ContentAsset[], params: EditParams
   if (avoid.size > (params.avoid?.length ?? 0)) { revise.avoid = [...avoid]; what.push("swap footage the board flagged"); }
   if (has((x) => x.id.endsWith(":length") && /s, the platform/.test(x.note)) && v.renders.some((r) => (r.measured?.duration ?? 0) > (platformById(r.platform).secMax ?? 999))) { revise.maxSlots = 6; what.push("shorter cut"); }
   if (has((x) => x.id.endsWith(":hook"))) { revise.hookSkip = (params.hookSkip ?? 0) + 1; what.push("another opening shot"); }
-  if (has((x) => /:(lines|safe)$/.test(x.id) || (x.role === "Visual check" && x.id === "final") || (x.role === "Brand" && x.id.endsWith(":logospace"))) && (params.textScale ?? 1) > 0.8) { revise.textScale = Math.max(0.8, +((params.textScale ?? 1) * 0.9).toFixed(2)); what.push("smaller text"); }
-  if (has((x) => x.id.endsWith(":hold")) && (params.cardSec ?? STYLE.cardSec) < STYLE.maxCardSec) { revise.cards = true; revise.cardSec = Math.min(STYLE.maxCardSec, +((params.cardSec ?? STYLE.cardSec) + 0.4).toFixed(1)); what.push("text held longer"); }
-  if (has((x) => x.id.endsWith(":crop")) && params.frame !== "framed") { revise.frame = "framed"; what.push("landscape footage shown whole"); }
+  if (has((x) => /:(lines|safe)$/.test(x.id) || (x.role === "Visual check" && x.id === "final:text") || (x.role === "Brand" && x.id.endsWith(":logospace"))) && (params.textScale ?? 1) > 0.8) { revise.textScale = Math.max(0.8, +((params.textScale ?? 1) * 0.9).toFixed(2)); what.push("smaller text"); }
+  if (has((x) => x.id.endsWith(":hold")) && (params.cardSec ?? STYLE.cardSec) < STYLE.maxCardSec) { revise.cards = true; revise.cardSec = Math.min(STYLE.maxCardSec, +(Math.max(STYLE.cardSec, params.cardSec ?? STYLE.cardSec) + 0.4).toFixed(1)); what.push("text held longer"); }
+  if (has((x) => (x.role === "Visual check" && x.id === "final:photo") || x.id === "pictures:varied" || x.id.endsWith(":contrast"))) { revise.hookSkip = (params.hookSkip ?? 0) + 1; what.push("another photo"); }
   return { revise, what };
 }
 

@@ -12,7 +12,8 @@ import { rollOverDecision, realisedCost, chooseSupplier } from "../agents/decisi
 import { tierOf, runAuto, PolicyViolation } from "../agents/actionPolicy";
 import { assurance } from "../agents/assurance";
 import { reviewCaption, ruleChecks, terminologyCheck } from "../agents/linguist";
-import { caption, PLATFORMS, LANGS, type LangId } from "../agents/content";
+import { PLATFORMS, LANGS, type LangId } from "../agents/content";
+import { caption } from "../content/copy";
 import { seedStore } from "../seed";
 import { propose, audit } from "../store";
 
@@ -171,7 +172,7 @@ test("linguist: rule checks catch broken translations in every language", async 
   }
   const ja = caption(p, "ja", plat);
   const bad = [
-    ["numbers", ja.replace("1コンテナ", "10コンテナ"), "ja"], ["claims", ja + " 100%オーガニック", "ja"], ["script", "Lab verified charcoal for you", "ko"],
+    ["numbers", ja.replace("1.8–2%", "10.8–2%"), "ja"], ["claims", ja + " 100%オーガニック", "ja"], ["script", "Lab verified charcoal for you", "ko"],
     ["protected", caption(p, "de", plat).replace("krakacoal.com", "krakakohle.de"), "de"], ["terminology", "Beste Grillkohle günstig kaufen", "de"],
   ] as const;
   for (const [what, text, l] of bad) {
@@ -182,19 +183,19 @@ test("linguist: rule checks catch broken translations in every language", async 
 
 test("linguist: reviewer model feedback loop improves text, and a harmful 'fix' is rejected", async () => {
   const p = s.products[0], plat = PLATFORMS[0]; const de = caption(p, "de", plat);
-  const broken = de.replace("Brenndauer", "Brenndauer");                                 // unchanged text; the reviewer will still complain about tone
-  const low = JSON.stringify({ adequacy: 3, fluency: 3, backTranslation: "x", issues: [{ type: "tone", quote: "Angebot anfordern", suggestion: "Angebot einholen" }] });
+  const broken = de;                                 // unchanged text; the reviewer will still complain about tone
+  const low = JSON.stringify({ adequacy: 3, fluency: 3, backTranslation: "x", issues: [{ type: "tone", quote: "erhalten Sie ein Angebot", suggestion: "bekommen Sie ein Angebot" }] });
   const high = JSON.stringify({ adequacy: 5, fluency: 5, backTranslation: "x", issues: [] });
-  const revised = JSON.stringify({ text: de.replace("Angebot anfordern", "Angebot einholen") });
+  const revised = JSON.stringify({ text: de.replace("erhalten Sie ein Angebot", "bekommen Sie ein Angebot") });
   const seq = [low, revised, high];                                                      // review (low) -> revise -> review (high)
   let i = 0; const tr: Transport = async () => ({ text: seq[Math.min(i++, seq.length - 1)] });
   const r = await reviewCaption(broken, "de", enSrc("de"), plat, s.settings, { cfg: CFG, transport: tr });
-  assert.equal(r.rounds, 1); assert.ok(r.finalText.includes("Angebot einholen")); assert.equal(r.status, "pass"); assert.equal(r.score >= 4, true);
+  assert.equal(r.rounds, 1); assert.ok(r.finalText.includes("bekommen Sie ein Angebot")); assert.equal(r.status, "pass"); assert.equal(r.score >= 4, true);
   // the "revision" changes a number: must be rejected
-  const evil = JSON.stringify({ text: de.replace("1 vollen", "9 vollen") });
+  const evil = JSON.stringify({ text: de.replace("1.8–2%", "9.8–2%") });
   const seq2 = [low, evil, low, evil]; let j = 0; const tr2: Transport = async () => ({ text: seq2[Math.min(j++, seq2.length - 1)] });
   const r2 = await reviewCaption(de, "de", enSrc("de"), plat, s.settings, { cfg: CFG, transport: tr2 });
-  assert.ok(r2.finalText.includes("1 vollen")); assert.ok(r2.notes.some((n) => n.includes("rejected"))); assert.equal(r2.status, "needs_human");
+  assert.ok(r2.finalText.includes("1.8–2%")); assert.ok(r2.notes.some((n) => n.includes("rejected"))); assert.equal(r2.status, "needs_human");
 });
 
 import crypto from "node:crypto";

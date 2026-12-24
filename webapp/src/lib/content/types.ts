@@ -31,15 +31,22 @@ export interface ContentAsset {
 export type AngleId = "close-up" | "burn" | "process" | "packing" | "quality" | "question";
 export type DayStatus = "brief" | "editing" | "in-review" | "awaiting-owner" | "approved" | "changes" | "skipped" | "done" | "failed";
 
-export interface EditSlot { role: "hook" | "body" | "proof" | "card" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean }
+/** One shot. text: a big line and a small one. "card" exists only in days made before the panel layout (a text scene without footage). */
+export interface EditSlot {
+  role: "hook" | "body" | "proof" | "card" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean;
+  panel?: boolean;                                                                      // video: the words stand on a panel below the footage, instead of on it
+  layout?: "panel" | "paper" | "photo"; kicker?: string; facts?: [string, string][]; cta?: string;   // pictures: which layout, product name, numbers from the spec, reply line
+}
 export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams }
 export interface EditParams {
   pace: number; brightness: number; textScale: number; music: boolean; maxSlots?: number; hookSkip?: number; avoid?: string[];
   frame?: "auto" | "fill" | "framed";   // auto: footage of another shape (landscape in a vertical video) is shown whole on a blurred copy, not cropped thin
-  cards?: boolean;                      // the words of the middle shots get their own short text scene before the shot, instead of sitting on the footage
-  cardSec?: number;                     // how long a text scene stays on screen
+  cards?: boolean;                      // the words of the middle shots stand on a panel below the footage (default), instead of on the footage
+  cardSec?: number;                     // how long a shot with words stays on screen
+  words?: number;                       // the owner asked for other words: the next opening line for this idea
+  glow?: boolean;                       // false: leave pink embers as the camera saw them
 }
-export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean }
+export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean; contrast?: number; enlarged?: number }
 export interface Render {
   platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string;
   polished?: { at: string; by: string; original: string; notes: string[] };   // the owner replaced the agents' cut with a file polished in CapCut; original = the agents' file

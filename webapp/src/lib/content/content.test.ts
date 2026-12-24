@@ -6,12 +6,13 @@ import path from "node:path";
 import { seedStore } from "../seed";
 import { tierOf } from "../tiers";
 import { claimsCheck } from "../agents/marketing";
-import { PLATFORMS, platformById, caption, type PlatformId } from "../agents/content";
+import { LANGS, PLATFORMS, platformById, type PlatformId } from "../agents/content";
 import { LINES, lineProduct, lineProducts, lineOfProduct } from "./lines";
 import { quality, refusedType, kindOf, dhash, hamming, duplicateOf, usable, LIMITS } from "./assets";
-import { analyseTopics, makeBrief, angleTexts, ANGLES, contentSettings } from "./plan";
+import { analyseTopics, makeBrief, ANGLES, contentSettings } from "./plan";
 import { planEdit, applyFeedback, STYLE, videoSeconds } from "./edit";
-import { overlaySvg, endCardSvg } from "./overlay";
+import { layout } from "./overlay";
+import { dayTexts, caption, captionFor, hooksFor, facts, slopIn } from "./copy";
 import { editorReview, assetReview, complianceReview, marketingReview, supervise } from "./review";
 import { crc32, zip } from "./zip";
 import type { ContentAsset, ContentDay, Render, Version } from "./types";
@@ -27,7 +28,7 @@ test("content lines: six lines, specs as ranges from the stored grades, no price
   assert.equal(lineProduct("coconut", s.products).spec, "Ash 1.8-3%, burn 2-3 h");
   assert.equal(lineProduct("sawdust", s.products).spec, "Up to 30 cm");
   for (const p of ps) { assert.equal(p.listPriceUsdT, 0); assert.equal(p.supplierPriceUsdT, 0); }
-  assert.match(caption(lineProduct("halaban", s.products), "en", platformById("ig-feed")), /^Hardwood lump charcoal \(Halaban\) direct from Indonesia/);
+  assert.match(caption(lineProduct("halaban", s.products), "en", platformById("ig-feed")), /Hardwood lump charcoal \(Halaban\): burn time 5–8 h, 6,800–7,700 kcal per kg, piece size 5–10 cm\./);
   assert.ok(!/Grade/.test(caption(lineProduct("sawdust", s.products), "en", platformById("ig-feed"))));
   for (const p of s.products) assert.ok(lineOfProduct(p.id), `${p.id} has a line`);
 });
@@ -69,12 +70,20 @@ test("topic analysis: buying window, rotation, recent inquiries and missing foot
   const b = makeBrief(s, date, "x", { line: "coconut", angle: "burn" }); assert.deepEqual(b.langs, ["en", "ar", "tr"]); assert.deepEqual(b.needs.map((n) => [n.shot, n.min, n.have]), [["ember", 2, 2], ["product", 1, 2]]);
 });
 
-test("on-screen words come only from the verified-claim packs: no prices, claims check passes, for every angle and line", () => {
+test("on-screen words: a buyer's question or a number from the spec, answered next; no prices, no unverified claim, no advertising phrase, in every language", () => {
   const s = seedStore();
-  for (const l of LINES) for (const a of ANGLES) for (const lang of ["en", "ar", "tr", "id"] as const) {
-    const t = angleTexts(a.id, lineProduct(l.id, s.products), lang), all = [...t.hook, ...t.body.flat(), ...t.proof, ...t.end];
-    for (const x of all) { assert.ok(x.length > 1); assert.ok(!/(usd|\$|€|idr)\s?\d/i.test(x), x); assert.ok(claimsCheck(x, s.settings).ok, `${l.id} ${a.id} ${lang}: ${x}`); }
+  for (const l of LINES) for (const a of ANGLES) for (const { id: lang } of LANGS) for (const date of ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]) {
+    const p = lineProduct(l.id, s.products), t = dayTexts(a.id, p, lang, date), all = [t.hook, t.kicker, ...t.statements.flat(), ...t.facts.flat(), t.ask, t.reply];
+    for (const x of all) { assert.ok(x.length > 0); assert.ok(!/undefined|\{n\}/.test(x), x); assert.ok(!/(usd|\$|€|idr)\s?\d/i.test(x), x); assert.ok(claimsCheck(x, s.settings).ok, `${l.id} ${a.id} ${lang}: ${x}`); assert.equal(slopIn(x), null, x); }
+    assert.ok(t.statements.length >= 2, `${l.id} ${a.id}: enough to say after the opening`);
   }
+  const coco = lineProduct("coconut", s.products);
+  assert.deepEqual(facts(coco), { ash: "1.8–3", burn: "2–3", energy: undefined, size: undefined, length: undefined, ashMax: "3", burnMax: "3", lengthMax: undefined });
+  assert.deepEqual(hooksFor("burn", lineProduct("sawdust", s.products)), ["from"], "no burn time in the spec: the question is not asked");
+  const t = dayTexts("burn", coco, "en", "2026-12-24"); assert.equal(t.hook, "How long does it burn?"); assert.deepEqual(t.statements[0], ["2–3 h", "burn time"], "the first thing after the question is its answer");
+  assert.notEqual(dayTexts("burn", coco, "en", "2026-12-25").hook, t.hook, "another opening line the next day"); assert.notEqual(dayTexts("burn", coco, "en", "2026-12-24", 1).hook, t.hook, "and when the owner asks for other words");
+  assert.ok(captionFor(coco, "en", platformById("ig-feed"), { angle: "burn", date: "2026-12-24" }).startsWith("How long does it burn?"), "the caption opens like the picture");
+  for (const bad of ["Unlock premium quality charcoal!", "Fire 🔥 charcoal", "The ultimate charcoal"]) assert.ok(slopIn(bad), bad);
 });
 
 test("editor: lengths within each platform's limits, 2-second hook, end card, no clip twice in a row while others exist, text on few shots", () => {
@@ -83,9 +92,9 @@ test("editor: lengths within each platform's limits, 2-second hook, end card, no
     const e = planEdit(day, p, pl.id, v, s.contentAssets!), shots = e.slots.filter((x) => x.role !== "end");
     assert.ok(e.seconds >= (pl.secMin ?? 0) && e.seconds <= (pl.secMax ?? 99), `${pl.id} ${v}: ${e.seconds}`);
     assert.equal(e.slots[0].role, "hook"); assert.ok(e.slots[0].dur <= STYLE.hookSec); assert.ok(["e1", "b1"].includes(e.slots[0].assetId!), `${pl.id} ${v} opens on burning footage`);
-    assert.deepEqual([e.slots.at(-1)!.role, e.slots.at(-1)!.dur], ["end", STYLE.endSec]);
+    const end = e.slots.at(-1)!; assert.equal(end.role, "end"); assert.ok(end.dur >= STYLE.endSec && !!end.assetId, "ends on the product with the website"); assert.equal(end.text[1], "krakacoal.com");
     shots.forEach((x, i) => { if (i) assert.notEqual(x.assetId, shots[i - 1].assetId, `${pl.id} ${v} repeats ${x.assetId}`); });
-    assert.ok(shots.filter((x) => x.text.length).length <= Math.ceil(shots.length / 2) + 1, "most shots stay clean");
+    assert.ok(shots.slice(1).every((x) => !x.text.length || x.panel), "words after the opening stand beside the footage, not on it"); assert.ok(shots.every((x) => x.role !== ("card" as string)), "no text slides");
     assert.equal(e.musicId, "m1");
   }
   const a = planEdit(day, p, "ig-reel", "A", s.contentAssets!), b = planEdit(day, p, "ig-reel", "B", s.contentAssets!);
@@ -96,16 +105,31 @@ test("editor: lengths within each platform's limits, 2-second hook, end card, no
   const av = planEdit({ ...day, params: { ...day.params, avoid: ["e1"] } }, p, "ig-reel", "A", s.contentAssets!); assert.ok(av.slots.every((x) => x.assetId !== "e1"));
 });
 
-test("editor: text sits inside every platform's safe zone, at most two lines, for left-to-right and right-to-left languages", () => {
-  const s = store(), p = lineProduct("coconut", s.products);
-  for (const lang of ["en", "ar", "tr", "de"] as const) {
-    const day = { ...makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "close-up" }), screenLang: lang };
-    for (const pl of PLATFORMS) for (const sl of planEdit(day, p, pl.id, "A", s.contentAssets!).slots) {
-      const plan = planEdit(day, p, pl.id, "A", s.contentAssets!), boxes = sl.role === "end" ? endCardSvg(plan, sl).boxes : overlaySvg(plan, sl).boxes;
-      for (const b of boxes) { assert.ok(b.y >= pl.safeTop - 2 && b.y + b.h <= pl.h - pl.safeBottom + 2, `${lang} ${pl.id} ${sl.role}: ${b.y}+${b.h}`); assert.ok(b.lines <= 2); }
+test("layouts: every word inside the safe zone, readable size, no line overflow, clear of the brand mark, on every platform, in every language and layout", () => {
+  const s = store(), logo = { uri: "", ratio: 1, own: false };
+  for (const line of LINES) for (const { id: lang } of LANGS) for (const angle of ANGLES) {
+    const p = lineProduct(line.id, s.products), day = { ...makeBrief(s, "2027-01-12", "x", { line: line.id, angle: angle.id }), screenLang: lang };
+    for (const pl of PLATFORMS) { const plan = planEdit(day, p, pl.id, "A", s.contentAssets!);
+      for (const sl of plan.slots) for (const look of plan.kind === "image" ? (["panel", "paper", "photo"] as const) : [undefined]) {
+        const L = layout(plan, look ? { ...sl, layout: look } : sl, { logo }), at = `${line.id} ${lang} ${angle.id} ${pl.id} ${sl.role} ${look ?? ""}`;
+        for (const b of L.boxes) {
+          assert.ok(b.y >= pl.safeTop - 2 && b.y + b.h <= pl.h - pl.safeBottom + 2, `${at}: ${b.y}+${b.h}`); assert.ok(b.x >= 0 && b.x + b.w <= pl.w - (pl.safeRight ?? 0) + 2 && b.lines <= b.maxLines, `${at}: x ${b.x} w ${b.w} lines ${b.lines}/${b.maxLines}`);
+          assert.ok(b.size >= STYLE.minText * Math.min(pl.w, pl.h) / 1080, `${at}: size ${b.size}`);
+          const m = L.logo!; assert.ok(!(b.x < m.x + m.w && b.x + b.w > m.x && b.y < m.y + m.h && b.y + b.h > m.y), `${at}: words on the brand mark`);
+        }
+        assert.ok(L.photo.w > 0 && L.photo.x + L.photo.w <= pl.w && L.photo.y + L.photo.h <= pl.h && L.photo.h >= pl.h * 0.3, `${at}: photo ${JSON.stringify(L.photo)}`);
+        if (plan.kind === "video") assert.ok([L.photo.x, L.photo.y, L.photo.w, L.photo.h].every((n) => n % 2 === 0), `${at}: video areas are even`);
+      }
     }
   }
-  assert.match(overlaySvg(planEdit({ ...makeBrief(s, "2027-01-12", "x"), screenLang: "ar" }, p, "ig-reel", "A", s.contentAssets!), { role: "hook", start: 0, dur: 2, text: ["x"] }).svg, /direction="rtl"/);
+  const ar = planEdit({ ...makeBrief(s, "2027-01-12", "x"), screenLang: "ar" }, lineProduct("coconut", s.products), "ig-reel", "A", s.contentAssets!); assert.match(layout(ar, ar.slots[0]).front, /direction="rtl"/);
+});
+
+test("pictures of one day: another photo per platform, and another layout the next day", () => {
+  const s = store(), p = lineProduct("coconut", s.products), lib = ["p1", "p2", "p3", "p4"].map((id) => A(id, "product", "image", { w: 1500, h: 1600 })), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "close-up" });
+  const used = (["ig-feed", "wa-status", "fb-feed", "linkedin"] as const).map((x) => planEdit(day, p, x, "A", lib).slots[0]); assert.equal(new Set(used.map((x) => x.assetId)).size, 4);
+  const looks = new Set([0, 1, 2].map((d) => planEdit({ ...day, date: `2027-01-1${2 + d}` }, p, "ig-feed", "A", lib).slots[0].layout)); assert.equal(looks.size, 3);
+  assert.equal(planEdit({ ...day, date: "2027-01-12" }, p, "wa-status", "A", [A("low", "product", "image", { w: 600, h: 700 })]).slots[0].layout, "panel", "a small photo is not blown up to a full picture");
 });
 
 test("owner feedback becomes edit settings where possible (English and Indonesian); anything else is reported as not understood", () => {
@@ -122,6 +146,8 @@ test("review team: checklists catch real problems; the supervisor picks a passin
   const ed = editorReview(ok, "A", s.contentAssets!); assert.ok(ed.pass, ed.notes.join("; "));
   assert.ok(!editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { duration: 45 })], "A", s.contentAssets!).pass, "too long for a reel");
   assert.ok(!editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { w: 720, h: 1280 })], "A", s.contentAssets!).pass, "wrong size");
+  assert.ok(!editorReview([R("ig-feed", planEdit(day, p, "ig-feed", "A", s.contentAssets!), { contrast: 2.1 })], "A", s.contentAssets!).pass, "words that cannot be read on the photo"); assert.ok(editorReview([R("ig-feed", planEdit(day, p, "ig-feed", "A", s.contentAssets!), { enlarged: 2.4 })], "A", s.contentAssets!).notes.some((n) => /enlarged 2.4 times/.test(n)));
+  const pushy = planEdit(day, p, "ig-feed", "A", s.contentAssets!); pushy.slots[0].text = ["Unlock premium quality!"]; assert.ok(!editorReview([R("ig-feed", pushy)], "A", s.contentAssets!).pass, "advertising phrases do not pass");
   assert.ok(editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { loudness: -25 })], "A", s.contentAssets!).notes.some((n) => /LUFS/.test(n)), "too quiet is noted");
   const noRights = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, rights: false } : a)); assert.ok(!assetReview(ok, "A", noRights, day.date).pass, "rights not confirmed fails");
   const recent = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, used: [{ date: "2027-01-10", platform: "ig-reel" as PlatformId }] } : a)); assert.ok(assetReview(ok, "A", recent, day.date).notes.some((n) => /last 14 days/.test(n)));
@@ -199,7 +225,6 @@ test("the daily pass waits for footage before editing by itself", async () => {
 test("editor: pictures use a real photo of a similar shape before a frame from a clip", () => {
   const s = store(), p = lineProduct("coconut", s.products), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" });
   const lib = [A("vid", "ember", "video", { w: 1080, h: 1920 }), A("land", "product", "image", { w: 1920, h: 1080 }), A("port", "product", "image", { w: 1080, h: 1350 })];
-  assert.equal(planEdit(day, p, "linkedin", "A", lib).slots[0].assetId, "land", "landscape post: landscape photo");
-  assert.equal(planEdit(day, p, "ig-feed", "A", lib).slots[0].assetId, "port", "portrait post: portrait photo");
+  for (const pl of ["linkedin", "ig-feed", "fb-feed", "x-post"] as const) assert.notEqual(planEdit(day, p, pl, "A", lib).slots[0].assetId, "vid", pl);
   assert.equal(planEdit(day, p, "ig-feed", "A", [A("vid", "ember", "video")]).slots[0].assetId, "vid", "no photo: a frame from a clip");
 });

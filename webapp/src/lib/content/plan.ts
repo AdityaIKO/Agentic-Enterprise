@@ -1,8 +1,8 @@
 /** Daily topic analysis and the content brief, pure. Picks one product line and one angle for the day and says why.
  *  Inputs are only what the app records: earlier content days and how the owner decided on them, post numbers read back from Meta,
  *  recent inquiries, the asset library and the owner's settings (seasons are the owner's own dates, editable). Nothing is fetched from the internet and there are no trend guesses. */
-import type { Store, Product } from "../types";
-import { PLATFORMS, pack, headline, specLine, SITE, type LangId, type PlatformId } from "../agents/content";
+import type { Store } from "../types";
+import { PLATFORMS, type PlatformId } from "../agents/content";
 import { LINES, lineById, lineProduct, type LineId } from "./lines";
 import { usable } from "./assets";
 import { performance } from "./learn";
@@ -15,22 +15,9 @@ export const ANGLES: Angle[] = [
   { id: "process", name: "How it is made", needs: [{ shots: ["process"], min: 2 }, { shots: ["product"], min: 1 }], hook: ["process", "product"], body: ["process", "team"], proof: ["product", "lab"], trust: true, what: "Production steps from raw material to finished charcoal." },
   { id: "packing", name: "Packing and loading", needs: [{ shots: ["packing", "loading"], min: 2 }], hook: ["loading", "packing"], body: ["packing", "loading"], proof: ["loading", "packing"], trust: true, what: "Boxes, bags and container loading: proof you ship full containers." },
   { id: "quality", name: "Quality check", needs: [{ shots: ["lab"], min: 1 }, { shots: ["product"], min: 1 }], hook: ["lab", "product"], body: ["lab", "product"], proof: ["lab"], trust: true, what: "How each batch is checked before it ships." },
-  { id: "question", name: "Buyer question", needs: [{ shots: ["product", "packing", "ember", "loading"], min: 1 }], hook: ["product", "ember", "packing"], body: ["product", "packing", "loading"], proof: ["packing", "loading", "product"], trust: false, what: "Answers the first questions a buyer asks: origin, terms, minimum order." },
+  { id: "question", name: "Buyer question", needs: [{ shots: ["product", "packing", "ember", "loading"], min: 1 }], hook: ["product", "ember", "packing"], body: ["product", "packing", "loading"], proof: ["packing", "loading", "product"], trust: false, what: "Answers the first questions a buyer asks: minimum order, port, ash, burn time." },
 ];
 export const angleById = (id: string) => ANGLES.find((a) => a.id === id);
-
-/** On-screen text for each part of a video, in one language. Every string comes from the verified-claim language packs (no new claims). */
-export function angleTexts(angle: AngleId, p: Product, lang: LangId): { hook: string[]; body: string[][]; proof: string[]; end: string[] } {
-  const k = pack(lang), v = k.verified.split(" · "), end = [k.cta, `KrakaCoal · ${SITE}`];
-  switch (angle) {
-    case "close-up": return { hook: [headline(p, lang)], body: [[specLine(p, lang)], [k.chips[p.category]]], proof: [v[0]], end };
-    case "burn": return { hook: [k.chips[p.category]], body: [[specLine(p, lang)]], proof: [v[0]], end };
-    case "process": return { hook: [k.hook], body: [[headline(p, lang)]], proof: [v[0]], end };
-    case "packing": return { hook: [k.hook], body: [[k.shipping]], proof: [v[2] ?? v[0]], end };
-    case "quality": return { hook: [k.why], body: [[v[0]]], proof: [specLine(p, lang)], end };
-    case "question": return { hook: [k.hook], body: [[headline(p, lang)], [k.shipping]], proof: [v[2] ?? v[0]], end };
-  }
-}
 
 // ---------------------------------------------------------------- settings
 export const DEFAULT_PLATFORMS: PlatformId[] = ["ig-reel", "ig-story-video", "ig-feed", "tiktok", "yt-short", "fb-feed", "linkedin", "wa-status"];
@@ -51,7 +38,7 @@ export function contentSettings(s: Pick<Store, "settings">): ContentSettings {
   const d = defaultContentSettings(), c = s.settings.content;
   return c ? { ...d, ...c, postTimes: { ...d.postTimes, ...c.postTimes }, lineLangs: { ...d.lineLangs, ...c.lineLangs } } : d;
 }
-export const DEFAULT_PARAMS: EditParams = { pace: 1, brightness: 0, textScale: 1, music: true, frame: "auto", cards: true, cardSec: 1.9 };
+export const DEFAULT_PARAMS: EditParams = { pace: 1, brightness: 0, textScale: 1, music: true, frame: "auto", cards: true, cardSec: 2.6 };
 
 // ---------------------------------------------------------------- topic analysis
 const DAY = 86400000;

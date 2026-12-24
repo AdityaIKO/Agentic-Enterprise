@@ -234,21 +234,15 @@ test("a normal proposal still needs a human decision and a rejected one changes 
 });
 
 // ---- Content studio agent: sizes, safe zones, languages, verified claims, video limits
-import { PLATFORMS, LANGS, caption, creative, storyboard, platformById, specLine } from "./content";
+import { PLATFORMS, LANGS, platformById } from "./content";
+import { caption, slopIn } from "../content/copy";
 
-test("every platform gets a creative of exactly its size, with text inside the safe zone", () => {
-  const s = seedStore();
-  const exp: Record<string, [number, number]> = { "ig-feed": [1080, 1350], "ig-story": [1080, 1920], "ig-reel": [1080, 1920], "fb-feed": [1200, 630], "yt-thumb": [1280, 720], "yt-video": [1920, 1080], linkedin: [1200, 627], tiktok: [1080, 1920], "x-post": [1600, 900] };
+test("platform sizes: portrait where a phone shows it larger, wide only where the platform is wide", () => {
+  const exp: Record<string, [number, number]> = { "ig-feed": [1080, 1350], "ig-story": [1080, 1920], "ig-reel": [1080, 1920], "fb-feed": [1080, 1350], "yt-thumb": [1280, 720], "yt-video": [1920, 1080], linkedin: [1080, 1350], tiktok: [1080, 1920], "x-post": [1600, 900], "wa-status": [1080, 1920] };
   for (const [id, [w, h]] of Object.entries(exp)) { const pl = platformById(id as any); assert.equal(pl.w, w); assert.equal(pl.h, h); }
-  for (const prod of s.products) for (const lang of ["en", "ar", "ja"] as const) for (const pl of PLATFORMS) {
-    const c = creative(prod, lang, pl);
-    assert.ok(c.svg.includes(`width="${pl.w}" height="${pl.h}"`) && c.svg.includes(`viewBox="0 0 ${pl.w} ${pl.h}"`));
-    for (const b of c.boxes.filter((x) => ["headline", "cta", "site"].includes(x.role)))
-      assert.ok(b.y >= pl.safeTop - 2 && b.y + b.h <= pl.h - pl.safeBottom + 2 + 40, `${prod.id} ${lang} ${pl.id} ${b.role} y=${b.y} h=${b.h}`);
-  }
 });
 
-test("captions exist in all 8 languages, respect each platform's limits and use only verified claims", () => {
+test("captions exist in all 8 languages, respect each platform's limits, use only verified claims and no advertising phrases", () => {
   const s = seedStore();
   assert.equal(LANGS.length, 8);
   for (const prod of s.products) for (const l of LANGS) for (const pl of PLATFORMS) {
@@ -257,22 +251,11 @@ test("captions exist in all 8 languages, respect each platform's limits and use 
     assert.ok(t.length > 10 && t.length <= pl.maxCaption, `${prod.id} ${l.id} ${pl.id} len ${t.length}`);
     assert.ok((t.match(/#/g) ?? []).length <= pl.maxHashtags);
     assert.equal(claimsCheck(t, s.settings).ok, true, `${prod.id} ${l.id}: ${claimsCheck(t, s.settings).flags}`);
+    assert.equal(slopIn(t), null, `${prod.id} ${l.id} ${pl.id}: ${slopIn(t)}`);
   }
   assert.match(caption(s.products[1], "ar", platformById("ig-feed")), /[؀-ۿ]/);
   assert.match(caption(s.products[1], "ja", platformById("ig-feed")), /[぀-ヿ]/);
-  assert.match(specLine(s.products[1], "de"), /Asche/);
-});
-
-test("right-to-left languages are mirrored and videos respect each platform's duration limits", () => {
-  const s = seedStore(); const prod = s.products[1];
-  assert.ok(creative(prod, "ar", platformById("ig-feed")).svg.includes('direction="rtl"'));
-  assert.ok(!creative(prod, "en", platformById("ig-feed")).svg.includes('direction="rtl"'));
-  for (const pl of PLATFORMS.filter((x) => x.kind === "video")) for (const secs of [1, 15, 999]) {
-    const sb = storyboard(prod, "en", pl, secs); const total = sb.reduce((a, x) => a + x.dur, 0);
-    assert.ok(total >= pl.secMin! - 0.05 && total <= pl.secMax! + 0.05, `${pl.id} ${secs}: ${total}`);
-    assert.equal(sb[sb.length - 1].scene, "cta");
-  }
-  assert.deepEqual(storyboard(prod, "en", platformById("ig-feed")), []);
+  assert.match(caption(s.products[1], "de", platformById("ig-feed")), /Asche/);
 });
 
 test("follow-up agent: quiet quoted buyer gets a draft proposal; limits, snooze and injection flag hold; nothing is sent", async () => {

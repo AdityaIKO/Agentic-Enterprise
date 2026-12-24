@@ -1,102 +1,124 @@
-/** Renders an edit plan to a file and measures it. Server only. Text is drawn as transparent overlays (resvg, system fonts), video is cut and encoded
- *  with ffmpeg, pictures are cropped with sharp (content-aware crop, no generation). */
+/** Renders an edit plan to a file and measures it. Server only. The layout comes from overlay.ts as SVG and is drawn with the brand's own fonts (bundled, so
+ *  the result is the same on every computer); video is cut and encoded with ffmpeg, pictures are cropped with sharp. Nothing is generated or retouched. */
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 import { Resvg } from "@resvg/resvg-js";
 import { ffmpeg, frameAt, probe, mediaPath, dirs, ensureDirs, rel } from "./media";
-import { overlaySvg, endCardSvg, cardSvg, logoSpot, INK } from "./overlay";
-import { framed } from "./review";
+import { layout, type Area, type Brandmark, type Layer, type Look } from "./overlay";
+import { cube, pinkGlow, toneBuffer, whiteContrast, type Tone } from "./grade";
 import { STYLE } from "./edit";
 import type { ContentAsset, EditPlan, EditSlot, Measured, Render } from "./types";
 
-const png = (svg: string) => Buffer.from(new Resvg(svg, { font: { loadSystemFonts: true, defaultFontFamily: "Arial" }, fitTo: { mode: "original" } }).render().asPng());
+const FONTS = path.join(process.cwd(), "brand", "fonts"), fontFiles = ["KrakaDisplay.ttf", "KrakaText-500.ttf", "KrakaText-700.ttf", "KrakaArabic-600.ttf", "KrakaArabic-900.ttf"].map((f) => path.join(FONTS, f));
+/** SVG to PNG. System fonts are loaded only for Korean and Japanese, which are too large to bundle. */
+export const png = (svg: string) => Buffer.from(new Resvg(svg, { font: { fontFiles, loadSystemFonts: /[⺀-鿿가-힯]/.test(svg), defaultFontFamily: "Kraka Text" }, fitTo: { mode: "original" } }).render().asPng());
 
 const even = (n: number) => Math.round(n / 2) * 2;
 /** Measures a finished video: length, loudness (LUFS), seconds of black, size. */
 export async function measureVideo(file: string, plan: EditPlan): Promise<Measured> {
-  const pr = await probe(file), bytes = fs.statSync(file).size;
-  const loud = await ffmpeg(["-i", file, "-af", "ebur128", "-vn", "-f", "null", "-"]).catch(() => ""), lufs = [...loud.matchAll(/I:\s*(-?[\d.]+) LUFS/g)].pop();
-  const black = await ffmpeg(["-i", file, "-vf", "blackdetect=d=0.1:pix_th=0.08", "-an", "-f", "null", "-"]).catch(() => "");
-  const blackSec = [...black.matchAll(/black_duration:([\d.]+)/g)].reduce((s, m) => s + +m[1], 0);
-  return { duration: pr.duration, loudness: lufs ? +lufs[1] : undefined, blackSec: +blackSec.toFixed(2), bytes, w: pr.w ?? plan.w, h: pr.h ?? plan.h, hasAudio: pr.hasAudio };
+  const [pr, loud, black] = await Promise.all([probe(file), ffmpeg(["-i", file, "-af", "ebur128", "-vn", "-f", "null", "-"]).catch(() => ""), ffmpeg(["-i", file, "-vf", "scale=270:-2,blackdetect=d=0.1:pix_th=0.03", "-an", "-f", "null", "-"]).catch(() => "")]);
+  const lufs = [...loud.matchAll(/I:\s*(-?[\d.]+) LUFS/g)].pop(), blackSec = [...black.matchAll(/black_duration:([\d.]+)/g)].reduce((s, m) => s + +m[1], 0);
+  return { duration: pr.duration, loudness: lufs ? +lufs[1] : undefined, blackSec: +blackSec.toFixed(2), bytes: fs.statSync(file).size, w: pr.w ?? plan.w, h: pr.h ?? plan.h, hasAudio: pr.hasAudio };
 }
 
-/** Renders one plan into outDir. Returns the render with measurements, or an error (never throws). */
 /** The brand mark file: the one set in the studio settings, else the bundled logomark, else none. */
 export function logoFile(setting?: string): string | undefined {
   const own = setting ? mediaPath(setting) : undefined, bundled = path.join(process.cwd(), "public", "brand", "logomark.png");
   return own && fs.existsSync(own) ? own : fs.existsSync(bundled) ? bundled : undefined;
 }
+export async function brandOf(file: string | undefined): Promise<Brandmark | undefined> {
+  if (!file) return undefined; const img = sharp(file).trim().resize({ height: 240, withoutEnlargement: true }).png(), { data, info } = await img.toBuffer({ resolveWithObject: true });
+  return { uri: `data:image/png;base64,${data.toString("base64")}`, ratio: info.width / info.height, own: !file.endsWith(path.join("public", "brand", "logomark.png")) };
+}
 
+const GLOWS = ["product", "ember", "burn-test"];
+/** Whether this file shows embers that the camera recorded as pink. */
+async function toneFor(a: ContentAsset | undefined, frame: Buffer | undefined, params: EditPlan["params"]): Promise<Tone> {
+  const lift = params.brightness || 0; if (!a || !frame || params.glow === false || !GLOWS.includes(a.shot)) return { glow: false, lift };
+  const { data, info } = await sharp(frame, { failOn: "none" }).resize(240, 240, { fit: "inside" }).removeAlpha().raw().toBuffer({ resolveWithObject: true }); return { glow: pinkGlow(data, info.channels) > 0.03, lift };
+}
+export const toneOf = async (a: ContentAsset, at: number, params: EditPlan["params"]) => toneFor(a, await grab(a, at).catch(() => undefined), params);
+/** A photo or frame cut to an area, in natural colour. Returns how much it was enlarged. */
+async function fitPhoto(src: Buffer | string, area: Area, t: Tone, o: { whole?: boolean; ground?: string } = {}) {
+  const meta = await sharp(src, { failOn: "none" }).metadata(), turned = (meta.orientation ?? 1) >= 5, w = (turned ? meta.height : meta.width) ?? area.w, h = (turned ? meta.width : meta.height) ?? area.h, k = o.whole ? Math.min(area.w / w, area.h / h) : Math.max(area.w / w, area.h / h);
+  let img = sharp(src, { failOn: "none" }).rotate().resize(area.w, area.h, o.whole ? { fit: "contain", background: o.ground } : { fit: "cover", position: sharp.strategy.attention, kernel: "lanczos3" }).removeAlpha();
+  if (k > 1.05) img = img.sharpen({ sigma: 0.7, m1: 0.6, m2: 1.2 });
+  const { data, info } = await img.raw().toBuffer({ resolveWithObject: true }); return { crop: { x: Math.abs(info.cropOffsetLeft ?? 0) / Math.max(1, w * k), y: Math.abs(info.cropOffsetTop ?? 0) / Math.max(1, h * k) }, img: sharp(toneBuffer(data, info.channels, t), { raw: { width: info.width, height: info.height, channels: info.channels } }), enlarged: +k.toFixed(2) };
+}
+/** Makes the shade behind words on a photo as strong as this photo needs, and no stronger. */
+async function readable(plan: EditPlan, slot: EditSlot, look: Look, base: Buffer): Promise<{ layer: Layer; contrast?: number }> {
+  let layer = layout(plan, slot, look), contrast: number | undefined;
+  for (const scrim of [0.8, 0.95, 1.1, 1.3]) {
+    layer = layout(plan, slot, { ...look, scrim }); const on = layer.boxes.filter((b) => b.onPhoto && b.lines); if (!on.length) return { layer };
+    const shaded = await sharp(base).composite([{ input: png(layer.back) }]).removeAlpha().raw().toBuffer({ resolveWithObject: true }); contrast = 21;
+    for (const b of on) { const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y)), w = Math.min(plan.w - x, Math.ceil(b.w)), h = Math.min(plan.h - y, Math.ceil(b.h)); if (w < 4 || h < 4) continue;
+      const cut = await sharp(shaded.data, { raw: { width: shaded.info.width, height: shaded.info.height, channels: shaded.info.channels } }).extract({ left: x, top: y, width: w, height: h }).raw().toBuffer(); contrast = Math.min(contrast, whiteContrast(cut, shaded.info.channels)); }
+    if (contrast >= 4.5) break;
+  }
+  return { layer, contrast };
+}
+const grab = (a: ContentAsset, at: number) => (a.kind === "image" ? Promise.resolve(fs.readFileSync(mediaPath(a.file))) : frameAt(mediaPath(a.file), at, Math.min(1920, a.w ?? 1920)));
+
+/** One picture: photo, layout, words. */
+export async function renderImage(plan: EditPlan, slot: EditSlot, a: ContentAsset | undefined, look: Look): Promise<{ data: Buffer; contrast?: number; enlarged?: number }> {
+  const src = a ? await grab(a, slot.start) : undefined, first = layout(plan, slot, look), canvas = sharp({ create: { width: plan.w, height: plan.h, channels: 3, background: first.ground } });
+  if (!src) return { data: await canvas.composite([{ input: png(first.back) }, { input: png(first.front) }]).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer() };
+  const { img, enlarged } = await fitPhoto(src, first.photo, await toneFor(a, src, plan.params), { whole: plan.params.frame === "framed", ground: first.ground });
+  const base = await canvas.composite([{ input: await img.png({ compressionLevel: 1 }).toBuffer(), left: first.photo.x, top: first.photo.y }]).png({ compressionLevel: 1 }).toBuffer(), { layer, contrast } = await readable(plan, slot, look, base);
+  return { data: await sharp(base).composite([{ input: png(layer.back) }, { input: png(layer.front) }]).jpeg({ quality: 92, mozjpeg: true, chromaSubsampling: "4:4:4" }).toBuffer(), contrast, enlarged };
+}
+
+/** Renders one plan into outDir. Returns the render with measurements, or an error (never throws). */
 export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir: string, opts: { logo?: string } = {}): Promise<Render> {
   ensureDirs(); fs.mkdirSync(outDir, { recursive: true });
-  const name = `${plan.platform}-${plan.variant}`, byId = (id?: string) => assets.find((a) => a.id === id);
-  const tmp = fs.mkdtempSync(path.join(dirs.tmp, `${name}-`));
+  const name = `${plan.platform}-${plan.variant}`, byId = (id?: string) => assets.find((a) => a.id === id), tmp = fs.mkdtempSync(path.join(dirs.tmp, `${name}-`));
   try {
+    const look: Look = { logo: await brandOf(opts.logo) };
     if (plan.kind === "image") {
-      const s = plan.slots[0], a = byId(s.assetId), out = path.join(outDir, `${name}.jpg`);
-      let base: ReturnType<typeof sharp>;
-      if (!a) base = sharp({ create: { width: plan.w, height: plan.h, channels: 3, background: INK } });
-      else { const src = a.kind === "image" ? mediaPath(a.file) : await frameAt(mediaPath(a.file), s.start, 1920); base = sharp(src, { failOn: "none" }).rotate().resize(plan.w, plan.h, { fit: "cover", position: sharp.strategy.attention }); }
-      const lift = 1 + (plan.params.brightness || 0);
-      const ov = overlaySvg(plan, { ...s, role: "hook", text: [s.text[0]] }), ov2 = overlaySvg(plan, { ...s, role: "body", text: s.text.slice(1) });
-      const layers: { input: Buffer; left?: number; top?: number }[] = [{ input: png(ov.svg) }, { input: png(ov2.svg) }];
-      if (opts.logo) { const L = logoSpot(plan); layers.push({ input: await sharp(opts.logo).resize(L.size, L.size, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).ensureAlpha().png().toBuffer(), left: L.x, top: L.y }); }
-      await base.modulate({ brightness: lift, saturation: 1.05 }).composite(layers).jpeg({ quality: 92, mozjpeg: true }).toFile(out);
-      return { platform: plan.platform, file: rel(out), thumb: rel(out), kind: "image", plan, measured: { bytes: fs.statSync(out).size, w: plan.w, h: plan.h } };
+      const s = plan.slots[0], out = path.join(outDir, `${name}.jpg`), r = await renderImage(plan, s, byId(s.assetId), look); fs.writeFileSync(out, r.data);
+      return { platform: plan.platform, file: rel(out), thumb: rel(out), kind: "image", plan, measured: { bytes: r.data.length, w: plan.w, h: plan.h, contrast: r.contrast, enlarged: r.enlarged } };
     }
-    const W = even(plan.w), H = even(plan.h), fps = 30, args: string[] = [], filters: string[] = [], labels: string[] = [], aLabels: string[] = [];
-    let k = 0; const bright = (plan.params.brightness || 0).toFixed(3), useMusic = !!byId(plan.musicId);
-    plan.slots.forEach((s, i) => {
-      const a = byId(s.assetId), ovFile = path.join(tmp, `ov${i}.png`);
-      fs.writeFileSync(ovFile, png(s.role === "end" ? endCardSvg(plan, s).svg : s.role === "card" ? cardSvg(plan, s).svg : overlaySvg(plan, s).svg));
-      const d = s.dur.toFixed(3), frames = Math.max(1, Math.round(s.dur * fps));
-      if (s.role === "end" || s.role === "card" || !a) { args.push("-loop", "1", "-framerate", String(fps), "-t", d, "-i", ovFile); filters.push(`[${k}:v]scale=${W}:${H},setsar=1,format=yuv420p${s.role === "end" ? ",fade=t=in:st=0:d=0.3" : s.role === "card" ? ",fade=t=in:st=0:d=0.15" : ""}[v${i}]`); k++; }
-      else {
-        const grade = `eq=contrast=1.05:saturation=1.06:brightness=${bright}`;
-        // footage of another shape is shown whole (or a square of it) on a blurred, darkened copy of itself, instead of a thin crop blown up
-        const frameIt = framed(plan, a), fa = Math.max(W / H, Math.min(1, (a.w ?? W) / (a.h ?? H))), fgH = even(Math.min(H, W / fa)), fy = Math.round((H - fgH) / 2);
-        const box = `split[x${i}][y${i}];[x${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=30:3,eq=brightness=-0.3[bg${i}];[y${i}]crop='min(iw,ih*${fa.toFixed(4)})':'min(ih,iw/${fa.toFixed(4)})',scale=${W}:${fgH}:flags=lanczos,unsharp=5:5:0.8[fg${i}];[bg${i}][fg${i}]overlay=0:${fy}`;
-        if (frameIt && (s.still || a.kind === "image")) {
-          if (a.kind === "image") args.push("-i", mediaPath(a.file)); else args.push("-ss", s.start.toFixed(3), "-i", mediaPath(a.file), "-frames:v", "1");
-          filters.push(`[${k}:v]${box},zoompan=z='min(zoom+${(0.04 / frames).toFixed(5)},1.04)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${fps},trim=end_frame=${frames},setsar=1,format=yuv420p,${grade}[b${i}]`);
-        } else if (frameIt) {
-          args.push("-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(a.file));
-          filters.push(`[${k}:v]${box},setsar=1,fps=${fps},trim=duration=${d},setpts=PTS-STARTPTS,format=yuv420p,${grade}[b${i}]`);
-          if (!useMusic && a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a${i}]`); aLabels[i] = `[a${i}]`; }
-        } else if (s.still || a.kind === "image") {
-          if (a.kind === "image") args.push("-i", mediaPath(a.file)); else args.push("-ss", s.start.toFixed(3), "-i", mediaPath(a.file), "-frames:v", "1");
-          filters.push(`[${k}:v]scale=${Math.round(W * 1.06)}:${Math.round(H * 1.06)}:force_original_aspect_ratio=increase:flags=lanczos,crop=${Math.round(W * 1.06)}:${Math.round(H * 1.06)},zoompan=z='min(zoom+${(0.05 / frames).toFixed(5)},1.05)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${fps},trim=end_frame=${frames},setsar=1,format=yuv420p,eq=contrast=1.03:saturation=1.05:brightness=${bright}[b${i}]`);
-        } else {
-          args.push("-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(a.file));
-          filters.push(`[${k}:v]scale=${W}:${H}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H},setsar=1,fps=${fps},trim=duration=${d},setpts=PTS-STARTPTS,format=yuv420p,eq=contrast=1.04:saturation=1.06:brightness=${bright}[b${i}]`);
-          if (!useMusic && a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo[a${i}]`); aLabels[i] = `[a${i}]`; }
-        }
-        k++;
-        args.push("-loop", "1", "-framerate", String(fps), "-t", d, "-i", ovFile);
-        filters.push(`[${k}:v]format=rgba,fade=t=in:st=0.12:d=0.25:alpha=1[o${i}]`, `[b${i}][o${i}]overlay=0:0:shortest=1,trim=duration=${d},setpts=PTS-STARTPTS${i === 0 ? ",fade=t=in:st=0:d=0.25" : ""}[v${i}]`);
-        k++;
+    const W = even(plan.w), H = even(plan.h), fps = 30, args: string[] = [], filters: string[] = [], useMusic = !!byId(plan.musicId), n = plan.slots.length, contrasts: number[] = [], big: number[] = [];
+    // stills, colour tables and layouts first, all at once; ffmpeg then only cuts and stacks
+    const shots = await Promise.all(plan.slots.map(async (s, i) => {
+      const a = byId(s.assetId), l0 = layout(plan, s, look), area = { x: l0.photo.x, y: l0.photo.y, w: even(l0.photo.w), h: even(l0.photo.h) }, still = !a || a.kind === "image" || !!s.still, whole = plan.params.frame === "framed";
+      const frame = a ? await grab(a, Math.min(s.start + 0.2, Math.max(0, (a.duration ?? 1) - 0.1))).catch(() => undefined) : undefined, t = await toneFor(a, frame, plan.params), back = path.join(tmp, `b${i}.png`), front = path.join(tmp, `f${i}.png`), photo = path.join(tmp, `p${i}.jpg`), lut = path.join(tmp, `t${i}.cube`);
+      let layer = l0, crop = { x: 0.5, y: 0.5 };
+      if (frame) {
+        const fit = await fitPhoto(frame, still ? { ...area, w: area.w * 2, h: area.h * 2 } : area, t, { whole, ground: l0.ground }); crop = fit.crop; big.push(still ? fit.enlarged / 2 : fit.enlarged * ((a!.kind === "video" ? Math.min(1920, a!.w ?? 1920) : 1) / (a!.kind === "video" ? a!.w ?? 1920 : 1)));
+        if (still) await fit.img.jpeg({ quality: 93, chromaSubsampling: "4:4:4" }).toFile(photo);
+        if (l0.boxes.some((b) => b.onPhoto)) { const one = still ? await sharp(photo).resize(area.w, area.h).png().toBuffer() : await fit.img.png().toBuffer(), r = await readable(plan, s, look, await sharp({ create: { width: W, height: H, channels: 3, background: l0.ground } }).composite([{ input: one, left: area.x, top: area.y }]).png().toBuffer()); layer = r.layer; if (r.contrast) contrasts.push(r.contrast); }
       }
-      labels.push(`[v${i}]`);
+      const same = i > 0 && plan.slots[i - 1].text.join("|") === s.text.join("|") && !!plan.slots[i - 1].panel === !!s.panel, fades = !!s.panel && s.role !== "hook" && !same && !!s.text.length;
+      if (fades) { fs.writeFileSync(back, png(layer.back)); fs.writeFileSync(front, png(layer.front)); } else fs.writeFileSync(back, await sharp(png(layer.back)).composite([{ input: png(layer.front) }]).png().toBuffer());
+      if (a && !still && (t.glow || t.lift)) fs.writeFileSync(lut, cube(t));
+      return { a: frame ? a : undefined, area, still, whole, back, front, photo, lut: fs.existsSync(lut) ? lut : undefined, fades, crop, ground: l0.ground.replace("#", "0x") };
+    }));
+    let k = 0; const aLabels: string[] = [];
+    plan.slots.forEach((s, i) => {
+      const x = shots[i], d = s.dur.toFixed(3), frames = Math.max(1, Math.round(s.dur * fps)), { area } = x, pad = area.w === W && area.h === H ? "" : `,pad=${W}:${H}:${area.x}:${area.y}:color=${x.ground}`, end = `setsar=1,format=yuv420p[c${i}]`;
+      if (!x.a) { args.push("-f", "lavfi", "-t", d, "-i", `color=c=${x.ground}:s=${W}x${H}:r=${fps}`); filters.push(`[${k}:v]${end}`); }
+      else if (x.still) {                                                                // a photo moves very slowly towards the viewer: 3% over the whole shot
+        args.push("-i", x.photo); filters.push(`[${k}:v]zoompan=z='1+0.03*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${area.w}x${area.h}:fps=${fps},trim=end_frame=${frames},setpts=PTS-STARTPTS${pad},${end}`);
+      } else {
+        args.push("-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(x.a.file));
+        const fit = x.whole ? `scale=${area.w}:${area.h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${area.w}:${area.h}:(ow-iw)/2:(oh-ih)/2:color=${x.ground}` : `scale=${area.w}:${area.h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${area.w}:${area.h}:'min(iw-ow,iw*${x.crop.x.toFixed(4)})':'min(ih-oh,ih*${x.crop.y.toFixed(4)})'`;
+        filters.push(`[${k}:v]${fit}${x.lut ? `,format=gbrp,lut3d=file='${x.lut.replace(/\\/g, "/").replace(/:/g, "\\:")}'` : ""},fps=${fps},tpad=stop_mode=clone:stop_duration=1,trim=duration=${d},setpts=PTS-STARTPTS${pad},${end}`);
+        if (!useMusic && x.a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
+      }
+      k++; args.push("-loop", "1", "-framerate", String(fps), "-t", d, "-i", x.back); filters.push(`[c${i}][${k}:v]overlay=0:0:shortest=1${x.fades ? `[m${i}]` : `,trim=duration=${d},setpts=PTS-STARTPTS[v${i}]`}`); k++;
+      if (x.fades) { args.push("-loop", "1", "-framerate", String(fps), "-t", d, "-i", x.front); filters.push(`[${k}:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1[t${i}]`, `[m${i}][t${i}]overlay=0:0:shortest=1,trim=duration=${d},setpts=PTS-STARTPTS[v${i}]`); k++; }
       if (!useMusic && !aLabels[i]) { filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
     });
-    const total = plan.slots.reduce((s, x) => s + x.dur, 0).toFixed(3);
-    if (opts.logo) {
-      const L = logoSpot(plan); let t = 0; const off: string[] = [];
-      for (const s of plan.slots) { if (s.role === "card" || s.role === "end") off.push(`between(t,${t.toFixed(3)},${(t + s.dur).toFixed(3)})`); t += s.dur; }
-      args.push("-loop", "1", "-i", opts.logo);
-      filters.push(`${labels.join("")}concat=n=${labels.length}:v=1:a=0[vcat]`, `[${k}:v]format=rgba,scale=${L.size}:${L.size}:force_original_aspect_ratio=decrease,pad=${L.size}:${L.size}:(ow-iw)/2:(oh-ih)/2:color=black@0,colorchannelmixer=aa=0.85[logo]`,
-        `[vcat][logo]overlay=${L.x}:${L.y}:shortest=1${off.length ? `:enable='not(${off.join("+")})'` : ""}[vout]`);
-      k++;
-    } else filters.push(`${labels.join("")}concat=n=${labels.length}:v=1:a=0[vout]`);
-    const music = byId(plan.musicId);
+    const total = plan.slots.reduce((s, x) => s + x.dur, 0).toFixed(3), music = byId(plan.musicId);
+    filters.push(`${plan.slots.map((_, i) => `[v${i}]`).join("")}concat=n=${n}:v=1:a=0[vout]`);
     if (music) { args.push("-i", mediaPath(music.file)); filters.push(`[${k}:a]atrim=0:${total},asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, +total - 1.2).toFixed(2)}:d=1.2,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`); k++; }
-    else filters.push(`${aLabels.join("")}concat=n=${aLabels.length}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`);
+    else filters.push(`${aLabels.join("")}concat=n=${n}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`);
     const out = path.join(outDir, `${name}.mp4`);
-    await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-maxrate", W > H ? "12M" : "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", total, "-y", out]);
-    const thumb = path.join(outDir, `${name}.jpg`); fs.writeFileSync(thumb, await frameAt(out, Math.min(1.0, +total / 3), 540));
-    return { platform: plan.platform, file: rel(out), thumb: rel(thumb), kind: "video", plan, measured: await measureVideo(out, plan) };
+    await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-maxrate", W > H ? "12M" : "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", total, "-y", out]);
+    const thumb = path.join(outDir, `${name}.jpg`); fs.writeFileSync(thumb, await frameAt(out, 0.5, 540));
+    return { platform: plan.platform, file: rel(out), thumb: rel(thumb), kind: "video", plan, measured: { ...(await measureVideo(out, plan)), contrast: contrasts.length ? Math.min(...contrasts) : undefined, enlarged: big.length ? +Math.max(...big).toFixed(2) : undefined } };
   } catch (e) { return { platform: plan.platform, file: "", kind: plan.kind, plan, error: (e as Error).message.slice(0, 400) }; }
   finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }

@@ -1,22 +1,24 @@
 import Link from "next/link";
 import { load } from "@/lib/store";
-import { ContentStudio } from "@/components/ContentStudio";
+import { MakePicture } from "@/components/MakePicture";
 import { ContentDayView } from "@/components/ContentDayView";
 import { ContentLibrary } from "@/components/ContentLibrary";
 import { ContentSchedule } from "@/components/ContentSchedule";
-import { lineProducts, lineProduct } from "@/lib/content/lines";
+import { lineProduct } from "@/lib/content/lines";
 import { contentSettings } from "@/lib/content/plan";
 import { dayFor, localDate, jobRunning } from "@/lib/content/day";
 import { pickSummary } from "@/lib/content/footage";
-import { caption, platformById, LANGS } from "@/lib/agents/content";
+import { platformById, LANGS } from "@/lib/agents/content";
+import { dayCaption } from "@/lib/content/review";
+import { candidates } from "@/lib/content/pick";
 
 export const dynamic = "force-dynamic";
-const TABS = [["today", "Today's content"], ["library", "Library"], ["schedule", "Schedule"], ["quick", "Quick creatives"]] as const;
+const TABS = [["today", "Today's content"], ["library", "Library"], ["schedule", "Schedule"], ["quick", "Make a picture"]] as const;
 
 export default async function Content({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const tab = (await searchParams).tab ?? "today", s = load(), day = dayFor(s, localDate()) ?? null, cfg = contentSettings(s);
   const captions: Record<string, { lang: string; text: string }[]> = {};
-  if (day) for (const p of day.platforms) captions[p.platform] = day.langs.map((l) => ({ lang: LANGS.find((x) => x.id === l)?.name ?? l, text: caption(lineProduct(day.line, s.products), l, platformById(p.platform)) })).filter((c) => c.text);
+  if (day) for (const p of day.platforms) captions[p.platform] = day.langs.map((l) => ({ lang: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(day, lineProduct(day.line, s.products), l, platformById(p.platform)) })).filter((c) => c.text);
   return (
     <div>
       <h2>Content studio</h2>
@@ -25,7 +27,7 @@ export default async function Content({ searchParams }: { searchParams: Promise<
       {tab === "today" && <ContentDayView day={day} captions={captions} job={!!jobRunning()} footage={day?.footage ? pickSummary(s, day) : undefined} />}
       {tab === "library" && <ContentLibrary assets={s.contentAssets ?? []} picks={day?.footage} dayStatus={day?.status} />}
       {tab === "schedule" && <ContentSchedule settings={{ ...cfg, telegram: undefined }} tokenSet={!!(process.env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_CONTENT_BOT_TOKEN)} paired={!!cfg.telegram?.chatId} pairCode={cfg.telegram?.pairCode} />}
-      {tab === "quick" && <ContentStudio products={lineProducts(s.products)} verified={s.settings.verifiedClaims} />}
+      {tab === "quick" && <MakePicture photos={candidates(s.contentAssets ?? [], { line: "any" }).filter((a) => a.kind === "image").map(({ id, file, thumb, line, original }) => ({ id, file, thumb, line, original }))} />}
     </div>
   );
 }

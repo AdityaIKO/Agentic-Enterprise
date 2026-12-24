@@ -46,7 +46,7 @@ export function performance(days: ContentDay[], date: string, key: { line?: Line
 
 // ---------------------------------------------------------------- taste
 /** The parts of an edit that are taste and carry over; per-day fixes (shots to avoid, a different opening) do not. */
-export const TASTE_KEYS = ["pace", "brightness", "textScale", "music", "frame", "cards", "cardSec"] as const;
+export const TASTE_KEYS = ["pace", "brightness", "textScale", "music", "frame", "cards", "cardSec", "glow"] as const;
 type TasteKey = (typeof TASTE_KEYS)[number];
 
 /** Records what a change request changed, so the next days start from it. */
@@ -61,7 +61,7 @@ export function learnTaste(style: StyleMemory | undefined, before: EditParams, a
 export function tasteText(style: StyleMemory | undefined): string[] {
   const p = style?.params ?? {}, out: string[] = [];
   if (p.frame === "fill") out.push("footage fills the screen (cropped)"); if (p.frame === "framed") out.push("footage shown whole on a blurred background");
-  if (p.cards === false) out.push("text on the footage, no text scenes"); if (p.cards && p.cardSec) out.push(`text scenes of ${p.cardSec} s`);
+  if (p.cards === false) out.push("words on the footage, no panel"); if (p.cards && p.cardSec) out.push(`words held for ${p.cardSec} s`);
   if (p.textScale && p.textScale !== 1) out.push(`text ${p.textScale > 1 ? "bigger" : "smaller"} (x${p.textScale})`);
   if (p.pace && p.pace !== 1) out.push(`${p.pace > 1 ? "faster" : "slower"} cuts (x${p.pace})`);
   if (p.brightness) out.push(p.brightness > 0 ? "brighter footage" : "darker footage");
