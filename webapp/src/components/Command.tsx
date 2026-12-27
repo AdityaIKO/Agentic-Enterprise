@@ -22,7 +22,7 @@ function Tally({ r }: { r: TeamRow }) {
   return <span className="tally"><b>{r.done}/{r.total}</b>{r.total <= 12 ? <span aria-hidden>{Array.from({ length: r.total }, (_, i) => <i key={i} className={i < r.done ? "full" : i < r.done + r.part ? "half" : ""} />)}</span> : <span className="track" aria-hidden><i style={{ width: `${(r.done / r.total) * 100}%` }} /></span>}<small>{r.unit}</small></span>;
 }
 function Bubble({ m }: { m: ChatLine }) {
-  return <div className={`say ${m.who}`}><p>{m.text}</p>{m.did?.map((d) => <p key={d} className="did"><Icon name="check" size={16} />{d}</p>)}{!!m.links?.length && <div className="chips">{m.links.map((l) => <Link key={l.href} className="chip" href={l.href}>{l.label}</Link>)}</div>}<time dateTime={m.t} suppressHydrationWarning>{hm(m.t)}{m.by === "rules" ? ", by fixed rules" : ""}</time></div>;
+  return <div className={`say ${m.who}`}><p>{m.text}</p>{m.did?.map((d) => <p key={d} className={`did${/^(Not|Could not) /.test(d) ? " no" : ""}`}><Icon name={/^(Not|Could not) /.test(d) ? "close" : "check"} size={16} />{d}</p>)}{!!m.links?.length && <div className="chips">{m.links.map((l) => <Link key={l.href} className="chip" href={l.href}>{l.label}</Link>)}</div>}<time dateTime={m.t} suppressHydrationWarning>{hm(m.t)}{m.by === "rules" ? ", by fixed rules" : ""}</time></div>;
 }
 
 export function Command({ start, ask }: { start: CommandState; ask?: string }) {
