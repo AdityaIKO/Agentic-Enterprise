@@ -21,22 +21,25 @@ export const angleById = (id: string) => ANGLES.find((a) => a.id === id);
 
 // ---------------------------------------------------------------- settings
 export const DEFAULT_PLATFORMS: PlatformId[] = ["ig-reel", "ig-story-video", "ig-feed", "tiktok", "yt-short", "fb-feed", "linkedin", "wa-status"];
+// the owner's own buying windows (approximate; edit them): importers order ahead by production, rest, packing and the weeks at sea, so a window ends well before the feast
+const SEASONS: ContentSettings["seasons"] = [
+  { name: "Shisha stock-up before Ramadan 2027", lines: ["coconut"], from: "2026-12-07", to: "2027-01-17" },
+  { name: "European BBQ season orders 2027", lines: ["halaban", "tamarind", "mixed", "sawdust"], from: "2027-01-04", to: "2027-05-31" },
+];
+/** The dates these seasons had before; settings that still hold them unchanged get the new ones. */
+const WERE = ["2026-12-07|2027-03-07", "2027-02-01|2027-06-30"];
 export function defaultContentSettings(): ContentSettings {
   return {
     on: true, briefTime: "06:30", editTime: "07:00", seconds: 15, screenLang: "en", platforms: DEFAULT_PLATFORMS,
     // starting points in Jakarta time: midday in the Gulf and morning in Europe, while you are awake to post. Adjust them from your own results.
     postTimes: { "wa-status": "12:00", linkedin: "14:00", "ig-feed": "16:00", "ig-reel": "16:00", "fb-feed": "16:30", "yt-short": "17:00", tiktok: "19:00", "yt-thumb": "17:00", "yt-video": "17:00", "ig-story": "16:00", "fb-story": "16:30", "x-post": "15:00", "ig-story-video": "11:00", "fb-story-video": "11:30" },
     lineLangs: { coconut: ["en", "ar", "tr"], "coconut-bbq": ["en", "tr", "ar"], sawdust: ["en", "ko"], halaban: ["en", "de"], tamarind: ["en", "de", "nl"], mixed: ["en", "nl"] },
-    // the owner's own buying windows (approximate; edit them): importers order ahead of these periods
-    seasons: [
-      { name: "Shisha stock-up before Ramadan 2027", lines: ["coconut"], from: "2026-12-07", to: "2027-03-07" },
-      { name: "European BBQ season orders 2027", lines: ["halaban", "tamarind", "mixed", "sawdust"], from: "2027-02-01", to: "2027-06-30" },
-    ],
+    seasons: SEASONS,
   };
 }
 export function contentSettings(s: Pick<Store, "settings">): ContentSettings {
   const d = defaultContentSettings(), c = s.settings.content;
-  return c ? { ...d, ...c, postTimes: { ...d.postTimes, ...c.postTimes }, lineLangs: { ...d.lineLangs, ...c.lineLangs } } : d;
+  return c ? { ...d, ...c, postTimes: { ...d.postTimes, ...c.postTimes }, lineLangs: { ...d.lineLangs, ...c.lineLangs }, ...(c.seasons ? { seasons: c.seasons.map((x) => { const i = WERE.indexOf(`${x.from}|${x.to}`); return i >= 0 && x.name === SEASONS[i].name ? { ...x, from: SEASONS[i].from, to: SEASONS[i].to } : x; }) } : {}) } : d;
 }
 export const DEFAULT_PARAMS: EditParams = { pace: 1, brightness: 0, textScale: 1, music: true, frame: "auto", cards: true, cardSec: 2.6 };
 
