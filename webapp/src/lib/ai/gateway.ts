@@ -7,6 +7,7 @@
 
 import crypto from "node:crypto";
 import { planCall, planOn, planPaused, PLAN_MODELS, PLAN_URL } from "./plan";
+import { jobOf, jobStart } from "../command/jobs";
 
 export type AiRole = "reader" | "writer" | "reviewer" | "thinker";
 export const AI_ROLES: AiRole[] = ["reader", "writer", "reviewer", "thinker"];
@@ -66,6 +67,8 @@ export function routingTable(cfg: AiConfig | null = aiConfig()) {
 
 const LOG: AiCall[] = [];
 export const aiLog = () => LOG;
+/** How an endpoint that runs on the owner's plan is marked. */
+export const PLAN_ENDPOINT = PLAN_URL;
 export const resetAiLog = () => { LOG.length = 0; };
 const approxTokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -89,7 +92,7 @@ export const httpTransport: Transport = async (cfg, model, system, user) => {
 };
 
 /** The owner's plan: the model is an alias, the call runs without tools, the cost is part of the plan. */
-const planTransport = (role: AiRole, schema?: object): Transport => async (cfg, model, system, user) => { const r = await planCall({ role, model, system, user, schema, timeoutMs: cfg.timeoutMs }); return { text: r.json !== undefined ? JSON.stringify(r.json) : r.text, tokensIn: r.tokensIn, tokensOut: r.tokensOut }; };
+const planTransport = (role: AiRole, schema?: object, owner?: boolean): Transport => async (cfg, model, system, user) => { const r = await planCall({ role, owner, model, system, user, schema, timeoutMs: cfg.timeoutMs }); return { text: r.json !== undefined ? JSON.stringify(r.json) : r.text, tokensIn: r.tokensIn, tokensOut: r.tokensOut }; };
 
 /** The same question within a few minutes gets the same answer without a second call. A data conflict re-runs a whole transaction, the model call
  *  inside it included, and the owner taps "Suggest a reply" twice: neither should use the plan again. */
@@ -108,8 +111,12 @@ const gp = globalThis as unknown as { __aiPausedUntil?: string };
 export const setModelPause = (until?: string | null) => { gp.__aiPausedUntil = until ?? undefined; };
 export const modelPausedUntil = (now = Date.now()) => (gp.__aiPausedUntil && Date.parse(gp.__aiPausedUntil) > now ? gp.__aiPausedUntil : null);
 /** Ask the model for JSON of type T. Returns the fallback (rule-based) result whenever the model is off, fails, times out or returns something invalid.
- *  role picks the model: reader (extraction), writer (drafts, the default), reviewer, thinker. */
-export async function aiJson<T>(task: string, o: { system: string; user: string; validate: Validator<T>; fallback: T; role?: AiRole | "main" | "review"; cfg?: AiConfig | null; transport?: Transport }): Promise<{ value: T; usedModel: boolean; error?: string }> {
+ *  role picks the model: reader (extraction), writer (drafts, the default), reviewer, thinker.
+ *  owner: the owner typed this and waits; it may use the part of the plan that is kept for him, and it is never answered from memory. */
+export async function aiJson<T>(task: string, o: { system: string; user: string; validate: Validator<T>; fallback: T; role?: AiRole | "main" | "review"; cfg?: AiConfig | null; transport?: Transport; owner?: boolean }): Promise<{ value: T; usedModel: boolean; error?: string }> {
+  const done = jobStart(jobOf(task)); try { return await aiJsonNow(task, o); } finally { done(); }
+}
+async function aiJsonNow<T>(task: string, o: Parameters<typeof aiJson<T>>[1]): Promise<{ value: T; usedModel: boolean; error?: string }> {
   const cfg = o.cfg === undefined ? aiConfig() : o.cfg;
   const t0 = Date.now();
   if (!cfg) return { value: o.fallback, usedModel: false };
@@ -118,9 +125,9 @@ export async function aiJson<T>(task: string, o: { system: string; user: string;
   let ep = endpointFor(cfg, role);
   if (!o.transport && ep.baseUrl === PLAN_URL && cfg.backup && planPaused()) ep = endpointFor(cfg.backup, role);          // the plan's limit is reached: the backup endpoint answers until it resets
   const model = ep.model, call: AiConfig = { ...cfg, baseUrl: ep.baseUrl, apiKey: ep.apiKey };
-  const transport = o.transport ?? (ep.baseUrl === PLAN_URL ? planTransport(role, o.validate.json) : httpTransport);
+  const transport = o.transport ?? (ep.baseUrl === PLAN_URL ? planTransport(role, o.validate.json, o.owner) : httpTransport);
   const system = !o.transport && ep.baseUrl !== PLAN_URL && o.validate.json ? `${o.system}\nThe JSON must match this schema: ${JSON.stringify(o.validate.json)}` : o.system;
-  const key = o.transport ? "" : memoKey(task, ep.baseUrl, model, o.system, o.user), hit = key ? memo.get(key) : undefined;
+  const key = o.transport || o.owner ? "" : memoKey(task, ep.baseUrl, model, o.system, o.user), hit = key ? memo.get(key) : undefined;
   if (hit && Date.now() - hit.at < CACHE_MS) return { value: structuredClone(hit.value) as T, usedModel: true };
   let lastErr = "";
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -175,13 +182,13 @@ export const arr = <T>(v: Validator<T>, max = 50): Validator<T[]> => carry<T[]>(
 export async function aiResearch<T>(task: string, o: { system: string; user: string; validate: Validator<T>; model?: string; timeoutMs?: number }): Promise<{ value: T | null; error?: string }> {
   if (!planOn()) return { value: null, error: "web research needs AI_PROVIDER=plan" };
   if (modelPausedUntil()) return { value: null, error: "model paused by the owner" };
-  const t0 = Date.now(); let error: string, model = o.model ?? process.env.AI_PLAN_MODEL_RESEARCHER ?? PLAN_MODELS.researcher.model;
+  const t0 = Date.now(), done = jobStart(jobOf(task)); let error: string, model = o.model ?? process.env.AI_PLAN_MODEL_RESEARCHER ?? PLAN_MODELS.researcher.model;
   try {
     const r = await planCall({ role: "researcher", model, system: o.system, user: o.user, schema: o.validate.json, search: true, timeoutMs: o.timeoutMs ?? 300000 }); model = r.model || model;
     const v = o.validate(r.json ?? parseJson(r.text));
     if (v.ok) { LOG.push({ t: new Date().toISOString(), task, role: "reader", model, ok: true, usedFallback: false, ms: Date.now() - t0, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: 0 }); return { value: v.value }; }
     error = v.error;
-  } catch (e) { error = e instanceof Error ? e.message : String(e); }
+  } catch (e) { error = e instanceof Error ? e.message : String(e); } finally { done(); }
   LOG.push({ t: new Date().toISOString(), task, role: "reader", model, ok: false, usedFallback: true, ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, costUsd: 0, error });
   return { value: null, error };
 }

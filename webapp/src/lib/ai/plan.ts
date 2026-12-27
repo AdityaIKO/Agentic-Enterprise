@@ -7,7 +7,9 @@
  *     (no bot tokens, passwords or contact key), and prompts go through stdin, not the command line.
  *   - No tools. A text call can only answer. Only the buyer researcher may search the web, and nothing may read or write files or run commands.
  *   - Limits: a daily cap on calls and on searches, two calls at a time, and when the plan's usage limit is reached every call stops until it
- *     resets (the caller then uses its rules). Counters live next to the data file, so a restart does not reset them. */
+ *     resets (the caller then uses its rules). Counters live next to the data file, so a restart does not reset them.
+ *   - The last part of the plan's 5-hour limit is kept for the owner (AI_PLAN_KEEP_PCT, 10): the agents stop there, a question typed by the owner still runs.
+ *     How full the 5-hour and the weekly limit are comes from the app itself, with every answer. Other work on the same plan counts there too. */
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,23 +20,25 @@ export type Effort = "low" | "medium" | "high";
 /** Default model per role: aliases, so a newer model of the same family is used as soon as the app knows it. Override with AI_MODEL_<ROLE>. */
 export const PLAN_MODELS: Record<string, { model: string; effort: Effort }> = {
   reader: { model: "haiku", effort: "low" }, writer: { model: "sonnet", effort: "medium" }, reviewer: { model: "opus", effort: "low" }, thinker: { model: "opus", effort: "medium" },
-  vision: { model: "sonnet", effort: "low" }, researcher: { model: "sonnet", effort: "low" },
+  vision: { model: "sonnet", effort: "low" }, researcher: { model: "sonnet", effort: "low" }, chat: { model: "sonnet", effort: "low" },
 };
 export const planOn = (env: Record<string, string | undefined> = process.env) => (env.AI_PROVIDER ?? "").trim().toLowerCase() === "plan";
 
-export interface PlanRequest { role: string; model?: string; effort?: Effort; system: string; user: string; schema?: object; search?: boolean; images?: { data: Buffer; mime: string }[]; timeoutMs?: number }
+export interface PlanRequest { role: string; model?: string; effort?: Effort; system: string; user: string; schema?: object; search?: boolean; images?: { data: Buffer; mime: string }[]; timeoutMs?: number; owner?: boolean /* the owner waits for this answer */ }
 export interface PlanAnswer { text: string; json?: unknown; tokensIn: number; tokensOut: number; listUsd: number; model: string; searches: number }
 /** kind "limit": the plan's usage limit or KCMAS's own cap; "setup": not installed, not signed in, too old; "failed": anything else. */
 export class PlanError extends Error { constructor(message: string, public kind: "limit" | "setup" | "failed") { super(message); } }
 
 // ---------------------------------------------------------------- counters and pauses, kept next to the data file
-export interface PlanUsage { date: string; calls: number; searches: number; failed: number; listUsd: number; byRole: Record<string, number>; pausedUntil?: string; pauseReason?: string; lastOk?: string; lastError?: string }
+export interface PlanUsage { date: string; calls: number; searches: number; failed: number; listUsd: number; byRole: Record<string, number>; pausedUntil?: string; pauseReason?: string; lastOk?: string; lastError?: string; limits?: PlanLimits }
+/** How much of the plan is used: share 0..1 of the 5-hour and of the weekly limit, when each starts again, and when the app said so. */
+export interface PlanWindow { used: number; resetsAt: string } export interface PlanLimits { at: string; fiveHour?: PlanWindow; week?: PlanWindow }
 const usageFile = () => path.join(path.dirname(process.env.DATA_FILE || path.join(process.cwd(), "data", "store.json")), "plan-usage.json");
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 export function planUsage(): PlanUsage {
   let u: PlanUsage | null = null; try { u = JSON.parse(fs.readFileSync(usageFile(), "utf8")) as PlanUsage; } catch { /* first call */ }
   const fresh: PlanUsage = { date: today(), calls: 0, searches: 0, failed: 0, listUsd: 0, byRole: {} };
-  return u?.date === fresh.date ? u : { ...fresh, pausedUntil: u?.pausedUntil, pauseReason: u?.pauseReason, lastOk: u?.lastOk, lastError: u?.lastError };
+  return u?.date === fresh.date ? u : { ...fresh, pausedUntil: u?.pausedUntil, pauseReason: u?.pauseReason, lastOk: u?.lastOk, lastError: u?.lastError, limits: u?.limits };
 }
 function saveUsage(change: (u: PlanUsage) => void) {
   const u = planUsage(); change(u);
@@ -45,6 +49,18 @@ export const planCaps = () => ({ calls: cap("AI_PLAN_DAILY_CALLS", 200), searche
 export const planPaused = (now = Date.now()) => { const u = planUsage(); return u.pausedUntil && Date.parse(u.pausedUntil) > now ? { until: u.pausedUntil, why: u.pauseReason ?? "" } : null; };
 /** The owner lifts a pause (after signing in, or when the limit was raised). */
 export const clearPlanPause = () => saveUsage((u) => { u.pausedUntil = undefined; u.pauseReason = undefined; });
+/** The part of the 5-hour limit that stays for the owner, 0..1. */
+export const planKeep = () => Math.min(90, cap("AI_PLAN_KEEP_PCT", 10)) / 100;
+/** The limits as they are now: a window that has started again since the last answer counts as empty, one never seen is missing. */
+export function planLimits(now = Date.now(), u = planUsage()): PlanLimits | null {
+  if (!u.limits) return null; const w = (x?: PlanWindow) => (x && Date.parse(x.resetsAt) <= now ? { used: 0, resetsAt: "" } : x); return { at: u.limits.at, fiveHour: w(u.limits.fiveHour), week: w(u.limits.week) };
+}
+/** Reads the app's own report of the limits. An unknown or half-filled report changes nothing. */
+export function readLimits(x: unknown, now = Date.now()): PlanLimits | null {
+  const i = (x as { rate_limit_info?: { unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number }> } })?.rate_limit_info?.unifiedWindows; if (!i) return null;
+  const w = (k: string): PlanWindow | undefined => { const v = i[k]; return typeof v?.utilization === "number" && typeof v.resetsAt === "number" ? { used: Math.max(0, Math.min(1, v.utilization)), resetsAt: new Date(v.resetsAt * 1000).toISOString() } : undefined; };
+  const fiveHour = w("five_hour"), week = w("seven_day"); return fiveHour || week ? { at: new Date(now).toISOString(), fiveHour, week } : null;
+}
 const pause = (ms: number, why: string) => saveUsage((u) => { u.pausedUntil = new Date(Date.now() + ms).toISOString(); u.pauseReason = why.slice(0, 200); });
 
 const LIMIT = /hit your .{0,40}limit|usage limit|limit reached|out of (?:extra )?usage|rate.?limit/i;
@@ -74,7 +90,8 @@ export function planArgs(q: PlanRequest): string[] {
   const d = PLAN_MODELS[q.role] ?? PLAN_MODELS.writer, stream = !!q.images?.length;
   return ["-p", "--model", q.model || d.model, "--effort", q.effort ?? d.effort, "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--permission-prompts", "none",
     "--tools", q.search ? "WebSearch" : "", ...(q.search ? ["--allowedTools", "WebSearch"] : []), "--system-prompt", q.system,
-    ...(stream ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]), ...(q.schema ? ["--json-schema", JSON.stringify(q.schema)] : [])];
+    ...(stream ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose",   // line by line: the lines before the answer say how full the plan's limits are
+    ...(q.schema ? ["--json-schema", JSON.stringify(q.schema)] : [])];
 }
 
 const g = globalThis as unknown as { __planQueue?: { running: number; waiting: (() => void)[] } };
@@ -106,6 +123,7 @@ export async function planCall(q: PlanRequest): Promise<PlanAnswer> {
     const p = planPaused(); if (p) throw new PlanError(`the plan is paused until ${p.until.slice(0, 16).replace("T", " ")} UTC (${p.why})`, "limit");
     const u = planUsage(), c = planCaps();
     if (u.calls >= c.calls) throw new PlanError(`today's cap of ${c.calls} calls is used (AI_PLAN_DAILY_CALLS)`, "limit");
+    const w = planLimits()?.fiveHour; if (!q.owner && w && w.used >= 1 - planKeep()) throw new PlanError(`${Math.round(w.used * 100)}% of the 5-hour limit is used; the rest is kept for you until ${w.resetsAt.slice(11, 16)} UTC (AI_PLAN_KEEP_PCT)`, "limit");
     if (q.search && u.searches >= c.searches) throw new PlanError(`today's cap of ${c.searches} web researches is used (AI_PLAN_DAILY_SEARCHES)`, "limit");
   };
   check();
@@ -116,6 +134,7 @@ export async function planCall(q: PlanRequest): Promise<PlanAnswer> {
     let r: Awaited<ReturnType<typeof run>>; try { r = await run(q); } catch (e) { return fail(e instanceof PlanError ? e : new PlanError((e as Error).message, "failed")); }
     let j: Result | null = null;
     for (const line of [r.out, ...r.out.trim().split("\n").reverse()]) { try { const x = JSON.parse(line) as Result; if (x && typeof x === "object" && (x.type === "result" || x.result !== undefined)) { j = x; break; } } catch { /* not the result line */ } }
+    for (const line of r.out.split("\n").reverse()) if (line.includes('"rate_limit_event"')) { try { const l = readLimits(JSON.parse(line)); if (l) { saveUsage((u) => { u.limits = l; }); break; } } catch { /* a cut-off line */ } }
     const said = (j?.is_error ? j.result : !j ? `${r.err || r.out}` : "")?.trim().slice(0, 300) ?? "";
     if (!j || j.is_error) {
       if (LIMIT.test(said)) { pause(resetIn(said), said); return fail(new PlanError(said, "limit")); }
