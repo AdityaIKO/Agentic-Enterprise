@@ -61,7 +61,7 @@ async function main() {
   for (const [k, v] of [["META_TOKEN", token], ["META_APP_SECRET", app], ["META_PAGE_ID", page.id], ["PUBLIC_BASE_URL", base]] as const) t = put(t, k, v);
   const tmp = `${FILE}.new`; fs.writeFileSync(tmp, t, { mode: 0o600 }); fs.renameSync(tmp, FILE);
   for (const n of note) console.log(`note   ${n}`); for (const f of fix) console.log(`FIX    ${f}`);
-  console.log(fix.length ? "\nSaved in webapp/.env, but posting will not work fully yet. Fix the points above and run this again." : "\nSaved in webapp/.env. Start KCMAS again, then open Content, Schedule, and tick \"posts by itself\" next to each place you want.");
+  console.log(fix.length ? "\nSaved in webapp/.env, but posting will not work fully yet. Fix the points above and run this again." : "\nSaved in webapp/.env. Start KCMAS again (npm run autostart -- restart, or in its Terminal window), then open Content, Schedule, and tick \"posts by itself\" next to each place you want.");
   if (fix.length) process.exitCode = 1;
 }
 main().catch((e) => { console.error(`FIX    ${e instanceof Stop ? e.message : plain(e)}\n       Nothing was changed.`); process.exitCode = 1; }).finally(() => process.stdin.isTTY || process.stdin.destroy());

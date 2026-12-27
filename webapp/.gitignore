@@ -1,6 +1,10 @@
 node_modules
 .next
 .next-guard
+.next-live-a
+.next-live-b
+.next-cmd
+tsconfig.live.json
 data/backups/
 data/release-guard.json
 data/store.json

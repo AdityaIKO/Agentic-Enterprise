@@ -25,8 +25,16 @@ with your people. The agents read your data, compute, draft, and file *proposals
 * **Nothing important happens with one click**: marking money as received asks again, and starting over needs a typed word and saves a copy in `data/backups/` first.
 * Light and dark: the button at the top right. Tables sort when you press a column name, and turn into cards on a phone.
 
+## The first page (`/`, `src/lib/command/`)
+Everything at a glance, live (the page asks `/api/command` every four seconds while it is open and in view):
+* **Strip.** Free memory of this computer, whether a video is being made, how much of your plan's 5-hour and weekly limit is used and when it starts again, and whether Facebook and Instagram are posted by hand or by KCMAS. The plan's numbers come from its own app with every answer, so work you do elsewhere on the same plan counts too. What is not known is shown as not known.
+* **Orchestrator.** Type a question or a task in your own language. It answers from the recorded data and can start work that commits nothing: look for buyers, draft follow-ups, make or change today's posts, run the checks, file a buyer's message, pause. It **cannot** approve, reject, send, pay or change a price (`WORK` in `chat.ts` is the whole list). Amounts of money are never sent to the model: it writes a mark, and KCMAS puts the figure in. Without a model, or at the plan's limit, fixed rules answer, and the answer says so.
+* **Pause / Go on.** Stops everything that starts by itself: routines, searches, edits, posts. Messages from buyers are still recorded, and the health checks go on. What was due meanwhile runs when you press Go on.
+* **Office.** The 14 agents with what each one does now: working (a model call or an edit runs), waits for you, paused or idle. Press a name for its job and its page. The drawing stops while the page is hidden.
+* **Today.** One row per team: done against planned, what is in work, and what is missing. Below it are your decisions.
+
 ## Office page (`/office`)
-A 3D picture (three.js, runs in the browser, no paid service) of the 13 agents and the owner in one open-plan office: desk clusters per division, a meeting table, a coffee bar with stools, a lounge, a mission board and the owner's glass room with the approval desk.
+A 3D picture (three.js, runs in the browser, no paid service) of the 14 agents and the owner in one open-plan office: desk clusters per division, a meeting table, a coffee bar with stools, a lounge, a mission board and the owner's glass room with the approval desk.
 * **It is an animation of recorded data, not agents thinking in real time.** Scenes are built from the event log, the proposals and the audit log, and they now appear as the app records them (live feed, below). Nothing from outside the app shows up unless it reaches the app, for example through the WhatsApp webhook. No real language model was tested behind it.
 * **It cannot approve, reject or send.** The page reads the store and can pass a request to an agent (Ask, below); every commitment still becomes a proposal that waits for the owner on Today.
 * What recorded events look like: `inquiry.received` makes the Intake agents turn to each other and talk; `quote.proposed` makes the Quote agent carry a document to the owner's desk; `proposal.decided` shows the decision that was made on Today; freight and supplier events show a bubble or a visit between desks. Notices from the event log appear as speech bubbles. Every pending proposal is a sheet on the owner's tray.
@@ -156,11 +164,27 @@ One or two suppliers per product, each able to fill a container. You buy at the 
 cd webapp
 npm install
 npm run dev          # http://localhost:3000   (or: npm run build && npm start)
+npm run autostart    # on a Mac: runs by itself from now on, see below
 npm test             # agent unit tests (network calls are mocked)
 ```
 `npm run doctor` checks this machine: the model, the prices, the bots, the login, the backup, and says what to fix. `npm run doctor -- clear-demo` removes the example orders and leads.
 
 Data lives in `data/store.json` (created from demo seed data on first run). If that file is ever damaged it is set aside as `store.unreadable-<time>.json` and the newest good backup takes its place. Edit products, suppliers and settings in the app, or reset from the Today page.
+
+## Starting by itself on a Mac (`scripts/autostart.mjs`)
+```
+npm run autostart              # turn it on; asks whether the page should also open when you log in
+npm run autostart -- status    # is it running, does the web address work
+npm run autostart -- restart   # after a change in webapp/.env
+npm run update                 # newest version: fetch, build, switch over
+npm run autostart -- off       # turn it off
+```
+* macOS starts KCMAS when you log in, without a Terminal window, and starts it again within seconds after a crash. It runs the built version, which needs far less memory than `npm run dev`.
+* **Updates are safe.** The new version is built in a second folder while the old one runs. When the build fails nothing changes; when the new version does not start, the old one comes back by itself.
+* On the charger the Mac stays awake while KCMAS runs, so posts go out on time (`KCMAS_AWAKE=off` turns that off). On battery, and with the lid closed, it sleeps as usual and catches up when it wakes.
+* The web address needs the Cloudflare tunnel, which has its own automatic start; the command checks both.
+* The folder may not be in Desktop, Documents or Downloads: macOS does not let programs that start by themselves read those. The log is `~/Library/Logs/KCMAS.log`.
+* While it is on, `npm run dev` stops with a hint, because two copies would answer the same bots and write the same data.
 
 ## Signing in (`/login`, `src/lib/auth/`)
 KCMAS has its own login page, with "Forgot password?" and "Sign out". It takes the **admin accounts of the website**, so there is one e-mail and password for both.
@@ -187,7 +211,7 @@ KCMAS can use the subscription you already pay for. It calls the plan's own comm
 
 What KCMAS does with it, and what it does not:
 * Five jobs, each on a fitting model: a fast one reads messages, a middle one writes and researches, the strongest one thinks a conversation through and reviews drafts. Change one with `AI_PLAN_MODEL_READER`, `_WRITER`, `_REVIEWER`, `_THINKER`, `_RESEARCHER`, `_VISION`.
-* Daily caps protect your limit for your own work: 200 calls and 6 web searches (`AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`). When the plan's limit is reached, KCMAS pauses the model until the reset and works on its rules meanwhile.
+* Daily caps protect your limit for your own work: 200 calls and 6 web searches (`AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`). The last 10% of the 5-hour limit is kept for you (`AI_PLAN_KEEP_PCT`): the agents stop there, and what you type to the Orchestrator still gets an answer. When the plan's limit is reached, KCMAS pauses the model until the reset and works on its rules meanwhile.
 * The calls run in an empty folder without tools (only the buyer research may search the web), and see none of KCMAS's keys or tokens. API keys on the machine are left out of the call, so nothing is billed to them.
 * It is meant for your own use of your own plan. If other people or customers use KCMAS, connect an API endpoint instead (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`); with both set, that endpoint is the backup while the plan is paused.
 
@@ -307,7 +331,7 @@ Watches the system, not the business, every 10 minutes: 7.1 health (scheduler, b
 
 ## Environment variables (`.env.example`)
 * `APP_PASSWORD`: switches the login on and is its emergency password. With `SITE_URL` and `SITE_FIREBASE_API_KEY` the website's admin accounts sign in (see "Signing in"). `AUTH_SECRET` (optional): signs the sessions instead of `APP_PASSWORD`, so you can run without an emergency password.
-* `AI_PROVIDER=plan`: your own subscription does every model job and the web research (see above). `AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`, `AI_PLAN_PARALLEL`, `AI_PLAN_MODEL_<ROLE>`, `AI_PLAN_COMMAND` (path of the app) are optional.
+* `AI_PROVIDER=plan`: your own subscription does every model job and the web research (see above). `AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`, `AI_PLAN_KEEP_PCT`, `AI_PLAN_PARALLEL`, `AI_PLAN_MODEL_<ROLE>`, `AI_PLAN_COMMAND` (path of the app) are optional.
 * `BRAVE_SEARCH_API_KEY`: the older way to find buyers without the plan (search results only, no research; LinkedIn pages are never scraped).
 * `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (key only if the provider needs one), optional `AI_REVIEW_MODEL`: any OpenAI-compatible endpoint, including a free local model (Ollama). Lets a language model read free-form RFQs, review translations and polish drafts. Without them everything runs on rules and templates. The model never decides prices, numbers or claims; guards in code check it on the way in and out.
 * `AI_PRICE_IN_PER_M`, `AI_PRICE_OUT_PER_M`: optional price per million tokens, only to estimate cost on the Assurance page.

@@ -1,6 +1,9 @@
+// the version that npm run autostart builds and runs: no server bundle, its own tsconfig, and no second type check (the tests did that)
+const LIVE = process.env.KCMAS_LIVE === "1";
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: "standalone", poweredByHeader: false, devIndicators: false,   // its badge would cover "Sign out" in the menu; errors still show
+  output: LIVE ? undefined : "standalone", poweredByHeader: false, devIndicators: false,   // its badge would cover "Sign out" in the menu; errors still show
+  ...(LIVE ? { typescript: { ignoreBuildErrors: true, tsconfigPath: "tsconfig.live.json" } } : {}),
   distDir: process.env.NEXT_DIST_DIR || ".next",   // npm run guard builds into .next-guard, so a running dev server is not disturbed
   // native tools used by the content studio: keep them out of the bundle so their binaries are found at run time
   serverExternalPackages: ["ffmpeg-static", "@resvg/resvg-js", "sharp"],

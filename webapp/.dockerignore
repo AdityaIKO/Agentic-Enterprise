@@ -2,3 +2,5 @@ node_modules
 .next
 data
 .env*
+.next-*
+tsconfig.live.json

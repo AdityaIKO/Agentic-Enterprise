@@ -31,6 +31,8 @@ async function main() {
   head("Machine"); const v = Number(process.versions.node.split(".")[0]); if (v >= 20) ok(`Node ${process.versions.node}`); else fail(`Node ${process.versions.node} is too old: install Node 22 from nodejs.org`);
   if (fs.existsSync(ENV)) ok(".env found"); else fail("no webapp/.env: copy .env.example to .env and fill it in");
 
+  if (process.platform === "darwin") { if (fs.existsSync(path.join(process.env.HOME ?? "", "Library/LaunchAgents/com.krakacoal.kcmas.plist"))) ok("starts by itself when you log in (npm run autostart -- status)"); else note("does not start by itself: npm run autostart turns that on"); }
+
   head("Model (your plan)");
   if (!planOn()) { if (has("AI_BASE_URL") && has("AI_MODEL")) ok(`another provider is set (${process.env.AI_MODEL}); finding buyers needs AI_PROVIDER=plan or a search key`); else fail("no model: put AI_PROVIDER=plan in webapp/.env. Until then everything runs on rules, without translation, drafting or finding buyers"); }
   else {
