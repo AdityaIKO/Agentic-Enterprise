@@ -132,6 +132,7 @@ export interface Settings {
   content?: import("./content/types").ContentSettings;                  // content studio schedule, platforms, languages, seasons (see lib/content/plan.ts)
   leadsBot?: import("./telegram-core").BotSlot;                         // the Leads Telegram bot: paired chat, one-time pairing code, polling offset
   aiPausedUntil?: string;
+  paused?: { at: string; by: string };                                    // the owner pressed Pause on the first page: nothing new starts by itself until he presses Go on
   waGreet?: import("./leads/greet").GreetSettings;                        // the automatic first WhatsApp reply: on/off and the wording approved per language
   openers?: import("./leads/openers").Opener[];                          // the owner's own pre-filled ad and form openers (Settings)                                               // the model is paused (owner-approved Division 7 repair); calls fall back to rules
   opsBot?: import("./ops/bot").OpsSlot;                                 // the Operations Telegram bot: paired chat, mute, what was already sent
@@ -233,6 +234,7 @@ export interface Store {
   vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
   blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
   sales?: import("./sales/types").SalesData;                         // workstream 2: prospecting runs, autopilot, the day's plan (lib/sales)
+  command?: { chat: import("./command/state").ChatLine[] };            // the talk with the Orchestrator on the first page, newest last
   platform?: import("./platform/history").PlatformData;              // workstream 6: scorecard history, models per role, weekly reports
   leads: Lead[];
   suppliers: Supplier[];

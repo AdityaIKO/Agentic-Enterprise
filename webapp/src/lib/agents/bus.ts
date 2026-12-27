@@ -50,5 +50,5 @@ export function emit(s: Store, type: EventType, source: string, data: Record<str
 }
 
 /** Notices from recent events for the owner's briefing. */
-export function recentNotices(s: Store, n = 8) { return [...(s.events ?? [])].reverse().filter((e) => e.notices.length).slice(0, n).flatMap((e) => e.notices.map((t) => ({ text: t, event: e.type, at: e.t }))).slice(0, n); }
+export function recentNotices(s: Store, n = 8) { return [...(s.events ?? [])].reverse().filter((e) => e.notices.length).slice(0, n).flatMap((e) => e.notices.map((t) => ({ text: t, event: e.type, at: e.t, source: e.source }))).slice(0, n); }
 export { buyers };

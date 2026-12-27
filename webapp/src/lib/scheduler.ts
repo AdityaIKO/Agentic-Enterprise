@@ -37,8 +37,12 @@ export function startDemo(): { started: boolean; seconds: number } {
 }
 export function startScheduler() {
   const st = state(); if (st.timer) return false;
-  const both = () => { try { tick(); } catch { /* next tick tries again */ } void import("./content/day").then((m) => m.contentTick()).catch(() => { /* next tick tries again */ });
-    void import("./ops/bot").then((m) => m.opsTick()).catch(() => { /* next tick tries again */ });
+  const both = () => {
+    const ops = () => void import("./ops/bot").then((m) => m.opsTick()).catch(() => { /* next tick tries again */ });
+    let paused = false; try { paused = !!load().settings.paused; } catch { /* unreadable for a moment: the next pass sees it */ return; }
+    if (paused) return ops();   // the owner pressed Pause: only the health checks and the Operations bot go on
+    try { tick(); } catch { /* next tick tries again */ } void import("./content/day").then((m) => m.contentTick()).catch(() => { /* next tick tries again */ });
+    ops();
     void import("./sales/run").then((m) => m.salesTick()).catch((e) => { try { transact((s) => audit(s, "Buyer researcher", "prospects.failed", String(e instanceof Error ? e.message : e).slice(0, 200))); } catch { /* the log itself failed */ } });   // once a day: new buyers and due outreach
     void import("./sales/autopilot").then((m) => m.autopilotTick()).catch(() => { /* next pass tries again */ });   // prepares the next step of every deal, for approval
     void import("./site/tick").then((m) => m.siteTick()).catch(() => { /* next tick tries again */ }); };   // krakacoal.com: leads, blog (every 30 min, only when SITE_* is set)   // Division 7 checks (every 10 min) and Bot Operasi
