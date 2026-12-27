@@ -229,6 +229,18 @@ A task gets a level from its own signs, not one fixed model:
 * **No call at all** where none is needed: a first plain message is read by the rules, a caption that was checked once keeps its verdict (`data/ai-memory.json`), a company that would never buy a container is dropped before a letter is reviewed, and the nightly search waits while enough good companies still have no first letter.
 * **No storing of prompts.** The plan's app stores each prompt for an hour, which counts double. KCMAS asks once, so it switches that off (five minutes during a web search, where the app does read its own text again).
 
+What it saves, measured on 27 December 2026 with invented data; old and new answers were judged side by side by a strong model that did not know which was which:
+
+| Work | Less use | Judged better: new / old / equal |
+|---|---|---|
+| Reply to a buyer (thinking and writing, 8 talks) | 43% | 4 / 1 / 3 |
+| First letter to a company (8) | 42% | 1 / 2 / 5 |
+| Your question to the Orchestrator (10) | 61% | 0 / 2 / 8 |
+| Checking translated captions | 54% | both found all 6 planted mistakes; false alarms 0 instead of 3 |
+| Search for buyers | about 20% | same model and same prompt, only the storing of prompts changed |
+
+Price fights alone cost about as much as before: there the strongest model still works. The samples are small, so read the numbers as a direction. A full normal day with two searches comes out about a third lower, and a night without a search saves the most.
+
 The Evaluation page shows where the use goes (last seven days). `npm run cost` measures every kind of task with invented data (add `web` for a buyer search), `npm run bench` how well messages are read: run both before and after a change of model or prompt.
 
 ## Finding buyers by itself (`src/lib/sales/`)
