@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { graph, proof, metaConfig, clearMetaCache, MetaError, type Transport } from "../meta/graph";
+import { checkMeta, plain, NEEDED } from "../meta/setup";
 import { publishTo } from "./publish";
 import { shareUrl, checkShare } from "./share";
 import { dirs, ensureDirs, rel } from "./media";
@@ -85,4 +86,16 @@ test("post numbers: reach and interactions read with the Page token, both answer
   const f = fake({ "GET PAGE1": { access_token: "PT", instagram_business_account: { id: "IG1" } }, "GET M1/insights": { data: [{ name: "reach", values: [{ value: 400 }] }, { name: "total_interactions", total_value: { value: 22 } }] } });
   assert.deepEqual(await readInsights(cfg, "M1", { transport: f.t }), { reach: 400, interactions: 22 });
   const call = f.calls.find((c) => c.path === "M1/insights")!; assert.equal(call.q.get("access_token"), "PT"); assert.equal(call.q.get("metric"), "reach,total_interactions");
+});
+
+test("setup check: finds the Page and its Instagram, names missing permissions and the end date; reads only", async () => {
+  const scopes = [...NEEDED, "ads_management"], page = { id: "P1", name: "KrakaCoal", tasks: ["CREATE_CONTENT"], instagram_business_account: { id: "IG1", username: "krakacoal" } };
+  const good = fake({ "GET me/accounts": { data: [page] }, "GET debug_token": { data: { scopes, expires_at: 0 } } });
+  assert.deepEqual(await checkMeta(cfg, good.t), { pages: [{ id: "P1", name: "KrakaCoal", instagram: { id: "IG1", username: "krakacoal" }, canPost: true }], missing: [], helpful: ["instagram_manage_insights"], endsAt: undefined });
+  assert.ok(good.calls.every((x) => x.method === "GET" && x.q.get("appsecret_proof") === proof("TOKEN", "SECRET")));
+  const poor = await checkMeta(cfg, fake({ "GET me/accounts": { data: [{ id: "P2", tasks: ["ANALYZE"] }] }, "GET me/permissions": { data: [{ permission: "pages_show_list", status: "granted" }, { permission: "pages_manage_posts", status: "declined" }] } }).t);
+  assert.deepEqual(poor.missing, NEEDED.filter((x) => x !== "pages_show_list")); assert.equal(poor.pages[0].canPost, false); assert.equal(poor.pages[0].name, "P2"); assert.deepEqual(poor.helpful, ["instagram_manage_insights", "ads_read"]);
+  const ends = await checkMeta(cfg, fake({ "GET me/accounts": { data: [] }, "GET debug_token": { data: { scopes, expires_at: 1800000000 } } }).t);
+  assert.equal(ends.endsAt?.toISOString().slice(0, 10), "2027-01-15"); assert.equal((await checkMeta(cfg, fake({ "GET me/accounts": {} }).t)).missing, null);
+  assert.match(plain(new MetaError("Invalid appsecret_proof provided in the API argument", 100)), /app secret does not belong/); assert.match(plain(new MetaError("Error validating access token", 190)), /does not accept this token/); assert.match(plain(new TypeError("fetch failed")), /did not answer/);
 });
