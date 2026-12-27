@@ -106,6 +106,20 @@ test("eight first messages may wait, then the night search stops until the owner
   const seen: string[] = [], f: FetchFn = async (u) => { seen.push(u); return /robots/.test(u) ? new Response("", { status: 404 }) : new Response("", { status: 302, headers: { location: "http://192.168.1.1/admin" } }); }; const k = await checkCandidate(C(), f); assert.equal(k.seen, "not reachable"); assert.ok(!seen.some((u) => /192\.168/.test(u)));
 });
 
+test("no search on a night when enough good companies still wait for their first letter; they get theirs, and the search comes back when they run out", async () => {
+  fresh(); let asked = 0; const day = (n: number) => { const d = new Date(); d.setHours(5, 0, 0, 0); d.setDate(d.getDate() + n); return d; }, P = { runId: "r", arm: { market: "Germany", category: "coconut", angle: "" }, evidence: "x", evidenceUrl: "https://a.de", seen: "confirmed", fit: "strong" } satisfies Prospect;
+  transact((s) => { s.sales = { prospecting: { runs: [], settings: { markets: ["Germany"], searches: 1, drafts: 2 } } }; for (let i = 0; i < 3; i++) s.leads.push(lead({ id: `L${i}`, companyName: `Firma ${i}`, website: `https://firma${i}.de`, tier: "A", prospect: P })); });
+  const d = { research: async () => { asked++; return { value: { companies: [] } }; }, write: async () => ({ subject: "s", body: DE, meaning: "", lang: "de", byModel: true }) };
+  assert.equal((await salesTick(day(0), d))!.drafts, 2); assert.equal(asked, 0); assert.ok(load().audit.some((a) => a.event === "prospects.enough" && /3 good companies/.test(a.detail)));
+  assert.equal((await salesTick(day(1), d))!.drafts, 1); assert.equal(asked, 1, "one left for two letters: search again");
+});
+
+test("nobody is told that we produce: read in the English meaning, whatever the language", () => {
+  const s = seedStore().settings, bad = (meaning: string) => outreachProblems({ subject: "Kokoskohle", body: DE, meaning }, DE, "de", s).some((x) => /we produce/.test(x));
+  for (const t of ["We produce coconut charcoal in Central Java.", "As a producer in Indonesia we ship by the container.", "It comes from our own factory.", "We are a coconut charcoal manufacturer."]) assert.ok(bad(t), t);
+  for (const t of ["I supply coconut charcoal from Central Java.", "You sell products of several producers.", "We export briquettes made from coconut shell."]) assert.ok(!bad(t), t);
+});
+
 test("the plan's limit does not cost the day: tried again an hour later, and the market does not rest for a search that never happened", async () => {
   fresh(); transact((s) => { s.sales = { prospecting: { runs: [], settings: { markets: ["Turkey"], searches: 1 } } }; }); let n = 0; const at = new Date(); at.setHours(6, 0, 0, 0); const later = (m: number) => new Date(at.getTime() + m * 60000);
   const d = { research: async () => (++n === 1 ? { value: null, error: "You've hit your usage limit, resets 7am" } : { value: { companies: [] } }) }; const r = await salesTick(at, d); assert.match(r!.error!, /limit/);

@@ -3,7 +3,7 @@
  *  word: no price, no number nobody gave, only verified claims, the right language, a short text, and the sentence that lets them say no, which is
  *  added here and never left to a model. Without a model the plain template from the Lead finder is used. Nothing is sent from here. */
 import type { Category, Lead, Settings } from "../types";
-import { aiJson, obj, oneOf, str, arr, type AiConfig, type Transport } from "../ai/gateway";
+import { aiJson, obj, oneOf, optStr, str, arr, type AiConfig, type Transport } from "../ai/gateway";
 import { withBrief } from "../agents/briefs";
 import { outreachDraft } from "../agents/leads";
 import { claimsCheck } from "../agents/marketing";
@@ -33,10 +33,14 @@ const PRODUCT_LINE: Record<Category, RegExp> = { coconut: /shisha/i, "bbq-coconu
 const digits = (t: string) => new Set((t.replace(/(\d)[.,](\d{3})\b/g, "$1$2").match(/\d+(?:[.,]\d+)?/g) ?? []).map((x) => x.replace(",", ".")));
 const MONEY = /(?:usd|us\$|\$|€|eur)\s*\d|\d\s*(?:usd|\$|€|eur|dollar)/i;
 
+/** Words that make Iko a producer. He supplies and exports; read in the English meaning, so one list covers every language. */
+export const PRODUCER = /\b(?:i|we|iko|he) (?:also |directly |mainly |only )?(?:produces?|manufactures?)\b|\b(?:our|my|his|own) (?:own )?(?:factory|plant|kilns?|production)\b|\bas (?:an? |the )?(?:\w+ ){0,3}(?:producer|manufacturer)\b|\b(?:we are|i am|i'm|we're|iko is) (?:an? |the )?(?:\w+ ){0,3}(?:producer|manufacturer)/i;
+
 /** What is wrong with a draft, by rules. Empty = usable. */
-export function outreachProblems(d: { subject: string; body: string }, facts: string, lang: string, settings: Settings): string[] {
+export function outreachProblems(d: { subject: string; body: string; meaning?: string }, facts: string, lang: string, settings: Settings): string[] {
   const out: string[] = [], t = `${d.subject}\n${d.body}`, known = digits(facts), strange = [...digits(t)].filter((x) => !known.has(x) && !["1", "20", "40"].includes(x));
   if (strange.length) out.push(`numbers nobody gave: ${strange.join(", ")}`); if (MONEY.test(t)) out.push("a price");
+  if (PRODUCER.test(`${t}\n${d.meaning ?? ""}`)) out.push("it says that we produce the charcoal; we supply and export it");
   const c = claimsCheck(t, settings); if (!c.ok) out.push(`claims not on the verified list: ${c.flags.join(", ")}`);
   out.push(...checkDraft(d.body, { buyerText: "" }).block);
   const words = d.body.split(/\s+/).length; if (words > 130) out.push(`too long (${words} words, at most 130)`);
@@ -45,9 +49,9 @@ export function outreachProblems(d: { subject: string; body: string }, facts: st
   return [...new Set(out)];
 }
 
-interface Written { subject: string; body: string; meaning: string }
+interface Written { subject: string; body: string; meaning: string; skip: string }
 interface Verdict { verdict: "send" | "fix" | "drop"; reason: string; fixes: string[] }
-const written = obj<Written>({ subject: str(100), body: str(1600), meaning: str(1800) }), verdict = obj<Verdict>({ verdict: oneOf("send", "fix", "drop"), reason: str(300), fixes: arr(str(200), 4) });
+const written = obj<Written>({ subject: str(100), body: str(1600), meaning: str(1800), skip: optStr(300) }), verdict = obj<Verdict>({ verdict: oneOf("send", "fix", "drop"), reason: str(300), fixes: arr(str(200), 4) });
 
 export async function writeOutreach(l: Lead, category: Category, step: 1 | 2 | 3, settings: Settings, o: { cfg?: AiConfig | null; transport?: Transport; before?: string; keep?: boolean } = {}): Promise<Outreach> {
   const market = marketOf(l.country), lang = market?.lang ?? "en", close = CLOSE[lang] ?? CLOSE.en, facts = SPECS.filter((x) => PRODUCT_LINE[category].test(x)).concat(SPECS.filter((x) => /^40ft|^Loading port/.test(x)));
@@ -60,20 +64,21 @@ export async function writeOutreach(l: Lead, category: Category, step: 1 | 2 | 3
     "First sentence: why you write to this company, from one concrete thing in the company text (what they sell or do). No flattery, no 'I hope this finds you well', no 'I came across your website'.",
     "Then one or two facts that matter to someone who sells this product. End with one easy question: who buys charcoal there, or whether they would compare our specification with what they buy now.",
     "Name the origin as Indonesia (Central Java), spelled as usual in the language.",
-    "Do not mention prices, discounts, delivery times, stock, certificates, other customers or samples. Do not claim to know their supplier or volumes.",
+    "Do not mention prices, discounts, delivery times, stock, certificates, other customers or samples. Do not claim to know their supplier or volumes. Say that Iko supplies or exports: never that he produces or manufactures, and no factory of his own.",
     "End with the question. A sentence that lets them say no, the closing and the signature are added after your text: do not write them.",
     "Facts you may use:", ...facts.map((x) => `- ${x}`),
-    'Return JSON only: {"subject": at most 8 words, "body": the message starting with a greeting, "meaning": the English meaning of subject and body, and nothing else}',
+    ...(o.keep ? [] : ['skip: normally empty. Judge the company first: when the company text shows that it would not buy charcoal by the container (it makes or exports charcoal itself, is a single shop, or is in another trade), give the reason in one sentence and leave subject, body and meaning empty. A wholesaler, distributor, importer or brand is never skipped only because importing is not shown.']),
+    `Return JSON only: {"subject": at most 8 words, "body": the message starting with a greeting, "meaning": the English meaning of subject and body, "skip": ${o.keep ? "always empty" : "the reason, or empty"}}`,
   ].join("\n");
   const user = `<company>\n${evidence}\n</company>${o.before ? `\nYour earlier message to them:\n${o.before.slice(0, 1200)}` : ""}`, call = { cfg: o.cfg, transport: o.transport };
-  const write = (fix?: string) => aiJson<Written | null>("outreach.write", { system: withBrief("Lead finder", system), user: fix ? `${user}\n\n${fix}` : user, validate: written, fallback: null, role: "writer", ...call });
-  let d = (await write()).value; if (!d) return template();
+  const write = (fix?: string) => aiJson<Written | null>("outreach.write", { system: withBrief("Lead finder", system), user: fix ? `${user}\n\n${fix}` : user, validate: written, fallback: null, level: "normal", ...call });
+  let d = (await write()).value; if (!d) return template(); if (d.skip.trim() && !o.keep) return { subject: "", body: "", meaning: "", lang, byModel: true, drop: d.skip.trim() }; if (!d.body.trim()) return template();
   const full = (body: string) => `${noDashes(trimEnd(body))}\n\n${step === 3 ? "" : `${close.no}\n\n`}${close.regards}\n${SIGN}`;
   const source = `${evidence}\n${facts.join("\n")}`; let bad = outreachProblems(d, source, lang, settings);
   const rv = (await aiJson<Verdict | null>("outreach.review", { system: withBrief("Lead finder", ["You are the purchasing manager who receives this message, and you know the trade. Judge it before it is sent.",
     'verdict "drop" when the company text shows they would not buy charcoal by the container (a producer or exporter of charcoal, a single shop, another trade). "fix" when the message is worth sending but something in it is wrong: a claim the company text does not support, stiff or odd wording in this language, sales talk, no clear question. "send" when a busy buyer would read it to the end.',
     "The last lines (a sentence that lets them say no, the closing, the signature) are added automatically: they are fixed, do not comment on them.", "reason: one sentence. fixes: at most four concrete corrections, empty unless the verdict is fix.", 'Return JSON only: {"verdict": "send"|"fix"|"drop", "reason": "...", "fixes": [...]}'].join("\n")),
-    user: `${user}\n<message>\nSubject: ${d.subject}\n${full(d.body)}\n</message>`, validate: verdict, fallback: null, role: "reviewer", ...call })).value;
+    user: `${user}\n<message>\nSubject: ${d.subject}\n${full(d.body)}\n</message>`, validate: verdict, fallback: null, level: "normal", ...call })).value;
   if (rv?.verdict === "drop" && !o.keep) return { ...d, lang, byModel: true, drop: rv.reason };
   if (bad.length || rv?.verdict === "fix") {
     const second = (await write(`Your draft:\nSubject: ${d.subject}\n${d.body}\n\nCorrect these points and keep the rest: ${[...bad, ...(rv?.verdict === "fix" ? rv.fixes : [])].join("; ")}`)).value;

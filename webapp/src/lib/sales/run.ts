@@ -49,12 +49,14 @@ export interface RunReport { runs: ProspectRun[]; drafts: number; error?: string
 /** So many first messages may wait for the owner. Beyond that nothing new is searched or written at night: a pile nobody reads helps nobody and costs usage. */
 export const MAX_WAITING = 8;
 const waitingOutreach = (s: Store) => s.proposals.filter((p) => p.status === "pending" && p.action.type === "send_outreach").length;
+/** Good companies that were found but not written to yet, the best first. */
+export const unwritten = (s: Store): Lead[] => s.leads.filter((l) => l.prospect && !l.prospect.reviewer && l.tier !== "C" && l.prospect.fit !== "weak" && ["new", "verified"].includes(l.status) && !l.outreach.length && !!(l.email || l.website || l.linkedinUrl) && !waiting(s, l.id) && !refused(s, l.id, 1)).sort((a, b) => b.score - a.score);
 /** One full run. by: "nightly" or the owner. */
-export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]; now?: number } = {}): Promise<RunReport> {
+export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]; now?: number; search?: boolean } = {}): Promise<RunReport> {
   if (g.__prospecting) return { runs: [], drafts: 0, error: "a run is already going" };
   g.__prospecting = true; const now = o.now ?? Date.now(), out: RunReport = { runs: [], drafts: 0 }, f = d.fetch ?? fetch, write = d.write ?? writeOutreach;
   try {
-    const cfg = settingsOf(load()), seed = Number(localDay(new Date(now)).replace(/-/g, "")) + (load().sales?.prospecting?.runs.length ?? 0), arms = nextArms(load(), o.markets?.length ? Math.max(1, Math.min(o.markets.length, 3)) : cfg.searches, seed, now, o.markets);
+    const cfg = settingsOf(load()), seed = Number(localDay(new Date(now)).replace(/-/g, "")) + (load().sales?.prospecting?.runs.length ?? 0), arms = o.search === false ? [] : nextArms(load(), o.markets?.length ? Math.max(1, Math.min(o.markets.length, 3)) : cfg.searches, seed, now, o.markets);
     for (const arm of arms) {
       const t0 = Date.now(), found = await (d.research ?? research)(arm, load().leads.filter((l) => l.country === arm.market).map((l) => l.companyName).slice(-60));
       const run: ProspectRun = { id: uid("PS"), t: new Date(now).toISOString(), arm: { market: arm.market, category: arm.category, angle: arm.angle }, found: found.value?.companies.length ?? 0, kept: [], rejected: [], drafts: 0, seconds: 0, by, ...(found.error ? { note: found.error.slice(0, 200) } : {}) };
@@ -74,7 +76,7 @@ export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]
       out.runs.push(run); if (found.error && /limit|cap of|paused|not (?:installed|signed)/.test(found.error)) { out.error = found.error; break; }
     }
     // messages: today's best new companies first, then earlier good ones that never got one, then follow-ups that are due
-    const s0 = load(), fresh = s0.leads.filter((l) => l.prospect && !l.prospect.reviewer && l.tier !== "C" && l.prospect.fit !== "weak" && ["new", "verified"].includes(l.status) && !l.outreach.length && !!(l.email || l.website || l.linkedinUrl) && !waiting(s0, l.id) && !refused(s0, l.id, 1)).sort((a, b) => b.score - a.score);
+    const s0 = load(), fresh = unwritten(s0);
     for (const l of fresh.slice(0, Math.min(cfg.drafts, Math.max(0, MAX_WAITING - waitingOutreach(s0))))) { const n = await draftFor(l, 1, write); if (n) { out.drafts++; const r = out.runs.find((x) => x.kept.includes(l.id)); if (r) r.drafts++; } }
     transact((s) => {
       const p = sales(s).prospecting; for (const r of out.runs) { const x = p?.runs.find((y) => y.id === r.id); if (x) x.drafts = r.drafts; }
@@ -108,7 +110,9 @@ export async function salesTick(now = new Date(), d: Deps = {}): Promise<RunRepo
   const full = waitingOutreach(s) >= MAX_WAITING;
   transact((x) => { (sales(x).prospecting ??= { runs: [] }).lastDate = date; if (full) audit(x, "Buyer researcher", "prospects.skipped", `${MAX_WAITING} or more first messages already wait for the owner: no new search`); });   // marked first: a crash must not repeat the searches all day
   if (full) return null;
-  const r = await prospect("nightly", d, { now: now.getTime() });
+  // The search is the most expensive work of the day. With good companies left for tonight's letters it is not needed: write to those first, search again when they run out.
+  const enough = cfg.drafts > 0 && unwritten(s).length >= cfg.drafts; if (enough) transact((x) => audit(x, "Buyer researcher", "prospects.enough", `${unwritten(s).length} good companies still wait for their first letter: no new search tonight`));
+  const r = await prospect("nightly", d, { now: now.getTime(), search: !enough });
   if (r.error && !r.runs.some((x) => x.kept.length)) { g.__prospectAgain = now.getTime() + 3600000; transact((x) => { if (x.sales?.prospecting) x.sales.prospecting.lastDate = undefined; }); }   // the plan's limit or a missing sign-in: tried again every hour today, so the day is not lost
   return r;
 }
