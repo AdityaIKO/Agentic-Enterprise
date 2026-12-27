@@ -5,6 +5,7 @@ import type { Category, Lead, Store } from "../types";
 import { marginTable } from "../agents/quote";
 import { domainOf, leadKey } from "../agents/leads";
 import { MARKETS, ANGLES } from "./markets";
+import { reach, routeNote } from "../market/watch";
 import type { Arm, ProspectSettings, SalesData } from "./types";
 
 export const sales = (s: Store): SalesData => (s.sales ??= {});
@@ -39,8 +40,8 @@ export function nextArms(s: Store, n: number, seed: number, now = Date.now(), as
   const top = Math.max(1, ...margin.values()), inbound = (m: string) => Object.values(s.buyers ?? {}).filter((b) => b.country === m && now - Date.parse(b.firstSeen) < 60 * 86400000).length;
   const arms = MARKETS.filter((m) => !only?.length || only.includes(m.name)).flatMap((m) => (Object.entries(m.demand) as [Category, number][]).filter(([c]) => margin.has(c)).map(([category, demand]) => {
     const key = `${m.name}|${category}`, past = runs.filter((x) => armKey(x.arm) === key && !(x.note && !x.found)), last = Math.max(0, ...past.map((x) => Date.parse(x.t) - (x.found ? 0 : (REST_DAYS - 2) * 86400000))), rec = record(s, key), inb = inbound(m.name);
-    const rested = !!asked?.length || !last || now - last > REST_DAYS * 86400000, score = !rested ? -1 : demand * (0.4 + 0.6 * (margin.get(category)! / top)) * beta(1 + rec.good, 2 + rec.bad, r) * (1 + Math.min(1, inb * 0.25)) * (s.settings.priorityMarkets.includes(m.name) ? 1.2 : 1) * ({ optout: 1, check: 0.9, consent: 0.65 }[m.mail]);
-    return { market: m.name, category, angle: ANGLES[category][past.length % ANGLES[category].length], score, why: [`demand ${demand}`, `margin USD ${margin.get(category)} per 40ft`, past.length ? `${past.length} earlier run(s), result ${rec.good.toFixed(1)} good to ${rec.bad.toFixed(1)} misses` : "not tried yet", inb ? `${inb} buyer(s) from there wrote to you lately` : ""].filter(Boolean).join(", ") };
+    const rested = !!asked?.length || !last || now - last > REST_DAYS * 86400000, score = !rested ? -1 : demand * (0.4 + 0.6 * (margin.get(category)! / top)) * beta(1 + rec.good, 2 + rec.bad, r) * (1 + Math.min(1, inb * 0.25)) * (s.settings.priorityMarkets.includes(m.name) ? 1.2 : 1) * ({ optout: 1, check: 0.9, consent: 0.65 }[m.mail]) * reach(s, m.name), route = routeNote(s, m.name);
+    return { market: m.name, category, angle: ANGLES[category][past.length % ANGLES[category].length], score, why: [`demand ${demand}`, `margin USD ${margin.get(category)} per 40ft`, past.length ? `${past.length} earlier run(s), result ${rec.good.toFixed(1)} good to ${rec.bad.toFixed(1)} misses` : "not tried yet", inb ? `${inb} buyer(s) from there wrote to you lately` : "", route ? `less now: ${route.title}` : ""].filter(Boolean).join(", ") };
   })).filter((a) => a.score >= 0).sort((a, b) => b.score - a.score);
   const out: (Arm & { why: string })[] = [], seen = new Set<string>();
   for (const a of arms) { if (out.length >= n) break; if (seen.has(a.market)) continue; seen.add(a.market); out.push({ market: a.market, category: a.category, angle: a.angle, why: a.why }); }   // one search per market a day

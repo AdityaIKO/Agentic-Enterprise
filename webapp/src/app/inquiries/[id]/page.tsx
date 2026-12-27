@@ -8,6 +8,7 @@ import { dayOf, usd } from "@/lib/format";
 import { ClarifyBox } from "@/components/Clarify";
 import { Table } from "@/components/Table";
 import { Bar, Head, Sec } from "@/components/ui";
+import { WatchBox } from "@/components/Watch";
 
 export const dynamic = "force-dynamic";
 export const generateMetadata = async ({ params }: { params: Promise<{ id: string }> }) => ({ title: `Inquiry ${(await params).id}` });
@@ -22,6 +23,7 @@ export default async function Inquiry({ params }: { params: Promise<{ id: string
     <div>
       <Head title={p.buyerName ?? "Inquiry"}>{inq.id}, {dayOf(inq.createdAt)}. <span className="tag">{inq.status}</span></Head>
       {props.map((y) => <ProposalCard key={y.id} p={y} />)}
+      {inq.status !== "won" && <WatchBox s={s} country={p.country} category={p.category} />}
       {inq.clarify?.needed && <div className="card pending"><h3 style={{ marginTop: 0 }}>First ask the buyer: {inq.clarify.missing.join(", ")}</h3><p className="mute">There is no quote until this is known.</p>
         {inq.clarify.questions.length > 0 && <pre dir="auto">{inq.clarify.questions.join("\n")}</pre>}{inq.clarify.questionsEn.length > 0 && <p className="mute">{inq.clarify.questions.length ? "In English: " : ""}{inq.clarify.questionsEn.join(" ")}</p>}
         <ClarifyBox id={inq.id} missing={inq.clarify.missing} /></div>}

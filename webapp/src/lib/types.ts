@@ -16,6 +16,7 @@ export interface Supplier {
   reliability: number;         // 0..1 share of orders delivered on time and in spec
   paymentTerms: string;        // free text; unknown until you enter it
   active: boolean;
+  rest?: "in" | "add";         // the 14 days charcoal must rest before packing: already in the days above, or to be added. Unknown until you say so
 }
 
 /** One sellable grade with your buyer price list and your supplier price. */
@@ -234,6 +235,7 @@ export interface Store {
   vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
   blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
   sales?: import("./sales/types").SalesData;                         // workstream 2: prospecting runs, autopilot, the day's plan (lib/sales)
+  market?: import("./market/watch").WatchData;                          // Market watch: what the owner or the weekly check changed about a note
   command?: { chat: import("./command/state").ChatLine[] };            // the talk with the Orchestrator on the first page, newest last
   platform?: import("./platform/history").PlatformData;              // workstream 6: scorecard history, models per role, weekly reports
   leads: Lead[];

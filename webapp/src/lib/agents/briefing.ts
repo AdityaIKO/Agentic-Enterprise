@@ -9,6 +9,7 @@ import { followUpCandidates } from "./followup";
 import { scorecards } from "./goals";
 import { BRIEFS } from "./briefs";
 import { recentChanges, STAGE_NAME } from "./registry";
+import { routeNote, watchNotes, type LiveNote } from "../market/watch";
 
 export interface BriefItem { agent: string; priority: 1 | 2 | 3; text: string; href: string }
 
@@ -51,6 +52,12 @@ export function briefing(s: Store): BriefItem[] {
     if (o.poStatus === "sent") out.push({ agent: "Procurement", priority: 2, text: `${o.id}: purchase order sent, supplier has not confirmed yet.`, href: `/orders/${o.id}` });
     if (pr && o.priceUsdT < pr.supplierPriceUsdT * (1 + s.settings.minMarkupPct / 100) - 0.5) out.push({ agent: "Pricing", priority: 1, text: `${o.id} is priced below your minimum markup (${s.settings.minMarkupPct}% over supplier price).`, href: `/orders/${o.id}` });
   }
+  // Market watch: only what touches an open inquiry or order, one line per note
+  const touched = new Map<string, { note: LiveNote; what: string[]; href: string }>(), touch = (country: string | null | undefined, id: string, href: string) => { const n = routeNote(s, country); if (!n) return; const t = touched.get(n.id) ?? { note: n, what: [], href }; t.what.push(id); touched.set(n.id, t); };
+  for (const o of s.orders) if (!["shipped", "closed"].includes(o.status)) touch(o.country, o.id, `/orders/${o.id}`);
+  for (const i of s.inquiries) if (i.status === "new") touch(i.parsed.country, i.id, `/inquiries/${i.id}`);
+  for (const { note, what, href } of touched.values()) out.push({ agent: "Logistics", priority: note.effect === "hold" ? 1 : 2, text: `${note.title}. It touches ${what.slice(0, 3).join(", ")}${what.length > 3 ? ` and ${what.length - 3} more` : ""}.`, href: what.length > 1 ? "/market" : href });
+  const news = watchNotes(s).filter((n) => n.found && !n.off).length; if (news) out.push({ agent: "Logistics", priority: 2, text: `${news} note${news === 1 ? " has" : "s have"} news in Market watch.`, href: "/market" });
   const hot = s.leads.filter((l) => l.tier === "A" && ["new", "verified"].includes(l.status)).length;
   if (hot) out.push({ agent: "Lead finder", priority: 2, text: `${hot} tier-A lead(s) not contacted yet.`, href: "/leads" });
   const due = s.leads.filter((l) => l.nextAction && l.nextAction <= s.today && ["contacted"].includes(l.status)).length;

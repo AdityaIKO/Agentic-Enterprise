@@ -19,6 +19,8 @@ import { claimsCheck } from "../agents/marketing";
 import { noDashes, STYLE, SPECS, PLAYS, checkDraft, loadFacts, type Situation } from "./playbook";
 import { orderNotSample, type Read } from "./think";
 import { needLines } from "./intent";
+import { load } from "../store";
+import { routeWarning } from "../market/watch";
 import { withBrief } from "../agents/briefs";
 import { TRADE_WORDS } from "./words";
 
@@ -85,6 +87,7 @@ export async function assistReply(b: BuyerProfile, settings: Settings, o: { inst
   if (j.bad.length && !o.transport) {                                                                    // a rule is broken: the stronger model corrects it, instead of leaving the owner with nothing
     const second = (await ask("hard", `\n\nYour last draft:\n${v.draft}\n\nIt cannot be used: ${j.bad.join("; ")}. Write it again without this and keep the rest.`)).value; if (second) { const j2 = judge(second); if (j2.bad.length < j.bad.length) { v = second; j = j2; } }
   }
+  const route = routeWarning(load(), b.country, `${last?.from === "buyer" ? last.text : ""} ${v.draft}`); if (route) j.warnings.push(route);
   if (j.bad.length) return { ok: false, usedModel: true, lang: v.lang, english: v.english, note: `The suggested reply was held back: ${j.bad.join("; ")}.` };
   return { ok: true, usedModel: true, lang: v.lang, english: v.english, draft: j.fixed, meaning: noDashes(v.meaning), decide: v.decide, ...(j.warnings.length ? { warnings: j.warnings } : {}) };
 }

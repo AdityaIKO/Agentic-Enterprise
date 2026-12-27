@@ -37,7 +37,7 @@ export const WORK: Record<Do, string> = {
 };
 interface Reply { answer: string; start: { work: Do; detail: string }[]; open: string[] }
 const REPLY = obj<Reply>({ answer: str(1800), start: arr(obj<{ work: Do; detail: string }>({ work: oneOf(...DO), detail: optStr(CHAT_MAX) }), 3), open: arr(str(60), 3) });
-const PAGES: Record<string, string> = { "/#decide": "Decide now", "/inquiries": "Open inquiries", "/customers": "Open customers", "/followups": "Open follow-ups", "/orders": "Open orders", "/leads": "Open the lead finder", "/registry": "Open the lead registry", "/content": "Open the content studio", "/marketing": "Open marketing", "/products": "Open prices", "/suppliers": "Open suppliers", "/freight": "Open freight", "/finance": "Open finance", "/activity": "Open activity", "/assurance": "Open health and safety", "/settings": "Open settings" };
+const PAGES: Record<string, string> = { "/#decide": "Decide now", "/inquiries": "Open inquiries", "/customers": "Open customers", "/followups": "Open follow-ups", "/orders": "Open orders", "/leads": "Open the lead finder", "/registry": "Open the lead registry", "/content": "Open the content studio", "/marketing": "Open marketing", "/products": "Open prices", "/suppliers": "Open suppliers", "/freight": "Open freight", "/market": "Open market watch", "/finance": "Open finance", "/activity": "Open activity", "/assurance": "Open health and safety", "/settings": "Open settings" };
 
 /** The figures behind the marks. */
 export function figures(s: Store): Record<string, string> {

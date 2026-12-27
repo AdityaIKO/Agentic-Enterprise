@@ -19,6 +19,7 @@ import { checkCandidate, type FetchFn } from "./verify";
 import { writeOutreach, type Outreach } from "./outreach";
 import { mailNote, marketOf, searchHints } from "./markets";
 import type { Arm, ProspectRun } from "./types";
+import { routeNote } from "../market/watch";
 
 const FOUND = obj<{ companies: Candidate[] }>({ companies: arr(obj<Candidate>({ name: str(120), website: str(300), basedIn: str(120), type: oneOf("importer", "distributor", "wholesaler", "brand", "retailer", "producer", "unknown") as never, evidence: str(700), evidenceUrl: str(600), email: str(120), fit: oneOf("strong", "possible", "weak") as never }), 10) });
 export interface Deps { research?: (arm: Arm, known: string[]) => Promise<{ value: { companies: Candidate[] } | null; error?: string }>; fetch?: FetchFn; write?: typeof writeOutreach; legal?: typeof gleifLookup }
@@ -38,7 +39,7 @@ export function proposeOutreach(s: Store, l: Lead, step: 1 | 2 | 3, m: Outreach)
   const chk = claimsCheck(`${m.subject}\n${m.body}`, s.settings), p = l.prospect;
   return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`,
     summary: [`Send to: ${l.email ? `${l.email}${p && !p.emailSeen ? " (not seen on their site: check it)" : ""}` : l.website ? `the contact form on ${l.website}` : l.linkedinUrl ?? "(add a contact)"}. ${mailNote(l.country)}`,
-      p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n"),
+      p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", routeNote(s, l.country) ? `Market watch: ${routeNote(s, l.country)!.title}. The letter promises no delivery.` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n"),
     detail: `Subject: ${m.subject}\n\n${m.body}`, action: { type: "send_outreach", data: { leadId: l.id, step } } });
 }
 const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);

@@ -10,6 +10,7 @@ const WORK: [RegExp, string, string][] = [
   [/^command\./, "orchestrator", "Answering you"], [/^rfq\./, "rfq", "Reading an inquiry"], [/^lead\.read/, "rfq", "Reading a buyer's message"], [/^prospect\./, "leads", "Looking for buyers on the web"],
   [/^outreach\.write/, "leads", "Writing a first letter to a lead"], [/^outreach\.review/, "leads", "Checking a letter before you see it"], [/^buyer\.message/, "followup", "Writing to a buyer"], [/^wa\.greet/, "followup", "Preparing the first reply"],
   [/^leads\.reply/, "followup", "Drafting a reply"], [/^leads\.think/, "memory", "Thinking a conversation through"], [/^customer\./, "memory", "Summing up a buyer"], [/^freight\./, "logistics", "Reading a freight offer"],
+  [/^market\./, "logistics", "Checking the sea routes"],
   [/^content\.look/, "content", "Looking at the pictures"], [/^(review|revise)\./, "content", "Checking a translation"], [/^site\.blog/, "content", "Writing an article"], [/^reliability\./, "orchestrator", "Looking into a system problem"],
   [/^platform\./, "orchestrator", "Writing the weekly report"], [/^redraft\./, "orchestrator", "Making a second try"], [/^polish/, "quote", "Polishing a text"],
 ];
