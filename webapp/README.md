@@ -210,10 +210,26 @@ KCMAS can use the subscription you already pay for. It calls the plan's own comm
 3. `npm run doctor` makes two small test calls and shows which models answer.
 
 What KCMAS does with it, and what it does not:
-* Five jobs, each on a fitting model: a fast one reads messages, a middle one writes and researches, the strongest one thinks a conversation through and reviews drafts. Change one with `AI_PLAN_MODEL_READER`, `_WRITER`, `_REVIEWER`, `_THINKER`, `_RESEARCHER`, `_VISION`.
+* Each job runs on a fitting model: a fast one reads messages, a middle one writes and researches, the strongest one handles negotiations (next section). Change one with `AI_PLAN_MODEL_READER`, `_WRITER`, `_REVIEWER`, `_THINKER`, `_RESEARCHER`, `_VISION`.
 * Daily caps protect your limit for your own work: 200 calls and 6 web searches (`AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`). The last 10% of the 5-hour limit is kept for you (`AI_PLAN_KEEP_PCT`): the agents stop there, and what you type to the Orchestrator still gets an answer. When the plan's limit is reached, KCMAS pauses the model until the reset and works on its rules meanwhile.
 * The calls run in an empty folder without tools (only the buyer research may search the web), and see none of KCMAS's keys or tokens. API keys on the machine are left out of the call, so nothing is billed to them.
 * It is meant for your own use of your own plan. If other people or customers use KCMAS, connect an API endpoint instead (`AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`); with both set, that endpoint is the backup while the plan is paused.
+
+### Models by difficulty (`src/lib/ai/route.ts`)
+A task gets a level from its own signs, not one fixed model:
+
+| Level | Model | Work |
+|---|---|---|
+| easy | the small one | reading inquiries, forwarder messages and leads; questions to the Orchestrator that only need a look at the data |
+| normal | the middle one | first letters, replies, messages about orders, checking translations, advice from the Orchestrator |
+| hard | the strongest one | price fights, doubts about you, long talks, system problems |
+
+* **Wrong answers go up, not around.** An answer that fails its check is asked again one level higher. A reply that breaks one of your rules (a price nobody gave, a claim that is not verified) gets one more try from the stronger model before it is held back.
+* **Saving mode.** When 60% of the 5-hour limit is used and it does not start again soon, or the week is used faster than it passes, hard work goes to the middle model until there is room again. The first page says so. What you type yourself is not touched. `AI_PLAN_SAVING=off` switches it off.
+* **No call at all** where none is needed: a first plain message is read by the rules, a caption that was checked once keeps its verdict (`data/ai-memory.json`), a company that would never buy a container is dropped before a letter is reviewed, and the nightly search waits while enough good companies still have no first letter.
+* **No storing of prompts.** The plan's app stores each prompt for an hour, which counts double. KCMAS asks once, so it switches that off (five minutes during a web search, where the app does read its own text again).
+
+The Evaluation page shows where the use goes (last seven days). `npm run cost` measures every kind of task with invented data (add `web` for a buyer search), `npm run bench` how well messages are read: run both before and after a change of model or prompt.
 
 ## Finding buyers by itself (`src/lib/sales/`)
 Every day at 04:30 (Leads page: time, number of searches and messages, on/off; or `/find`, `/find Turkey` in Bot Operasi):
@@ -221,8 +237,10 @@ Every day at 04:30 (Leads page: time, number of searches and messages, on/off; o
 2. **Search**: the buyer researcher searches the web, mostly in the market's own language with the words the trade uses there, and returns companies with the page that shows what they do.
 3. **Refuse**: producers, Indonesian sellers, shops, marketplaces, the wrong country, companies without a source and those you already have. Every refusal is listed with its reason.
 4. **Check**: the company's own pages are opened (robots.txt respected) to confirm the claim and to find a published e-mail address; the legal entity is looked up in GLEIF.
-5. **Write**: for the best ones a first message in their language, from one fact about them and your catalogue. A second model reads it as the buyer would and sends it back once, or says the company is not worth writing to. Code refuses prices, invented numbers and unverified claims, and adds the sentence that lets them say no.
+5. **Write**: for the best ones a first message in their language, from one fact about them and your catalogue. A second reading, as the buyer would do it, sends it back once or says that the company is not worth writing to. Code refuses prices, invented numbers, unverified claims and any wording that makes you the producer, and adds the sentence that lets them say no.
 6. **You decide**: each message is a proposal with its English meaning, the source, and a note on the e-mail rules of that country. After approval one button opens it in Gmail, filled in. The second and third message come by themselves on day 4 and day 10.
+
+The search is the most expensive work of the day. On a night when enough good companies are left for that night's letters, KCMAS writes to those and does not search; with eight letters waiting for you it does neither. The button on the Leads page always searches.
 
 The notes on e-mail rules are general information, not legal advice.
 
@@ -315,7 +333,7 @@ Every agent has one goal, a priority for when goals pull apart, and two or three
 `npm run bench` scores how well buyer messages are read with the model that is set now, on 108 invented messages in more than 25 languages, 60 of them written and labelled by another model (`npm run bench -- rules` without a model). Run it before and after changing a model.
 
 
-The Evaluation page shows every agent's measures over time, your decisions per agent per week, the approval model and the models per role (`src/lib/platform/`). The end-of-day routine saves the day's scorecards and the model calls of the day, so that history starts on the first saved evening; nothing is back-filled. Your decisions per week are counted from the proposals themselves, so they go back to the start. Proposals the system closed or replaced do not count as your decisions.
+The Evaluation page shows every agent's measures over time, your decisions per agent per week, the approval model where the AI use goes, and the models per role (`src/lib/platform/`). The end-of-day routine saves the day's scorecards and the model calls of the day, so that history starts on the first saved evening; nothing is back-filled. Your decisions per week are counted from the proposals themselves, so they go back to the start. Proposals the system closed or replaced do not count as your decisions.
 
 The approval model learns from your own decisions how likely you are to approve each agent's kind of proposal: a smoothed rate per agent and action type, pulled toward the agent's rate and the overall rate when there are few decisions. It is checked on a time split (learn from older decisions, test on the newest) against one overall rate. Only when it beats that baseline does it put the proposals you are most likely to reject at the top of the queue and mark them; it never decides. It needs about 27 decisions you made yourself before it says anything.
 
@@ -331,7 +349,7 @@ Watches the system, not the business, every 10 minutes: 7.1 health (scheduler, b
 
 ## Environment variables (`.env.example`)
 * `APP_PASSWORD`: switches the login on and is its emergency password. With `SITE_URL` and `SITE_FIREBASE_API_KEY` the website's admin accounts sign in (see "Signing in"). `AUTH_SECRET` (optional): signs the sessions instead of `APP_PASSWORD`, so you can run without an emergency password.
-* `AI_PROVIDER=plan`: your own subscription does every model job and the web research (see above). `AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`, `AI_PLAN_KEEP_PCT`, `AI_PLAN_PARALLEL`, `AI_PLAN_MODEL_<ROLE>`, `AI_PLAN_COMMAND` (path of the app) are optional.
+* `AI_PROVIDER=plan`: your own subscription does every model job and the web research (see above). `AI_PLAN_DAILY_CALLS`, `AI_PLAN_DAILY_SEARCHES`, `AI_PLAN_KEEP_PCT`, `AI_PLAN_SAVING`, `AI_PLAN_PARALLEL`, `AI_PLAN_MODEL_<ROLE>`, `AI_PLAN_COMMAND` (path of the app) are optional.
 * `BRAVE_SEARCH_API_KEY`: the older way to find buyers without the plan (search results only, no research; LinkedIn pages are never scraped).
 * `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (key only if the provider needs one), optional `AI_REVIEW_MODEL`: any OpenAI-compatible endpoint, including a free local model (Ollama). Lets a language model read free-form RFQs, review translations and polish drafts. Without them everything runs on rules and templates. The model never decides prices, numbers or claims; guards in code check it on the way in and out.
 * `AI_PRICE_IN_PER_M`, `AI_PRICE_OUT_PER_M`: optional price per million tokens, only to estimate cost on the Assurance page.
