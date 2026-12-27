@@ -67,7 +67,7 @@ export async function weeklyReport(s: Store, o: { now?: number; cfg?: AiConfig |
       'Return JSON only: {"text": the report}'].join("\n")),
     user: rules,
     validate: obj<{ text: string }>({ text: str(1500) }),
-    fallback: null, role: "thinker", cfg: o.cfg, transport: o.transport,
+    fallback: null, level: "normal", cfg: o.cfg, transport: o.transport,
   });
   // a rewrite that brings in a number the facts did not have is dropped
   const nums = (t: string) => new Set(t.match(/\d+(\.\d+)?/g) ?? []), known = nums(rules);

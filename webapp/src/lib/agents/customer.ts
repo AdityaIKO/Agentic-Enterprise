@@ -149,7 +149,7 @@ export function dossier(b: BuyerProfile, summary?: string) {
 export async function summarise(b: BuyerProfile) {
   const m = summaryLines(b);
   const fallback = `${b.name} is ${b.intent.level} intent (${b.stage}). Interested in ${m.productIntent}; typical volume ${m.volume}; destinations ${m.destinations}; ${m.price}.`;
-  const r = await aiJson<{ summary: string }>("customer.summary", { system: withBrief("Customer memory", 'Summarise a buyer profile in two sentences for a charcoal exporter. Use only the facts given. JSON {"summary": text}.'), user: dossier(b), validate: obj<{ summary: string }>({ summary: str(600) }), fallback: { summary: fallback }, role: "writer" });
+  const r = await aiJson<{ summary: string }>("customer.summary", { system: withBrief("Customer memory", 'Summarise a buyer profile in two sentences for a charcoal exporter. Use only the facts given. JSON {"summary": text}.'), user: dossier(b), validate: obj<{ summary: string }>({ summary: str(600) }), fallback: { summary: fallback }, level: "normal" });
   return r.value.summary;
 }
 export async function writeFiles(s: Store, dir: string) {

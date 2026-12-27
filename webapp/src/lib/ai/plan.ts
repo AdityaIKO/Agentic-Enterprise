@@ -81,8 +81,11 @@ export function planCommand(): string {
 }
 const KEEP = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TMPDIR|TEMP|TMP|TZ|TERM|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|COMSPEC|PATHEXT|XDG_\w+|__CF_USER_TEXT_ENCODING|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_\w+|CLAUDE_\w+)$/;
 /** What the call may see of KCMAS's environment. API keys are left out on purpose: with one set, the app would bill the key instead of using the plan. */
-export function planEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+export function planEnv(env: Record<string, string | undefined> = process.env, search = false): Record<string, string> {
   const out: Record<string, string> = {}; for (const [k, v] of Object.entries(env)) if (v !== undefined && KEEP.test(k)) out[k] = v;
+  // The app stores every prompt for an hour, for long talks. KCMAS asks once and never comes back to it, and storing counts double: off for a single
+  // question, five minutes for a web search (that one does come back to its own text, up to ten times).
+  out[search ? "FORCE_PROMPT_CACHING_5M" : "DISABLE_PROMPT_CACHING"] = "1";
   if (env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST && env.ANTHROPIC_BASE_URL) out.ANTHROPIC_BASE_URL = env.ANTHROPIC_BASE_URL;   // a managed cloud session signs in through its host
   return out;
 }
@@ -105,7 +108,7 @@ async function slot<T>(job: () => Promise<T>): Promise<T> {
 function run(q: PlanRequest): Promise<{ code: number | null; out: string; err: string }> {
   const cwd = path.join(os.tmpdir(), "kcmas-plan"); fs.mkdirSync(cwd, { recursive: true });              // an empty folder: no project files, no project settings
   return new Promise((resolve, reject) => {
-    const p = spawn(planCommand(), planArgs(q), { cwd, env: planEnv() as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] }); let out = "", err = "", timedOut = false;
+    const p = spawn(planCommand(), planArgs(q), { cwd, env: planEnv(process.env, q.search) as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "pipe"] }); let out = "", err = "", timedOut = false;
     const kill = setTimeout(() => { timedOut = true; p.kill("SIGTERM"); setTimeout(() => p.kill("SIGKILL"), 4000).unref?.(); }, q.timeoutMs ?? 120000);
     p.stdout.on("data", (d) => { out += d; if (out.length > 8e6) p.kill("SIGKILL"); }); p.stderr.on("data", (d) => { err = (err + d).slice(-4000); });
     p.on("error", (e: NodeJS.ErrnoException) => { clearTimeout(kill); reject(new PlanError(e.code === "ENOENT" ? "the plan's command-line app is not installed on this machine (npm run doctor shows how)" : e.message, e.code === "ENOENT" ? "setup" : "failed")); });

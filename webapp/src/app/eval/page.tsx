@@ -4,6 +4,7 @@ import { scorecards } from "@/lib/agents/goals";
 import { platform, series, decisionsByWeek } from "@/lib/platform/history";
 import { evaluateApproval, rankQueue, chooseModels, LIKELY_REJECT } from "@/lib/platform/routing";
 import { routingTable } from "@/lib/ai/gateway";
+import { usageByWork } from "@/lib/ai/meter";
 import { ActionButton } from "@/components/Actions";
 import { Table } from "@/components/Table";
 import { Head, Sec } from "@/components/ui";
@@ -29,7 +30,7 @@ function Spark({ pts }: { pts: { value: number | null }[] }) {
 export default function EvalPage() {
   const s = load(), p = platform(s), snaps = p.snapshots ?? [], cards = scorecards(s, BRIEFS);
   const weeks = decisionsByWeek(s, 8), weekIds = [...new Set(weeks.map((w) => w.week))], agents = [...new Set(weeks.map((w) => w.agent))].sort();
-  const ev = evaluateApproval(s), queue = rankQueue(s, ev), choices = chooseModels(s), routes = routingTable(), report = (p.reports ?? []).at(-1);
+  const ev = evaluateApproval(s), queue = rankQueue(s, ev), choices = chooseModels(s), routes = routingTable(), report = (p.reports ?? []).at(-1), use = usageByWork(7);
   return (
     <div>
       <Head title="Evaluation" actions={<><ActionButton url="/api/platform" body={{ run: "snapshot" }} label="Save today's scores" alt done="Today's scores are saved" /><ActionButton url="/api/platform" body={{ run: "report" }} label="Write the weekly report" alt done="The report is at the bottom of this page" /></>} how={<p>Every number comes from the app&apos;s own data. Scores are saved each evening, so the lines start on the first saved day. Your decisions are counted from the proposals themselves and go back to the start.</p>}>How well each agent does over time, and how you decide on its work.</Head>
@@ -54,6 +55,12 @@ export default function EvalPage() {
         {queue.rows.map((r) => <tr key={r.id}><td>{r.flag ? <span className="tag high">look closely</span> : null} {r.title}</td><td>{r.agent}</td><td>{pct(r.p)}</td><td className="mute">{r.basis}</td></tr>)}
       </tbody></table></Table> : <p className="mute">Nothing waits for you.</p>}
       <p className="mute">{queue.ordered ? `Ordered by level, then lowest chance first. Marked below ${pct(LIKELY_REJECT)}.` : "Shown oldest first, the normal order."}</p>
+
+      <Sec title="Where the AI use goes" id="use" />
+      <p className="mute">The last seven days, the biggest user first. The share is measured by the list price of each call, so a long answer of a strong model weighs more than a short one of a small model. Simple work goes to the small model, letters and replies to the middle one, negotiations to the strongest.</p>
+      {use.rows.length ? <Table sort={false}><table><thead><tr><th>Work</th><th>Share</th><th>Calls</th><th>Tokens per call</th><th>Model</th></tr></thead><tbody>
+        {use.rows.map((r) => <tr key={r.work}><td>{r.work}</td><td><span className="track" aria-hidden style={{ width: 120, display: "inline-block", verticalAlign: "middle", marginInlineEnd: 10 }}><i style={{ width: `${Math.round(r.share * 100)}%` }} /></span>{pct(r.share)}</td><td>{r.calls}{r.failed ? <span className="mute"> ({r.failed} without an answer)</span> : null}</td><td>{r.calls > r.failed ? Math.round(r.tokens / (r.calls - r.failed)).toLocaleString("en-US") : "-"}</td><td className="mute">{r.models.join(", ")}</td></tr>)}
+      </tbody></table></Table> : <p className="mute">No AI call yet. The count starts with the next one.</p>}
 
       <Sec title="Models per job" />
       <Table sort={false}><table><thead><tr><th>Role</th><th>Job</th><th>Model now</th><th>From the saved calls (30 days)</th></tr></thead><tbody>

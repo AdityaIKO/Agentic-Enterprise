@@ -6,21 +6,23 @@
 // Agents never trust model output for numbers, prices or claims: callers validate and the guards (guard.ts, quote floor) have the last word.
 
 import crypto from "node:crypto";
-import { planCall, planOn, planPaused, PLAN_MODELS, PLAN_URL } from "./plan";
+import { planCall, planOn, planPaused, PLAN_MODELS, PLAN_URL, type Effort } from "./plan";
 import { jobOf, jobStart } from "../command/jobs";
+import { levelFor, STEPS, type Level } from "./route";
+import { tally } from "./meter";
 
 export type AiRole = "reader" | "writer" | "reviewer" | "thinker";
 export const AI_ROLES: AiRole[] = ["reader", "writer", "reviewer", "thinker"];
 /** What each role is for. A role without its own settings uses the default model (AI_MODEL). */
 export const ROLE_JOB: Record<AiRole, string> = {
-  reader: "reads buyer and forwarder messages in any language and returns fields (fast, cheap)",
-  writer: "drafts replies, summaries and revisions in the buyer's language",
-  reviewer: "checks the writer's text; best from a different model family than the writer",
-  thinker: "rare, harder reasoning: Division 7 diagnoses a system finding and picks a repair from a fixed list for the owner to approve",
+  reader: "easy work: reads buyer and forwarder messages in any language, answers simple questions of yours",
+  writer: "normal work: letters, replies and revisions in the buyer's language, checks of translations and letters",
+  reviewer: "translates the first WhatsApp reply back, so a mistake shows; best a different model than the writer",
+  thinker: "hard work: price fights, doubts, long talks, and what is behind a system problem",
 };
 export interface RoleEndpoint { model: string; baseUrl: string; apiKey: string; priceInPerM: number; priceOutPerM: number }
 export interface AiConfig { baseUrl: string; apiKey: string; model: string; reviewModel: string; priceInPerM: number; priceOutPerM: number; timeoutMs: number; roles?: Partial<Record<AiRole, RoleEndpoint>>; backup?: AiConfig }
-export interface AiCall { t: string; task: string; role?: AiRole; model: string; ok: boolean; usedFallback: boolean; ms: number; tokensIn: number; tokensOut: number; costUsd: number; error?: string }
+export interface AiCall { t: string; task: string; role?: AiRole; model: string; ok: boolean; usedFallback: boolean; ms: number; tokensIn: number; tokensOut: number; costUsd: number; planUsd?: number /* on the plan: what the call would cost at list price, a fair measure of how much of the limit it uses */; error?: string }
 
 /** Settings from the environment. AI_BASE_URL + AI_MODEL are the default for every role. Each role can have its own model, and its own provider:
  *  AI_MODEL_READER, AI_MODEL_WRITER, AI_MODEL_REVIEWER (or the older AI_REVIEW_MODEL), AI_MODEL_THINKER, plus optional AI_BASE_URL_<ROLE>, AI_API_KEY_<ROLE>,
@@ -70,12 +72,14 @@ export const aiLog = () => LOG;
 /** How an endpoint that runs on the owner's plan is marked. */
 export const PLAN_ENDPOINT = PLAN_URL;
 export const resetAiLog = () => { LOG.length = 0; };
+/** Every call goes through here. A call with a transport of its own is a test: it is logged, not counted as use. */
+export function logCall(c: AiCall, count = true) { LOG.push(c); if (LOG.length > 2000) LOG.splice(0, LOG.length - 2000); if (count) tally(c); }
 const approxTokens = (s: string) => Math.ceil(s.length / 4);
 
 /** A check on the model's answer. The helpers below also carry the same rule as a JSON Schema (json), which is shown to the model or enforced by the plan. */
 export type Validator<T> = ((x: unknown) => { ok: true; value: T } | { ok: false; error: string }) & { json?: object };
 const carry = <T>(v: (x: unknown) => { ok: true; value: T } | { ok: false; error: string }, json: object | undefined): Validator<T> => (json ? Object.assign(v, { json }) : v);
-export type Transport = (cfg: AiConfig, model: string, system: string, user: string) => Promise<{ text: string; tokensIn?: number; tokensOut?: number }>;
+export type Transport = (cfg: AiConfig, model: string, system: string, user: string) => Promise<{ text: string; tokensIn?: number; tokensOut?: number; planUsd?: number }>;
 
 export const httpTransport: Transport = async (cfg, model, system, user) => {
   const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), cfg.timeoutMs);
@@ -92,7 +96,7 @@ export const httpTransport: Transport = async (cfg, model, system, user) => {
 };
 
 /** The owner's plan: the model is an alias, the call runs without tools, the cost is part of the plan. */
-const planTransport = (role: AiRole, schema?: object, owner?: boolean): Transport => async (cfg, model, system, user) => { const r = await planCall({ role, owner, model, system, user, schema, timeoutMs: cfg.timeoutMs }); return { text: r.json !== undefined ? JSON.stringify(r.json) : r.text, tokensIn: r.tokensIn, tokensOut: r.tokensOut }; };
+const planTransport = (role: AiRole, schema?: object, owner?: boolean, effort?: Effort): Transport => async (cfg, model, system, user) => { const r = await planCall({ role, owner, effort, model, system, user, schema, timeoutMs: cfg.timeoutMs }); return { text: r.json !== undefined ? JSON.stringify(r.json) : r.text, tokensIn: r.tokensIn, tokensOut: r.tokensOut, planUsd: r.listUsd }; };
 
 /** The same question within a few minutes gets the same answer without a second call. A data conflict re-runs a whole transaction, the model call
  *  inside it included, and the owner taps "Suggest a reply" twice: neither should use the plan again. */
@@ -112,8 +116,10 @@ export const setModelPause = (until?: string | null) => { gp.__aiPausedUntil = u
 export const modelPausedUntil = (now = Date.now()) => (gp.__aiPausedUntil && Date.parse(gp.__aiPausedUntil) > now ? gp.__aiPausedUntil : null);
 /** Ask the model for JSON of type T. Returns the fallback (rule-based) result whenever the model is off, fails, times out or returns something invalid.
  *  role picks the model: reader (extraction), writer (drafts, the default), reviewer, thinker.
- *  owner: the owner typed this and waits; it may use the part of the plan that is kept for him, and it is never answered from memory. */
-export async function aiJson<T>(task: string, o: { system: string; user: string; validate: Validator<T>; fallback: T; role?: AiRole | "main" | "review"; cfg?: AiConfig | null; transport?: Transport; owner?: boolean }): Promise<{ value: T; usedModel: boolean; error?: string }> {
+ *  owner: the owner typed this and waits; it may use the part of the plan that is kept for him, and it is never answered from memory.
+ *  level: how hard the work is (route.ts). It picks the model and how much it thinks, instead of role; a repeat after an invalid answer runs one level higher.
+ *  effort: more or less thinking than the level has by itself, where the comparison showed that it matters. */
+export async function aiJson<T>(task: string, o: { system: string; user: string; validate: Validator<T>; fallback: T; role?: AiRole | "main" | "review"; cfg?: AiConfig | null; transport?: Transport; owner?: boolean; level?: Level; effort?: Effort }): Promise<{ value: T; usedModel: boolean; error?: string }> {
   const done = jobStart(jobOf(task)); try { return await aiJsonNow(task, o); } finally { done(); }
 }
 async function aiJsonNow<T>(task: string, o: Parameters<typeof aiJson<T>>[1]): Promise<{ value: T; usedModel: boolean; error?: string }> {
@@ -121,31 +127,33 @@ async function aiJsonNow<T>(task: string, o: Parameters<typeof aiJson<T>>[1]): P
   const t0 = Date.now();
   if (!cfg) return { value: o.fallback, usedModel: false };
   if (modelPausedUntil()) return { value: o.fallback, usedModel: false, error: "model paused by the owner" };
-  const role: AiRole = (o.role && (LEGACY[o.role] ?? o.role)) as AiRole || "writer";
-  let ep = endpointFor(cfg, role);
-  if (!o.transport && ep.baseUrl === PLAN_URL && cfg.backup && planPaused()) ep = endpointFor(cfg.backup, role);          // the plan's limit is reached: the backup endpoint answers until it resets
-  const model = ep.model, call: AiConfig = { ...cfg, baseUrl: ep.baseUrl, apiKey: ep.apiKey };
-  const transport = o.transport ?? (ep.baseUrl === PLAN_URL ? planTransport(role, o.validate.json, o.owner) : httpTransport);
-  const system = !o.transport && ep.baseUrl !== PLAN_URL && o.validate.json ? `${o.system}\nThe JSON must match this schema: ${JSON.stringify(o.validate.json)}` : o.system;
+  const at = (attempt: number) => {
+    const step = o.level ? STEPS[levelFor(o.level, attempt, { owner: o.owner })] : undefined, role: AiRole = step?.role ?? ((o.role && (LEGACY[o.role] ?? o.role)) as AiRole || "writer");
+    let ep = endpointFor(cfg, role);
+    if (!o.transport && ep.baseUrl === PLAN_URL && cfg.backup && planPaused()) ep = endpointFor(cfg.backup, role);          // the plan's limit is reached: the backup endpoint answers until it resets
+    const onPlan = ep.baseUrl === PLAN_URL;
+    return { role, ep, model: ep.model, call: { ...cfg, baseUrl: ep.baseUrl, apiKey: ep.apiKey } as AiConfig, transport: o.transport ?? (onPlan ? planTransport(role, o.validate.json, o.owner, attempt ? step?.effort : o.effort ?? step?.effort) : httpTransport),
+      system: !o.transport && !onPlan && o.validate.json ? `${o.system}\nThe JSON must match this schema: ${JSON.stringify(o.validate.json)}` : o.system };
+  };
+  let { role, ep, model, call, transport, system } = at(0);
   const key = o.transport || o.owner ? "" : memoKey(task, ep.baseUrl, model, o.system, o.user), hit = key ? memo.get(key) : undefined;
   if (hit && Date.now() - hit.at < CACHE_MS) return { value: structuredClone(hit.value) as T, usedModel: true };
   let lastErr = "";
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt && o.level) ({ role, ep, model, call, transport, system } = at(attempt));
     try {
       const r = await transport(call, model, system, attempt === 0 ? o.user : `${o.user}\n\nYour previous answer was invalid (${lastErr}). Return only valid JSON that follows the schema.`);
       const v = o.validate(parseJson(r.text));
       if (v.ok) {
         const tin = r.tokensIn ?? approxTokens(o.system + o.user), tout = r.tokensOut ?? approxTokens(r.text);
-        LOG.push({ t: new Date().toISOString(), task, role, model, ok: true, usedFallback: false, ms: Date.now() - t0, tokensIn: tin, tokensOut: tout, costUsd: (tin * ep.priceInPerM + tout * ep.priceOutPerM) / 1e6 });
-        if (LOG.length > 2000) LOG.splice(0, LOG.length - 2000);
+        logCall({ t: new Date().toISOString(), task, role, model, ok: true, usedFallback: false, ms: Date.now() - t0, tokensIn: tin, tokensOut: tout, costUsd: (tin * ep.priceInPerM + tout * ep.priceOutPerM) / 1e6, planUsd: r.planUsd }, !o.transport);
         if (key) { memo.set(key, { at: Date.now(), value: structuredClone(v.value) }); if (memo.size > 200) memo.delete(memo.keys().next().value!); }
         return { value: v.value, usedModel: true };
       }
       lastErr = v.error;
     } catch (e) { lastErr = e instanceof Error ? e.message : String(e); if ((e as { kind?: string })?.kind === "limit" || (e as { kind?: string })?.kind === "setup") break; }   // trying again would only fail again
   }
-  LOG.push({ t: new Date().toISOString(), task, role, model, ok: false, usedFallback: true, ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, costUsd: 0, error: lastErr.replace(/key=[^&\s]+|Bearer \S+/gi, "[hidden]") });
-  if (LOG.length > 2000) LOG.splice(0, LOG.length - 2000);
+  logCall({ t: new Date().toISOString(), task, role, model, ok: false, usedFallback: true, ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, costUsd: 0, error: lastErr.replace(/key=[^&\s]+|Bearer \S+/gi, "[hidden]") }, !o.transport);
   return { value: o.fallback, usedModel: false, error: lastErr };
 }
 
@@ -186,10 +194,10 @@ export async function aiResearch<T>(task: string, o: { system: string; user: str
   try {
     const r = await planCall({ role: "researcher", model, system: o.system, user: o.user, schema: o.validate.json, search: true, timeoutMs: o.timeoutMs ?? 300000 }); model = r.model || model;
     const v = o.validate(r.json ?? parseJson(r.text));
-    if (v.ok) { LOG.push({ t: new Date().toISOString(), task, role: "reader", model, ok: true, usedFallback: false, ms: Date.now() - t0, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: 0 }); return { value: v.value }; }
+    if (v.ok) { logCall({ t: new Date().toISOString(), task, role: "reader", model, ok: true, usedFallback: false, ms: Date.now() - t0, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costUsd: 0, planUsd: r.listUsd }); return { value: v.value }; }
     error = v.error;
   } catch (e) { error = e instanceof Error ? e.message : String(e); } finally { done(); }
-  LOG.push({ t: new Date().toISOString(), task, role: "reader", model, ok: false, usedFallback: true, ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, costUsd: 0, error });
+  logCall({ t: new Date().toISOString(), task, role: "reader", model, ok: false, usedFallback: true, ms: Date.now() - t0, tokensIn: 0, tokensOut: 0, costUsd: 0, error });
   return { value: null, error };
 }
 

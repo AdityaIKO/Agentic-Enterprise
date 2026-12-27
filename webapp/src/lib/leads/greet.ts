@@ -58,7 +58,7 @@ export async function translateText(baseText: string, code: string, o: { cfg?: A
   const base = { text: baseText };
   const cfg = o.cfg === undefined ? aiConfig() : o.cfg; if (!cfg) return { ok: false, why: `there is no approved ${LANG_NAME[code] ?? code} wording and no model to translate it` };
   const name = LANG_NAME[code] ?? code;
-  const t = await aiJson<{ text: string } | null>("wa.greet.translate", { role: "writer", cfg, transport: o.transport, fallback: null, validate: obj<{ text: string }>({ text: str(1200) }),
+  const t = await aiJson<{ text: string } | null>("wa.greet.translate", { level: "normal", effort: "medium", cfg, transport: o.transport, fallback: null, validate: obj<{ text: string }>({ text: str(1200) }),
     system: withBrief("Reply assistant", `Translate the seller's WhatsApp message into ${name}, as a native speaker would write it to a business buyer. Keep the meaning exactly, sentence by sentence. Add nothing: no numbers, prices, currencies, promises, discounts, guarantees or certificates. Keep the company name "Kraka Coal Indonesia" in Latin letters. Return JSON only: {"text": the translation}.`),
     user: base.text });
   if (!t.value) return { ok: false, why: `the translation into ${name} failed${t.error ? ` (${t.error})` : ""}` };

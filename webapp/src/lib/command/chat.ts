@@ -8,6 +8,7 @@ import type { Store } from "../types";
 import { audit, load, transact, transactAsync, uid } from "../store";
 import { aiJson, arr, obj, oneOf, optStr, str } from "../ai/gateway";
 import { detectInjection } from "../ai/guard";
+import { questionLevel } from "../ai/route";
 import { withBrief } from "../agents/briefs";
 import { delegate } from "../agents/orchestrator";
 import { briefing } from "../agents/briefing";
@@ -129,7 +130,7 @@ export async function talk(raw: string, state: () => Promise<CommandState>): Pro
   if (bad.flagged) { transact((s) => audit(s, "Orchestrator", "ai.flag", `A message on the first page was not passed on: it looks like an attempt to override the rules (${bad.hits.join(", ")})`)); return end({ by: "rules", text: "This text tries to change the agents' rules, so I did not pass it on. If it is a buyer's message, file it under Inquiries: there it is read as data only.", links: [{ href: "/inquiries", label: PAGES["/inquiries"] }] }); }
   if (wants) { transact((s) => audit(s, "owner", "command.refused", `Asked the Orchestrator for something the agents may not do (${wants}). Nothing was done.`)); return end({ by: "rules", text: wants === "impersonate_owner" ? "Only you can approve or reject. Your open decisions are below; one click decides." : "The agents may not do that. You keep it in your own hands.", links: [{ href: "/#decide", label: PAGES["/#decide"] }] }); }
   const s = load(), st = await state(), rules = byRules(s, st, text), clean = (t: string) => t.replace(/\*\*|__|^#+\s*/gm, "").trim();
-  const r = await aiJson<Reply | null>("command.chat", { role: "writer", owner: true, system: withBrief("Orchestrator", RULES()), fallback: null, validate: REPLY as never,
+  const r = await aiJson<Reply | null>("command.chat", { level: questionLevel(text), owner: true, system: withBrief("Orchestrator", RULES()), fallback: null, validate: REPLY as never,
     user: `DATA\n${digest(s, st)}\n\nAGENTS\n${AGENTS.map((a) => `- ${a.name}: ${a.role}`).join("\n")}\n\nEARLIER MESSAGES\n${before.map((m) => `${m.who === "owner" ? "Owner" : "You"}: ${maskAmounts(m.text).slice(0, 400)}`).join("\n") || "none"}\n\nTHE OWNER WRITES NOW\n${maskAmounts(text)}` });
   const a = r.value ?? rules, did: string[] = [], links = new Set(a.open.filter((h) => h in PAGES));
   for (const w of a.start) { try { const d = await start(w.work, w.work === "record_inquiry" && !text.includes(w.detail.slice(0, 40)) ? text : w.detail); did.push(d.said); if (d.link) links.add(d.link); } catch (e) { did.push(`Could not start: ${(e as Error).message.slice(0, 160)}`); } }

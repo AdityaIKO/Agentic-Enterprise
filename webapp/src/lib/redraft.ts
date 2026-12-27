@@ -39,7 +39,7 @@ export async function redraftAfterReject(id: string, o: { cfg?: AiConfig | null;
   if (!cfg) return why("Not redrafted: no language model is connected. Next time use Edit and approve, or connect a model.");
 
   const m = await aiJson<{ text: string; changed: string } | null>(`redraft.${p.action.type}`, {
-    system: withBrief(p.agent, SYSTEM, s0), role: "writer", cfg, transport: o.transport, fallback: null,
+    system: withBrief(p.agent, SYSTEM, s0), level: "normal", effort: "medium", cfg, transport: o.transport, fallback: null,
     user: `Original draft:\n${before}\n\nThe owner rejected it. Reason: ${codeLabel(r.code)}${r.text ? `. In his words: ${r.text}` : ""}`,
     validate: obj<{ text: string; changed: string }>({ text: str(6000), changed: str(300) }),
   }).catch(() => ({ value: null }));

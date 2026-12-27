@@ -12,6 +12,7 @@
  *  The model's text is a suggestion: nothing is sent, and the owner reads the English meaning before using it. */
 import type { BuyerProfile, Settings } from "../types";
 import { buyerLang, detectLang, LANG_NAME } from "./lang";
+import type { Level } from "../ai/route";
 import { aiJson, aiConfig, obj, str, arr, type AiConfig, type Transport } from "../ai/gateway";
 import { detectInjection } from "../ai/guard";
 import { claimsCheck } from "../agents/marketing";
@@ -69,15 +70,21 @@ export async function assistReply(b: BuyerProfile, settings: Settings, o: { inst
     'Return JSON only: {"lang": the buyer\'s language in English, "english": English translation of the buyer\'s last message, "draft": the reply in the buyer\'s language, "meaning": English meaning of the draft, "decide": [points the seller must fill or decide]}',
   ].join("\n");
   const user = `<conversation>\n${convo}\n</conversation>${owner ? `\nSELLER_SAYS: ${ownerForModel}` : ""}`;
-  const r = await aiJson<ModelOut | null>("leads.reply", { system: withBrief("Reply assistant", system), user, validate: schema, fallback: null, role: "writer", cfg, transport: o.transport });
-  if (!r.value) return { ok: false, usedModel: false, note: `The model did not answer usefully${r.error ? ` (${r.error})` : ""}. Try again, or write the reply yourself.` };
-  const problems = vet(r.value, th.map((m) => m.text).join("\n"), owner, settings);
-  const last = th.at(-1), pc = checkDraft(r.value.draft, { buyerText: th.filter((m) => m.from === "buyer").map((m) => m.text).join("\n"), ownerText: owner, followUpRightAway: last?.from === "owner" && Date.now() - Date.parse(last.t) < 3 * 3600000, facts: loadFacts() });
-  const blocks = pc.block.filter((x) => !(owner && /floor/.test(x)));                                   // a price the owner wrote himself is his decision: warn, don't block
-  const warnings = [...pc.warn, ...pc.block.filter((x) => owner && /floor/.test(x)).map((x) => `${x} (your own words)`)];
-  const want = buyerLang(th.filter((m) => m.from === "buyer").map((m) => m.text), r.value.lang, b.country), got = detectLang(r.value.draft);
-  if (want !== "und" && got !== "und" && got !== want && !(want === "id" && got === "ms") && !(want === "ms" && got === "id"))
-    problems.push(`it came out in ${LANG_NAME[got] ?? got}, but the buyer writes in ${LANG_NAME[want] ?? want}`);                            // always answer in the buyer's language
-  if (problems.length || blocks.length) return { ok: false, usedModel: true, lang: r.value.lang, english: r.value.english, note: `The suggested reply was held back: ${[...problems, ...blocks].join("; ")}.` };
-  return { ok: true, usedModel: true, lang: r.value.lang, english: r.value.english, draft: pc.fixed, meaning: noDashes(r.value.meaning), decide: r.value.decide, ...(warnings.length ? { warnings } : {}) };
+  const buyerSaid = th.filter((m) => m.from === "buyer").map((m) => m.text), all = th.map((m) => m.text).join("\n"), last = th.at(-1);
+  const ask = (level: Level, more = "") => aiJson<ModelOut | null>("leads.reply", { system: withBrief("Reply assistant", system), user: user + more, validate: schema, fallback: null, level, effort: "medium", cfg, transport: o.transport });   // what the buyer reads is worth the thinking
+  /** An answer against the rules: what is wrong with it (empty = usable) and what the owner should know. */
+  const judge = (v: ModelOut) => {
+    const problems = vet(v, all, owner, settings), pc = checkDraft(v.draft, { buyerText: buyerSaid.join("\n"), ownerText: owner, followUpRightAway: last?.from === "owner" && Date.now() - Date.parse(last.t) < 3 * 3600000, facts: loadFacts() });
+    const blocks = pc.block.filter((x) => !(owner && /floor/.test(x)));                                 // a price the owner wrote himself is his decision: warn, don't block
+    const want = buyerLang(buyerSaid, v.lang, b.country), got = detectLang(v.draft);
+    if (want !== "und" && got !== "und" && got !== want && !(want === "id" && got === "ms") && !(want === "ms" && got === "id")) problems.push(`it came out in ${LANG_NAME[got] ?? got}, but the buyer writes in ${LANG_NAME[want] ?? want}`);   // always answer in the buyer's language
+    return { bad: [...problems, ...blocks], fixed: pc.fixed, warnings: [...pc.warn, ...pc.block.filter((x) => owner && /floor/.test(x)).map((x) => `${x} (your own words)`)] };
+  };
+  const r = await ask("normal"); if (!r.value) return { ok: false, usedModel: false, note: `The model did not answer usefully${r.error ? ` (${r.error})` : ""}. Try again, or write the reply yourself.` };
+  let v = r.value, j = judge(v);
+  if (j.bad.length && !o.transport) {                                                                    // a rule is broken: the stronger model corrects it, instead of leaving the owner with nothing
+    const second = (await ask("hard", `\n\nYour last draft:\n${v.draft}\n\nIt cannot be used: ${j.bad.join("; ")}. Write it again without this and keep the rest.`)).value; if (second) { const j2 = judge(second); if (j2.bad.length < j.bad.length) { v = second; j = j2; } }
+  }
+  if (j.bad.length) return { ok: false, usedModel: true, lang: v.lang, english: v.english, note: `The suggested reply was held back: ${j.bad.join("; ")}.` };
+  return { ok: true, usedModel: true, lang: v.lang, english: v.english, draft: j.fixed, meaning: noDashes(v.meaning), decide: v.decide, ...(j.warnings.length ? { warnings: j.warnings } : {}) };
 }

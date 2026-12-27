@@ -71,7 +71,7 @@ export async function diagnose(f: Finding, o: { cfg?: AiConfig | null; transport
       'Return JSON only: {"cause": text, "explanation": text, "fixId": one of the ids or "none"}'].join("\n")),
     user: `Unit: ${f.unit} ${UNITS[f.unit]}\nLevel: ${f.level}\nFinding: ${f.title}\nDetail: ${f.detail}${f.suggest ? `\nUsual advice: ${f.suggest}` : ""}`,
     validate: obj<{ cause: string; explanation: string; fixId: string }>({ cause: str(400), explanation: str(800), fixId: oneOf(...ids) }),
-    fallback: null, role: "thinker", cfg: o.cfg, transport: o.transport,
+    fallback: null, level: "hard", cfg: o.cfg, transport: o.transport,
   }).catch(() => ({ value: null }));
   if (!r.value) return rule;
   return { cause: r.value.cause, explanation: r.value.explanation, fixId: r.value.fixId === "none" ? null : r.value.fixId, byModel: true };
