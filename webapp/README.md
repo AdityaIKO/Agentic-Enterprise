@@ -244,6 +244,15 @@ The search is the most expensive work of the day. On a night when enough good co
 
 The notes on e-mail rules are general information, not legal advice.
 
+## Market watch (`/market`, `src/lib/market/`)
+Dated facts from outside that change what is wise to quote or ship now: sea routes, cargo rules, seasons, duties. Each note has a source, the day it was checked and a last day; after that day it has no effect until it is checked again.
+* **Warns you** on the inquiry and order page, in quotes and reply drafts, and in the daily briefing, but only while an open inquiry or order is touched. The buyer never sees it.
+* **Steers the search.** A market that cannot be reached now is searched much less often. A market you name yourself is always searched.
+* **Checks itself.** Notes on sea routes count for two weeks. Then KCMAS looks them up with one web search at night (needs your plan, at most once in six days, not in saving mode). What still holds is extended; news waits for your decision, with its source.
+* **Papers and time.** Since 2026 all charcoal ships as dangerous goods (UN 1361, class 4.2): the order's checklist, the purchase order and the lead time know that. Under Suppliers, say whether a supplier's days already hold the 14 days of rest.
+
+The notes that come with KCMAS are in `watch.ts`. They are public facts, not legal advice, and hold no freight prices.
+
 ## What earns the most now, and the autopilot
 **Today** and `/money` list every open deal by expected profit: tonnes x your margin per tonne x the chance of an order. The chances start from a table per stage (`src/lib/sales/money.ts`) and move to your own results. Each line shows how it was worked out.
 
