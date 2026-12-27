@@ -11,7 +11,7 @@ import { receivables } from "../agents/finance";
 import { followUpCandidates } from "../agents/followup";
 import { awaitingOwner } from "../leads/conversation";
 import { settingsOf } from "../sales/prospect";
-import { MAX_WAITING } from "../sales/run";
+import { MAX_WAITING, unwritten } from "../sales/run";
 import { pipeline } from "../sales/money";
 import { recentNotices } from "../agents/bus";
 import { localClock } from "../routines";
@@ -20,7 +20,7 @@ import type { Job } from "./jobs";
 import type { Memory } from "./machine";
 
 export type Tone = "ok" | "warn" | "bad" | "off";
-export interface Meter { id: string; label: string; value: string; note: string; share: number | null /* 0..1, null = not known */; tone: Tone }
+export interface Meter { id: string; label: string; value: string; note: string; href?: string; share: number | null /* 0..1, null = not known */; tone: Tone }
 export type Mood = "working" | "waiting" | "paused" | "idle";
 export interface AgentNow { id: string; name: string; role: string; mood: Mood; note: string; href: string }
 export interface Need { text: string; href: string; hot?: boolean }
@@ -31,7 +31,7 @@ export interface CommandState {
   board: { decide: number; posts: [number, number]; quotes: [number, number] }; ticker: { who: string; text: string }[]; teams: TeamRow[]; approvePosts: number; chat: ChatLine[];
 }
 /** What the pure builder cannot know from the store. */
-export interface Around { now: Date; memory: Memory; jobs: Job[]; edit: { dayId: string; since: number } | null; searching: boolean; canSearch: boolean; metaReady: boolean; plan: { on: boolean; limits: PlanLimits | null; paused: { until: string; why: string } | null; calls: number; cap: number; model: string | null } }
+export interface Around { now: Date; memory: Memory; jobs: Job[]; edit: { dayId: string; since: number } | null; searching: boolean; canSearch: boolean; metaReady: boolean; plan: { on: boolean; limits: PlanLimits | null; saving?: boolean /* hard work goes to a smaller model until the limit starts again */; paused: { until: string; why: string } | null; calls: number; cap: number; model: string | null } }
 
 const PAGE: Record<string, string> = { rfq: "/inquiries", memory: "/customers", followup: "/followups", quote: "/inquiries", negotiation: "/inquiries", procurement: "/suppliers", logistics: "/orders", docs: "/orders", finance: "/finance", leads: "/leads", content: "/content", marketing: "/marketing", orchestrator: "/activity", registry: "/registry" };
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -49,7 +49,7 @@ export function meters(s: Store, a: Around): Meter[] {
     const win = (id: string, label: string, w: { used: number; resetsAt: string } | undefined): Meter => {
       if (id === "plan5" && a.plan.paused) return { id, label, value: "Limit reached", note: `Goes on ${clock(a.plan.paused.until, a.now)}`, share: 1, tone: "bad" };
       if (!w) return { id, label, value: "Not known yet", note: "Shown after the next answer", share: null, tone: "off" };
-      const p = Math.round(w.used * 100); return { id, label, value: `${p}% used`, note: w.resetsAt ? (id === "plan5" ? `Starts again in ${inWords(Date.parse(w.resetsAt) - now)}` : `Starts again ${clock(w.resetsAt, a.now)}`) : "Started again", share: w.used, tone: p >= 90 ? "bad" : p >= 70 ? "warn" : "ok" };
+      const p = Math.round(w.used * 100); return { id, label, value: `${p}% used`, href: "/eval#use", note: w.resetsAt ? (id === "plan5" ? `Starts again in ${inWords(Date.parse(w.resetsAt) - now)}` : `Starts again ${clock(w.resetsAt, a.now)}`) : "Started again", share: w.used, tone: p >= 90 ? "bad" : p >= 70 ? "warn" : "ok" };
     };
     out.push(win("plan5", "Your plan, 5 hours", a.plan.limits?.fiveHour), win("planweek", "Your plan, this week", a.plan.limits?.week));
   } else out.push({ id: "model", label: "AI model", value: a.plan.model ?? "Off", note: a.plan.model ? "Answers and drafts" : "The team works by fixed rules", share: a.plan.model ? 0 : null, tone: a.plan.model ? "ok" : "off" },
@@ -86,10 +86,10 @@ export function teams(s: Store, a: Around): TeamRow[] {
   rows.push({ id: "sell", name: "Inquiries", sub: "Buyers who asked for a price", href: "/inquiries", done: answered, total: open.length, part: 0, unit: "answered", none: "No open inquiry",
     work: first ? { text: `${first.id}${first.parsed.country ? `, ${first.parsed.country}` : ""}`, sub: [first.parsed.category?.replace(/-/g, " "), first.parsed.qtyT ? `${first.parsed.qtyT} t` : ""].filter(Boolean).join(", ") || "New message", href: `/inquiries/${first.id}` } : null,
     missing: [...need(write, `${s_(write, "buyer waits", "buyers wait")} for your reply`, "/customers", true), ...need(pend("send_quote"), `Your OK for ${s_(pend("send_quote"), "quote")}`, "/#decide", true), ...need(unclear, `${s_(unclear, "inquiry misses", "inquiries miss")} product or quantity`, "/inquiries"), ...(example ? [{ text: "Your own prices", href: "/products" }] : [])].slice(0, 3) });
-  const cfg = settingsOf(s), runs = (s.sales?.prospecting?.runs ?? []).filter((r) => onDay(r.t, a)), drafts = runs.reduce((n, r) => n + r.drafts, 0), last = s.sales?.prospecting?.runs.at(-1), waiting = pend("send_outreach"), topLeads = s.leads.filter((l) => l.tier === "A" && ["new", "verified"].includes(l.status)).length;
+  const cfg = settingsOf(s), runs = (s.sales?.prospecting?.runs ?? []).filter((r) => onDay(r.t, a)), drafts = s.proposals.filter((p) => p.action.type === "send_outreach" && (p.action.data as { step?: number }).step === 1 && onDay(p.createdAt, a)).length, last = s.sales?.prospecting?.runs.at(-1), waiting = pend("send_outreach"), topLeads = s.leads.filter((l) => l.tier === "A" && ["new", "verified"].includes(l.status)).length;
   rows.push({ id: "leads", name: "New buyers", sub: "Search, check, first letter", href: "/leads", done: Math.min(drafts, cfg.drafts), total: cfg.on && a.canSearch ? cfg.drafts : 0, part: 0, unit: "letters", none: "No search planned",
     work: a.searching ? { text: "Searching the web now", sub: "One to four minutes", href: "/leads" } : last ? { text: `${last.arm.market}: ${s_(last.kept.length, "company", "companies")} kept`, sub: `Last search ${ago(Date.parse(last.t), a.now.getTime())}`, href: "/leads" } : null,
-    missing: [...need(waiting, `Your OK for ${s_(waiting, "letter")}`, "/#decide", true), ...(!a.canSearch ? [{ text: "Your AI plan is not switched on, so nobody searches", href: "/settings" }] : !cfg.on ? [{ text: "The daily search is switched off", href: "/leads" }] : waiting >= MAX_WAITING ? [{ text: "No new search until you decide on some", href: "/#decide" }] : !runs.length && !a.searching ? [{ text: hm(a.now) < cfg.time ? `Starts at ${cfg.time}` : "Today's search has not run yet", href: "/leads" }] : []), ...need(topLeads, `${s_(topLeads, "top lead")} not contacted`, "/leads")].slice(0, 3) });
+    missing: [...need(waiting, `Your OK for ${s_(waiting, "letter")}`, "/#decide", true), ...(!a.canSearch ? [{ text: "Your AI plan is not switched on, so nobody searches", href: "/settings" }] : !cfg.on ? [{ text: "The daily search is switched off", href: "/leads" }] : waiting >= MAX_WAITING ? [{ text: "No new search until you decide on some", href: "/#decide" }] : !runs.length && !a.searching ? [{ text: s.sales?.prospecting?.lastDate === s.today && cfg.drafts > 0 ? `No search needed today: ${s_(unwritten(s).length + waiting, "company", "companies")} from earlier` : hm(a.now) < cfg.time ? `Starts at ${cfg.time}` : "Today's search has not run yet", href: "/leads" }] : []), ...need(topLeads, `${s_(topLeads, "top lead")} not contacted`, "/leads")].slice(0, 3) });
   const quiet = followUpCandidates(s), fuToday = s.proposals.filter((p) => p.action.type === "follow_up" && onDay(p.createdAt, a)).length, fuPend = pend("follow_up");
   rows.push({ id: "follow", name: "Follow-ups", sub: "Buyers who went quiet", href: "/followups", done: fuToday, total: fuToday + quiet.length, part: 0, unit: "written", none: "Nobody went quiet", work: quiet[0] ? { text: quiet[0].buyer.name, sub: `Quiet for ${s_(quiet[0].quietDays, "day")}`, href: "/followups" } : null,
     missing: [...need(fuPend, `Your OK for ${s_(fuPend, "message")}`, "/#decide", true), ...need(quiet.length, `${s_(quiet.length, "buyer")} without a new message`, "/followups")] });
@@ -121,7 +121,8 @@ export function agentsNow(s: Store, a: Around): AgentNow[] {
 export function statusLine(s: Store, a: Around): string {
   if (s.settings.paused) return "Paused. Nothing new starts until you press Go on.";
   const n = a.jobs.length + (a.edit && !a.jobs.some((j) => j.agent === "content") ? 1 : 0) + (a.searching && !a.jobs.some((j) => j.agent === "leads") ? 1 : 0), limit = a.plan.paused ? ` The plan's limit is used up; the AI goes on ${clock(a.plan.paused.until, a.now)}. Until then the team works by its rules.` : "";
-  return (n ? `${s_(n, "job is", "jobs are")} running.` : "No job is running.") + limit;
+  const save = !limit && a.plan.on && a.plan.saving ? " Your plan fills up fast, so the team uses smaller models for now. Your own questions are not affected." : "";
+  return (n ? `${s_(n, "job is", "jobs are")} running.` : "No job is running.") + limit + save;
 }
 
 export function commandState(s: Store, a: Around): CommandState {

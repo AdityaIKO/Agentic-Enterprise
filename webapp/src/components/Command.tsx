@@ -14,7 +14,7 @@ const EVERY = 4000, IDEAS = ["What should I do first?", "What is missing for tod
 const hm = (t: string) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function Strip({ list }: { list: Meter[] }) {
-  return <div className="strip">{list.map((m) => <div key={m.id} className={`meter ${m.tone}`}><span>{m.label}</span><b>{m.value}</b>
+  return <div className="strip">{list.map((m) => <div key={m.id} className={`meter ${m.tone}`}><span>{m.href ? <Link href={m.href} title="See where it goes">{m.label}</Link> : m.label}</span><b>{m.value}</b>
     <div className={`track${m.share === null ? " unknown" : ""}`} role="img" aria-label={m.share === null ? "not known" : `${Math.round(m.share * 100)} percent`}>{m.share !== null && <i style={{ width: `${Math.max(m.id === "render" && !m.share ? 100 : 0, Math.round(m.share * 100))}%` }} />}</div><small>{m.note}</small></div>)}</div>;
 }
 function Tally({ r }: { r: TeamRow }) {
