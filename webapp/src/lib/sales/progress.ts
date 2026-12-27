@@ -3,7 +3,7 @@
 import type { Order, Shipment, Store } from "../types";
 import { audit } from "../store";
 import { syncLeads } from "../agents/registry";
-import { checklist } from "../agents/docs";
+import { checklist, isDone } from "../agents/docs";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/, orderOf = (s: Store, id: string): Order => { const o = s.orders.find((x) => x.id === id.trim().toUpperCase()); if (!o) throw new Error(`No order ${id}.`); return o; };
 /** An invoice was paid. After the down payment the balance invoice is made, so the rest of the money is followed up as well. */
@@ -37,7 +37,7 @@ export function book(s: Store, b: Booking, by = "owner"): Shipment {
 }
 export function docDone(s: Store, orderId: string, name: string, done: boolean, by = "owner"): Shipment {
   const o = orderOf(s, orderId), sh = s.shipments.find((x) => x.orderId === o.id); if (!sh) throw new Error(`${o.id} has no booking yet.`); if (!checklist(o).some((d) => d.name === name)) throw new Error("Unknown document.");
-  const first = (x: string) => x.toLowerCase().split(" ")[0]; sh.docsDone = sh.docsDone.filter((x) => !name.toLowerCase().includes(first(x))); if (done) sh.docsDone.push(name);
+  sh.docsDone = sh.docsDone.filter((x) => !isDone(name, [x])); if (done) sh.docsDone.push(name);
   if (sh.status === "booked" && sh.docsDone.length) sh.status = "docs"; audit(s, by, "shipment.document", `${sh.id}: ${name} ${done ? "done" : "open again"}`); return sh;
 }
 export const SHIP_STEPS: Shipment["status"][] = ["booked", "docs", "gated-in", "sailed", "arrived"];

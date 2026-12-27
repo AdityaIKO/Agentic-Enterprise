@@ -108,7 +108,7 @@ Best regards,
 Hookah Supply GmbH`;
 
 const Save = ({ dirty, save }: { dirty: boolean; save: () => Promise<boolean> }) => { const [busy, setBusy] = useState(false); return !dirty && !busy ? null : <button className="btn sm" disabled={busy} onClick={async () => { setBusy(true); await save(); setBusy(false); }}>{busy ? "Saving…" : "Save"}</button>; };
-type Sup = { id: string; name?: string; capacityTPerMonth: number; leadDays20ft: number; leadDays40ft: number; packingDays: number; reliability: number; paymentTerms: string; active: boolean };
+type Sup = { id: string; name?: string; capacityTPerMonth: number; leadDays20ft: number; leadDays40ft: number; packingDays: number; reliability: number; paymentTerms: string; active: boolean; rest?: string };
 /** One supplier as a card with its numbers. */
 export function SupplierEditor({ p, usedT }: { p: Sup; usedT?: number }) {
   const [v, setV] = useState(p), [dirty, setDirty] = useState(false), r = useRouter();
@@ -119,6 +119,7 @@ export function SupplierEditor({ p, usedT }: { p: Sup; usedT?: number }) {
       <div className="row" style={{ gap: 18, alignItems: "flex-end" }}>
         {N("capacityTPerMonth", "Tons a month")}{N("leadDays20ft", "Days, 20 ft")}{N("leadDays40ft", "Days, 40 ft")}{N("packingDays", "Packing days")}{N("reliability", "On time (0 to 1)", { step: 0.05, max: 1 })}
         <label className="field"><span>Payment terms</span><input value={v.paymentTerms} onChange={(e) => set("paymentTerms", e.target.value)} placeholder="30% first, 70% before loading" style={{ width: 230 }} /></label>
+        <label className="field"><span>14 days&apos; rest before packing</span><select value={v.rest ?? ""} onChange={(e) => set("rest", e.target.value)}><option value="">Not asked yet</option><option value="in">In the days on the left</option><option value="add">Not in them: add 14 days</option></select></label>
         <label style={{ paddingBottom: 9 }}><input type="checkbox" checked={v.active} onChange={(e) => set("active", e.target.checked)} /> In use</label>
         <Save dirty={dirty} save={async () => { const j = await send(`/api/suppliers/${p.id}`, v, "PATCH"); if (j) { setDirty(false); toast("Supplier saved"); r.refresh(); } return !!j; }} />
       </div>

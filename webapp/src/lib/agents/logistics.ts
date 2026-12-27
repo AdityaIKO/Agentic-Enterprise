@@ -1,5 +1,5 @@
 import type { Order, Shipment } from "../types";
-import { checklist } from "./docs";
+import { checklist, isDone } from "./docs";
 import { rollOverDecision, ROLL_COSTS } from "./decision";
 import type { FreightEstimate } from "./freight";
 
@@ -13,7 +13,7 @@ export function shipmentRisk(sh: Shipment, o: Order, today: string, freight: Fre
   const reasons: string[] = [];
   const toClose = days(today, sh.closing);
   const need = checklist(o).map((d) => d.name);
-  const missing = need.filter((n) => !sh.docsDone.some((d) => n.toLowerCase().includes(d.toLowerCase().split(" ")[0])));
+  const missing = need.filter((n) => !isDone(n, sh.docsDone));
   let level: ShipmentRisk["level"] = "low";
   if (o.readyDate) {
     const buffer = days(o.readyDate, sh.closing) - 2;      // 2 days truck + gate-in
