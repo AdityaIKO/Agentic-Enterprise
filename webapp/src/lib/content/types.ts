@@ -56,19 +56,24 @@ export interface Render {
 }
 
 export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Linguist" | "Brand" | "Visual check" | "Supervisor";
-export interface Check { id: string; ok: boolean; level: "fail" | "warn"; note: string }
+export interface Check { id: string; ok: boolean; level: "fail" | "warn"; note: string; platforms?: PlatformId[] }      // platforms: only these must not go out unseen because of it
 export interface Review { role: Role; variant: "A" | "B"; score: number; pass: boolean; checks: Check[]; notes: string[] }
 export interface Version { id: string; variant: "A" | "B"; round: number; renders: Render[]; reviews: Review[]; score: number; createdAt: string }
 
+/** One upload. sending: on its way now. tries and retry: it failed before anything was published, so KCMAS tries again by itself. */
+export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean }
 export interface ContentDay {
-  id: string; date: string; line: LineId; angle: AngleId; title: string; why: string[];
+  id: string; date: string; slot?: number;             // slot: 2 for the second post of a day; the first has none
+  line: LineId; angle: AngleId; title: string; why: string[];
   platforms: { platform: PlatformId; time: string }[]; langs: LangId[]; screenLang: LangId; seconds: number;
   needs: { shot: ShotType; min: number; have: number }[];
   status: DayStatus; createdAt: string; log: { t: string; who: string; text: string }[];
   versions: Version[]; chosen?: string; proposalId?: string; feedback: string[]; params: EditParams;
   packaged: Partial<Record<PlatformId, string>>;      // platform -> time the ready-to-post package went out
   test?: boolean;                                      // made from test footage, not real assets
-  published?: Partial<Record<PlatformId, { t: string; id?: string; url?: string; error?: string }>>;   // what KCMAS posted itself, or why it could not
+  auto?: boolean;                                      // approved by the owner's standing OK (autopilot), not looked at one by one
+  held?: Partial<Record<PlatformId, string>>;          // autopilot: not posted there, and why; the owner can still let it go
+  published?: Partial<Record<PlatformId, Outcome>>;    // what KCMAS posted itself, or why it could not
   insights?: Partial<Record<PlatformId, { at: string; reach?: number; interactions?: number; error?: string }>>;   // how a post did, read back from Meta
   footage?: FootagePick;                               // footage the owner chose for this day; without it the editor chooses from the library
 }
@@ -82,7 +87,10 @@ export interface StyleMemory { params: Partial<EditParams>; notes: { t: string; 
 
 export interface ContentSettings {
   on: boolean; briefTime: string; editTime: string; seconds: number; screenLang: LangId;
-  platforms: PlatformId[]; postTimes: Partial<Record<PlatformId, string>>; lineLangs: Record<LineId, LangId[]>;
+  platforms: PlatformId[]; postTimes: Partial<Record<PlatformId, string>>; secondTimes: Partial<Record<PlatformId, string>>;   // secondTimes: when the second post of the day goes out
+  perDay: number;                                      // how many different posts a day, 1 or 2; each goes to every platform
+  autopilot?: { at: string; by: string };              // the owner's standing OK: what passes every required check is posted without asking
+  lineLangs: Record<LineId, LangId[]>;
   seasons: { name: string; lines: LineId[]; from: string; to: string }[];
   telegram?: { chatId?: number; pairCode?: string; pairedAt?: string; offset?: number };
   logo?: string;

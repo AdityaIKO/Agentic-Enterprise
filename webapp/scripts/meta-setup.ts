@@ -3,36 +3,12 @@
  *  It only reads at Meta: nothing is posted. Run it again when the token has ended. */
 import fs from "node:fs";
 import path from "node:path";
-import readline from "node:readline";
 import { checkMeta, plain, HELPFUL } from "../src/lib/meta/setup";
+import { ask, secret, Stop } from "./ask";
 
 const FILE = process.env.ENV_FILE || path.join(process.cwd(), ".env"), EXAMPLE = path.join(process.cwd(), ".env.example"), HOME = "https://ops.krakacoal.com";
 const read = (t: string, k: string) => t.match(new RegExp(`^${k}=(.*)$`, "m"))?.[1].trim().replace(/^(["'])(.*)\1$/, "$2") ?? "";
 const put = (t: string, k: string, v: string) => (new RegExp(`^${k}=.*$`, "m").test(t) ? t.replace(new RegExp(`^${k}=.*$`, "m"), () => `${k}=${v}`) : `${t.replace(/\n*$/, "\n")}${k}=${v}\n`);
-class Stop extends Error {}
-
-let pipe: AsyncIterator<string> | undefined;
-async function line(): Promise<string> { pipe ??= readline.createInterface({ input: process.stdin })[Symbol.asyncIterator](); const n = await pipe.next(); if (n.done) throw new Stop("There was no more input."); return n.value; }
-async function ask(q: string): Promise<string> {
-  if (!process.stdin.isTTY) { process.stdout.write(q); const a = await line(); process.stdout.write("\n"); return a.trim(); }
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  return new Promise((ok, no) => { rl.once("SIGINT", () => { rl.close(); no(new Stop("Stopped.")); }); rl.question(q, (a) => { rl.close(); ok(a.trim()); }); });
-}
-/** Reads a secret without showing it. Key by key, because the terminal's own line input cuts long pastes. */
-async function secret(q: string): Promise<string> {
-  process.stdout.write(q); const say = (v: string) => process.stdout.write(v ? `  (hidden, ${v.length} characters)\n` : "\n");
-  if (!process.stdin.isTTY) { const a = (await line()).trim(); say(a); return a; }
-  return new Promise((ok, no) => {
-    let v = ""; const i = process.stdin; i.setRawMode(true); i.resume(); i.setEncoding("utf8");
-    const end = () => { i.off("data", on); i.setRawMode(false); i.pause(); };
-    const on = (d: string) => { for (const ch of d.replace(/\x1b\[20[01]~/g, "")) {
-      if (ch === "\u0003") { end(); process.stdout.write("\n"); return no(new Stop("Stopped.")); }
-      if (ch === "\r" || ch === "\n") { if (!v && d.length > 1) continue; end(); say(v.trim()); return ok(v.trim()); }
-      if (ch === "\u007f") v = v.slice(0, -1); else if (ch >= " ") v += ch; } };
-    i.on("data", on);
-  });
-}
-
 async function main() {
   const fresh = !fs.existsSync(FILE); let t = fs.readFileSync(fresh ? EXAMPLE : FILE, "utf8");
   const oldToken = read(t, "META_TOKEN") || read(t, "META_ADS_TOKEN"), oldSecret = read(t, "META_APP_SECRET"), keep = " (Enter keeps the saved one)";

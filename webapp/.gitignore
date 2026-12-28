@@ -15,3 +15,4 @@ data/contact.key
 .env.local
 next-env.d.ts
 *.tsbuildinfo
+data/social.json

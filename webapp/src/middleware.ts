@@ -3,7 +3,7 @@ import { authSetup, BARE, EMERGENCY, fromElsewhere, isLocal, readSession, safeNe
 
 // These prove themselves in another way. Meta cannot log in: the WhatsApp webhook carries its own signature (whatsapp.ts verifySignature), and /api/share
 // serves only a render named in a signed, expiring link (content/share.ts), so Instagram and Facebook can fetch it. Health has no business figures.
-const OPEN = new Set(["/api/health", "/api/whatsapp/webhook", "/api/share"]);
+const OPEN = new Set(["/api/health", "/api/whatsapp/webhook", "/api/share", "/robots.txt"]);
 const json = (status: number, error: string, more = {}) => NextResponse.json({ error, ...more }, { status, headers: { "cache-control": "no-store" } });
 
 /** Nobody gets past this without a session. Signing in itself is in lib/auth; the page is app/login. */

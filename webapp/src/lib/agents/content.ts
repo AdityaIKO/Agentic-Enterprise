@@ -4,7 +4,7 @@ import { claimsCheck } from "./marketing";
 /** Content studio agent: the platforms and their sizes and safe zones, the languages, and the approved product names. Pure.
  *  The words are in content/copy.ts, the layouts in content/overlay.ts. Nothing here draws a product: pictures are always the owner's own photos. */
 
-export type PlatformId = "ig-feed" | "ig-story" | "ig-reel" | "fb-feed" | "fb-story" | "yt-thumb" | "yt-short" | "yt-video" | "linkedin" | "tiktok" | "x-post" | "wa-status" | "ig-story-video" | "fb-story-video";
+export type PlatformId = "ig-feed" | "ig-story" | "ig-reel" | "fb-feed" | "fb-reel" | "fb-story" | "yt-thumb" | "yt-short" | "yt-video" | "linkedin" | "tiktok" | "x-post" | "wa-status" | "ig-story-video" | "fb-story-video";
 export interface Platform {
   id: PlatformId; name: string; kind: "image" | "video"; w: number; h: number; ratio: string;
   safeTop: number; safeBottom: number;          // px reserved for the app's own interface (story bars, reply box, reel buttons)
@@ -19,6 +19,7 @@ export const PLATFORMS: Platform[] = [
   { id: "ig-reel", name: "Instagram reel", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 270, safeBottom: 480, safeRight: 130, maxCaption: 2200, maxHashtags: 5, secMin: 8, secMax: 30, note: "Vertical, the question in the first 2 seconds; the caption and the buttons lie on the dark foot of the picture." },
   { id: "ig-story-video", name: "Instagram story (video)", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, secMin: 5, secMax: 15, note: "Up to 15 seconds; text stays clear of the top and bottom bars." },
   { id: "fb-feed", name: "Facebook feed post", kind: "image", w: 1080, h: 1350, ratio: "4:5", safeTop: 48, safeBottom: 48, maxCaption: 500, maxHashtags: 3, note: "Portrait 4:5 fills a phone screen; the old wide format shows at half the size." },
+  { id: "fb-reel", name: "Facebook reel", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 270, safeBottom: 480, safeRight: 130, maxCaption: 2200, maxHashtags: 5, secMin: 8, secMax: 30, note: "The same video as the Instagram reel." },
   { id: "fb-story", name: "Facebook story", kind: "image", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, note: "Same safe zones as Instagram stories." },
   { id: "fb-story-video", name: "Facebook story (video)", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, secMin: 5, secMax: 15, note: "Up to 15 seconds; same safe zones as Instagram stories." },
   { id: "yt-thumb", name: "YouTube thumbnail", kind: "image", w: 1280, h: 720, ratio: "16:9", safeTop: 40, safeBottom: 90, maxCaption: 100, maxHashtags: 3, note: "Few and big words; the duration badge covers the lower right." },
