@@ -14,6 +14,13 @@ const FONTS = path.join(process.cwd(), "brand", "fonts"), fontFiles = ["KrakaDis
 /** SVG to PNG. System fonts are loaded only for Korean and Japanese, which are too large to bundle. */
 export const png = (svg: string) => Buffer.from(new Resvg(svg, { font: { fontFiles, loadSystemFonts: /[⺀-鿿가-힯]/.test(svg), defaultFontFamily: "Kraka Text" }, fitTo: { mode: "original" } }).render().asPng());
 
+/** The drawn ground with a trace of grain, too fine to see: without it a dark gradient turns into visible rings and stripes once an app compresses it again. */
+export async function grained(svg: string): Promise<Buffer> {
+  const { data, info } = await sharp(png(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true }); let r = 20270101;
+  for (let i = 0; i < data.length; i += 4) { r = (Math.imul(r, 1664525) + 1013904223) | 0; if (data[i + 3] < 40) continue; const n = (((r >>> 24) & 7) + ((r >>> 16) & 7) - 7) * 0.7; for (let c = 0; c < 3; c++) data[i + c] = Math.max(0, Math.min(255, Math.round(data[i + c] + n))); }
+  return sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+}
+
 const even = (n: number) => Math.round(n / 2) * 2;
 /** Measures a finished video: length, loudness (LUFS), seconds of black, size. */
 export async function measureVideo(file: string, plan: EditPlan): Promise<Measured> {
@@ -66,7 +73,7 @@ export async function renderImage(plan: EditPlan, slot: EditSlot, a: ContentAsse
   if (!src) return { data: await canvas.composite([{ input: png(first.back) }, { input: png(first.front) }]).jpeg({ quality: 92, chromaSubsampling: "4:4:4" }).toBuffer() };
   const { img, enlarged } = await fitPhoto(src, first.photo, await toneFor(a, src, plan.params), { whole: plan.params.frame === "framed", ground: first.ground });
   const base = await canvas.composite([{ input: await img.png({ compressionLevel: 1 }).toBuffer(), left: first.photo.x, top: first.photo.y }]).png({ compressionLevel: 1 }).toBuffer(), { layer, contrast } = await readable(plan, slot, look, base);
-  return { data: await sharp(base).composite([{ input: png(layer.back) }, { input: png(layer.front) }]).jpeg({ quality: 92, mozjpeg: true, chromaSubsampling: "4:4:4" }).toBuffer(), contrast, enlarged };
+  return { data: await sharp(base).composite([{ input: plan.look === "soft" ? await grained(layer.back) : png(layer.back) }, { input: png(layer.front) }]).jpeg({ quality: 92, mozjpeg: true, chromaSubsampling: "4:4:4" }).toBuffer(), contrast, enlarged };
 }
 
 /** Renders one plan into outDir. Returns the render with measurements, or an error (never throws). */
@@ -92,7 +99,7 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
       }
       const words: { file: string; x: number; y: number }[] = [];                       // the words one piece at a time, each cut to its own size
       for (const [n, one] of (layer.steps?.length ? layer.steps : s.text.length ? [layer.front] : []).entries()) { const { data, info } = await sharp(png(one)).trim({ background: "#00000000", threshold: 0 }).png().toBuffer({ resolveWithObject: true }), file = path.join(tmp, `f${i}-${n}.png`); fs.writeFileSync(file, data); words.push({ file, x: -(info.trimOffsetLeft ?? 0), y: -(info.trimOffsetTop ?? 0) }); }
-      fs.writeFileSync(back, png(layer.back)); if (a && !still && (t.glow || t.lift)) fs.writeFileSync(lut, cube(t));
+      fs.writeFileSync(back, plan.look === "soft" ? await grained(layer.back) : png(layer.back)); if (a && !still && (t.glow || t.lift)) fs.writeFileSync(lut, cube(t));
       return { a: frame ? a : undefined, area, still, whole, back, words, photo, lut: fs.existsSync(lut) ? lut : undefined, crop, ground: l0.ground.replace("#", "0x") };
     }));
     // the timeline in frames: where each shot starts, and for how many frames it runs on under the start of the next one (soft look; the box look cuts hard)
@@ -131,7 +138,7 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
     if (music) { args.push("-i", mediaPath(music.file)); filters.push(`[${k}:a]atrim=0:${total},asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, +total - 1.2).toFixed(2)}:d=1.2,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`); k++; }
     else filters.push(`${aLabels.join("")}concat=n=${n}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`);
     const out = path.join(outDir, `${name}.mp4`);
-    await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-maxrate", W > H ? "12M" : "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", total, "-y", out]);
+    await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-aq-mode", "3", "-maxrate", W > H ? "12M" : "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", total, "-y", out]);
     const thumb = path.join(outDir, `${name}.jpg`); fs.writeFileSync(thumb, await frameAt(out, 0.5, 540));
     return { platform: plan.platform, file: rel(out), thumb: rel(thumb), kind: "video", plan, measured: { ...(await measureVideo(out, plan)), contrast: contrasts.length ? Math.min(...contrasts) : undefined, enlarged: big.length ? +Math.max(...big).toFixed(2) : undefined } };
   } catch (e) { return { platform: plan.platform, file: "", kind: plan.kind, plan, error: (e as Error).message.slice(0, 400) }; }
