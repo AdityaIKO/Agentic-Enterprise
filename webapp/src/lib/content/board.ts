@@ -52,7 +52,9 @@ export async function linguistReview(rs: Render[], variant: "A" | "B", d: Pick<C
 }
 
 // ---------------------------------------------------------------- Visual check (a model that reads images)
-export interface Look { watermark: boolean; foreignLogo: boolean; blurry: boolean; notes: string }
+export interface Look { watermark: boolean; foreignLogo: boolean; blurry: boolean; notes: string; rule?: number }
+/** Goes up when the question changes. Files marked with another company's logo under an older question are looked at once more. */
+export const LOOK_RULE = 2;
 type F = NonNullable<Parameters<typeof askImages>[4]>["fetch"];
 async function ask(ep: MediaEndpoint, task: string, system: string, images: Buffer[], text: string, f?: F): Promise<any> {
   const r = await askImages(task, withBrief("Content studio agent", system), images, text, { ep, fetch: f });
@@ -61,7 +63,7 @@ async function ask(ep: MediaEndpoint, task: string, system: string, images: Buff
 
 const LOOK_SYSTEM = "You check footage before a charcoal exporter (brand KrakaCoal) uses it in social media posts. Look at the picture and reply with JSON only: "
   + '{"watermark": true if any watermark or text is stamped over the picture (including faint diagonal text, an app mark such as CapCut or TikTok, or an old "Kraka Coal Indonesia" stamp), '
-  + '"foreign_logo": true if a logo or brand name of another company is visible on the product, packaging or background, "blurry": true if the main subject is out of focus or smeared, '
+  + '"foreign_logo": true if a logo or brand name of another company is readable on the product or its packaging (boxes, bags, labels), or stands out as if it were the seller; the signs of a shipping line, container maker, truck or forklift on a container or vehicle are normal in a loading photo and do not count, "blurry": true if the main subject is out of focus or smeared, '
   + '"notes": one short sentence on what you saw}. Text that is part of the scene itself (a printed label on KrakaCoal boxes) is not a watermark.';
 const smallJpeg = async (a: ContentAsset): Promise<Buffer> => {
   const file = assetFile(a);
@@ -74,14 +76,17 @@ export async function lookAtAssets(rs: Render[], lib: ContentAsset[], o: { ep?: 
   const ep = o.ep === undefined ? mediaEndpoint("vision") : o.ep; if (!ep) return { skipped: "no image model set (AI_MODEL_VISION in webapp/.env)" };
   const out: { id: string; look: Look; model: string }[] = [];
   for (const id of assetsIn(rs)) {
-    const a = lib.find((x) => x.id === id); if (!a || a.vision) continue;
+    const a = lib.find((x) => x.id === id); if (!a || (a.vision && (a.vision.rule === LOOK_RULE || !a.vision.foreignLogo))) continue;
     try {
       const j = await ask(ep, "content.look.asset", LOOK_SYSTEM, [await (o.frame ?? smallJpeg)(a)], a.kind === "video" ? "A frame from the middle of a clip." : "A photo.", o.fetch);
-      out.push({ id, model: ep.model, look: { watermark: !!j.watermark, foreignLogo: !!j.foreign_logo, blurry: !!j.blurry, notes: String(j.notes ?? "").slice(0, 200) } });
+      out.push({ id, model: ep.model, look: { watermark: !!j.watermark, foreignLogo: !!j.foreign_logo, blurry: !!j.blurry, notes: String(j.notes ?? "").slice(0, 200), rule: LOOK_RULE } });
     } catch { /* one failed look is not a verdict; it is tried again on the next version */ }
   }
   return out;
 }
+
+/** A frame of a finished video, or a finished picture, small enough to send. */
+const opened = async (file: string, sec: number): Promise<Buffer> => (/\.(jpe?g|png|webp)$/i.test(file) ? (await import("sharp")).default(fs.readFileSync(mediaPath(file))).resize({ width: 540, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer() : frameAt(mediaPath(file), sec, 540));
 
 export interface FrameLook { ok: boolean; issues: string[]; fix?: "text" | "photo" }
 const FRAME_SYSTEM = "You are the art director of a charcoal exporter (brand KrakaCoal) and the last person to look before the owner. You see frames of short videos and pictures made from the owner's own photos. "
@@ -91,7 +96,7 @@ const FRAME_SYSTEM = "You are the art director of a charcoal exporter (brand Kra
 /** Frames of the final cut: the middle of every slot with words, up to 3, from the lead video, and up to 4 pictures. */
 export async function lookAtFinal(rs: Render[], o: { ep?: MediaEndpoint | null; fetch?: F; grab?: (file: string, sec: number) => Promise<Buffer> } = {}): Promise<FrameLook | { skipped: string }> {
   const ep = o.ep === undefined ? mediaEndpoint("vision") : o.ep; if (!ep) return { skipped: "no image model set (AI_MODEL_VISION in webapp/.env)" };
-  const grab = o.grab ?? ((file: string, sec: number) => frameAt(mediaPath(file), sec, 540)), frames: Buffer[] = [], what: string[] = [];
+  const grab = o.grab ?? opened, frames: Buffer[] = [], what: string[] = [];
   const vid = rs.find((r) => r.kind === "video" && r.file), imgs = rs.filter((r) => r.kind === "image" && r.file).slice(0, 4);
   try {
     if (vid) { let t = 0; for (const s of vid.plan.slots) { if (s.text.length && frames.length < 3) { frames.push(await grab(vid.file, t + s.dur / 2)); what.push(`${platformById(vid.platform).name}, ${s.role}`); } t += s.dur; } }
