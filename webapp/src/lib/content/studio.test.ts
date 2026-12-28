@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { applyFeedback, fillToMin, framed, planEdit, STYLE } from "./edit";
+import { layout } from "./overlay";
+import { inkOf } from "./letters";
 import { tone, pinkGlow, toneBuffer, whiteContrast } from "./grade";
 import { saveLogo } from "./brand";
 import { DEFAULT_PARAMS } from "./plan";
@@ -42,6 +44,31 @@ test("change requests understood: bigger footage, text too fast, no text scenes"
   assert.equal(applyFeedback(p, "no text scenes please").params.cards, false); assert.equal(applyFeedback(p, "ganti teks").params.words, 1); assert.equal(applyFeedback(p, "another photo please").params.hookSkip, 1); assert.equal(applyFeedback(p, "use the original colours").params.glow, false);
   assert.equal(applyFeedback(p, "show the whole frame, don't crop").params.frame, "framed");
   assert.notEqual(applyFeedback(p, "text too small").params.frame, "fill", "small text is not a request for bigger footage");
+});
+
+test("the soft look: full pictures, words on a shade in the picture, footage of another shape melts into the ground; plans made before it keep their panel", () => {
+  const p = lineProduct("coconut", seedStore().products), lib = [asset("e1", { kind: "video", shot: "ember", duration: 8, w: 1080, h: 1920 }), asset("w1", { kind: "video", shot: "burn-test", duration: 8, w: 1920, h: 1080 }), asset("p1", { kind: "image", shot: "product", w: 1500, h: 2000 }), asset("p2", { kind: "image", shot: "product", w: 1500, h: 1000 })];
+  const d = { ...day({ date: "2026-12-24" }), params: { ...DEFAULT_PARAMS } }, soft = planEdit(d, p, "ig-reel", "A", lib), box = planEdit({ ...d, params: { ...d.params, look: "box" } }, p, "ig-reel", "A", lib), full = { x: 0, y: 0, w: 1080, h: 1920 };
+  assert.equal(soft.look, "soft"); assert.equal(box.look, undefined); assert.deepEqual(box.slots.map((x) => [x.assetId, x.dur, x.text]), soft.slots.map((x) => [x.assetId, x.dur, x.text]), "the look changes the picture, not the cut");
+  assert.ok(new Set(soft.slots.map((x) => lib.find((a) => a.id === x.assetId)?.kind)).size === 2, "one video is put together from clips and photos");
+  for (const x of soft.slots) { const L = layout(soft, x), a = lib.find((y) => y.id === x.assetId)!, wide = a.w! / a.h! > 0.8 && x.role !== "end"; assert.equal(!!x.melt, wide, `${x.role} ${x.assetId}`); if (wide) assert.ok(L.photo.w === 1080 && L.photo.h > 1000 && L.photo.h < 1920); else assert.deepEqual(L.photo, full); assert.ok(L.boxes.every((b) => b.onPhoto), "the words are measured against the picture"); assert.equal(L.steps?.length ?? 0, x.role === "end" ? 2 : x.text.length, "the words come in one piece at a time"); }
+  assert.ok(layout(box, box.slots[1]).photo.h < 1200, "the box look keeps its panel"); const old = { ...soft, look: undefined }; assert.ok(layout(old, old.slots[1]).photo.h < 1200, "a plan made before the soft look is drawn as it was");
+  const wideTv = planEdit(d, p, "yt-video", "A", lib); assert.ok(wideTv.slots.filter((x) => x.role !== "end" && ["e1", "p1"].includes(x.assetId!)).every((x) => x.melt), "a tall clip in a wide video melts at its side"); assert.ok(wideTv.slots.slice(1, -1).every((x) => !x.melt || x.text.length), "and its dark side is never empty");
+});
+
+test("the look is a choice: asked for in plain words, remembered, and never by accident", () => {
+  const p = { ...DEFAULT_PARAMS };
+  for (const t of ["remove the black box", "no black box please", "can the black box become a gradient", "use a gradient", "text over the image", "full image please", "tanpa kotak hitam"]) assert.equal(applyFeedback({ ...p, look: "box" }, t).params.look, "soft", t);
+  for (const t of ["put the words on a black box", "I want the dark panel", "hard cuts please"]) assert.equal(applyFeedback(p, t).params.look, "box", t);
+  for (const t of ["brighter", "shorter", "another photo please", "text too fast", "bigger text"]) assert.equal(applyFeedback(p, t).params.look, undefined, t);
+  assert.equal(learnTaste(undefined, p, { ...p, look: "box" }, "black box", ["words on a plain dark box"]).params.look, "box"); assert.match(tasteText({ params: { look: "box" }, notes: [] }).join(), /plain dark box/);
+});
+
+test("words of every length are set in every size without hanging, and a coloured line needs more shade than a white one", () => {
+  const p = lineProduct("coconut", seedStore().products), lib = [asset("p1", { kind: "image", shot: "product", w: 1500, h: 1900 })];
+  for (const textScale of [0.8, 0.9, 1.1, 1.3]) for (const lang of ["en", "ar", "de", "tr", "ja"] as LangId[]) for (const pl of ["ig-feed", "ig-story", "x-post", "yt-thumb", "ig-reel", "yt-video"] as const) for (const x of planEdit({ ...day({ date: "2026-12-24", screenLang: lang }), params: { ...DEFAULT_PARAMS, textScale } }, p, pl, "A", lib).slots) {
+    const plan = planEdit({ ...day({ date: "2026-12-24", screenLang: lang }), params: { ...DEFAULT_PARAMS, textScale } }, p, pl, "A", lib); assert.ok(layout(plan, { ...x, facts: x.facts && [["x".repeat(60), "y".repeat(60)], ...x.facts] }).boxes.every((b) => b.x >= 0 && b.x + b.w <= plan.w + 1), `${textScale} ${lang} ${pl}`); }
+  assert.equal(inkOf("#ffffff"), 1); assert.ok(inkOf("#ff930f") > 0.4 && inkOf("#ff930f") < 0.5); assert.ok(inkOf("#ff930f", true) > inkOf("#ff930f"), "big letters need less");
 });
 
 test("landscape footage in a vertical video is framed, unless the owner asked to fill", () => {

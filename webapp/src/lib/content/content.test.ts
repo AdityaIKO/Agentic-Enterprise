@@ -109,9 +109,9 @@ test("layouts: every word inside the safe zone, readable size, no line overflow,
   const s = store(), logo = { uri: "", ratio: 1, own: false };
   for (const line of LINES) for (const { id: lang } of LANGS) for (const angle of ANGLES) {
     const p = lineProduct(line.id, s.products), day = { ...makeBrief(s, "2027-01-12", "x", { line: line.id, angle: angle.id }), screenLang: lang };
-    for (const pl of PLATFORMS) { const plan = planEdit(day, p, pl.id, "A", s.contentAssets!);
+    for (const pl of PLATFORMS) for (const style of ["soft", "box"] as const) { const plan = planEdit({ ...day, params: { ...day.params, look: style } }, p, pl.id, "A", s.contentAssets!); assert.equal(plan.look, style === "soft" ? "soft" : undefined);
       for (const sl of plan.slots) for (const look of plan.kind === "image" ? (["panel", "paper", "photo"] as const) : [undefined]) {
-        const L = layout(plan, look ? { ...sl, layout: look } : sl, { logo }), at = `${line.id} ${lang} ${angle.id} ${pl.id} ${sl.role} ${look ?? ""}`;
+        const L = layout(plan, look ? { ...sl, layout: look } : sl, { logo }), at = `${style} ${line.id} ${lang} ${angle.id} ${pl.id} ${sl.role} ${look ?? ""}`;
         for (const b of L.boxes) {
           assert.ok(b.y >= pl.safeTop - 2 && b.y + b.h <= pl.h - pl.safeBottom + 2, `${at}: ${b.y}+${b.h}`); assert.ok(b.x >= 0 && b.x + b.w <= pl.w - (pl.safeRight ?? 0) + 2 && b.lines <= b.maxLines, `${at}: x ${b.x} w ${b.w} lines ${b.lines}/${b.maxLines}`);
           assert.ok(b.size >= STYLE.minText * Math.min(pl.w, pl.h) / 1080, `${at}: size ${b.size}`);
@@ -128,9 +128,10 @@ test("layouts: every word inside the safe zone, readable size, no line overflow,
 test("pictures of one day: another photo per platform, and another layout the next day", () => {
   const s = store(), p = lineProduct("coconut", s.products), lib = ["p1", "p2", "p3", "p4"].map((id) => A(id, "product", "image", { w: 1500, h: 1600 })), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "close-up" });
   const used = (["ig-feed", "wa-status", "fb-feed", "linkedin"] as const).map((x) => planEdit(day, p, x, "A", lib).slots[0]); assert.equal(new Set(used.map((x) => x.assetId)).size, 4);
-  const looks = new Set([0, 1, 2].map((d) => planEdit({ ...day, date: `2027-01-1${2 + d}` }, p, "ig-feed", "A", lib).slots[0].layout)); assert.equal(looks.size, 3);
+  const looks = (style: "soft" | "box") => [0, 1, 2].map((d) => planEdit({ ...day, date: `2027-01-1${2 + d}`, params: { ...day.params, look: style } }, p, "ig-feed", "A", lib).slots[0].layout); assert.equal(new Set(looks("box")).size, 3); assert.deepEqual([...new Set(looks("soft"))].sort(), ["panel", "photo"], "the feed shows full pictures; the light page is for LinkedIn");
   const mixed = [A("box", "loading", "image", { line: "all", w: 1500, h: 1600 }), A("fire", "ember", "image", { w: 1500, h: 1600 }), A("cube", "product", "image", { w: 1500, h: 1600 })];
   for (let d = 10; d < 18; d++) { const q = { ...makeBrief(s, `2027-01-${d}`, "x", { line: "coconut", angle: "question" }) }, sl = planEdit(q, p, "ig-feed", "A", mixed).slots[0], money = /order|ship/.test(sl.text[0]); assert.equal(sl.assetId === "box", money, `"${sl.text[0]}" beside ${sl.assetId}`); }
+  const own = { footage: { ids: ["fire", "box", "cube"], mode: "only" as const, by: "owner", at: "" } }, one = { ...makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "packing" }), ...own }; for (const x of ["ig-feed", "fb-feed", "linkedin", "wa-status"] as const) assert.equal(planEdit(one, p, x, "A", mixed).slots[0].assetId, "box", "words about a container stand beside the container, also among the owner's own picks");
   assert.equal(planEdit({ ...day, date: "2027-01-12" }, p, "wa-status", "A", [A("low", "product", "image", { w: 600, h: 700 })]).slots[0].layout, "panel", "a small photo is not blown up to a full picture");
 });
 

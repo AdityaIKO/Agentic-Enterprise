@@ -53,7 +53,7 @@ async function readable(plan: EditPlan, slot: EditSlot, look: Look, base: Buffer
     layer = layout(plan, slot, { ...look, scrim }); const on = layer.boxes.filter((b) => b.onPhoto && b.lines); if (!on.length) return { layer };
     const shaded = await sharp(base).composite([{ input: png(layer.back) }]).removeAlpha().raw().toBuffer({ resolveWithObject: true }); contrast = 21;
     for (const b of on) { const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y)), w = Math.min(plan.w - x, Math.ceil(b.w)), h = Math.min(plan.h - y, Math.ceil(b.h)); if (w < 4 || h < 4) continue;
-      const cut = await sharp(shaded.data, { raw: { width: shaded.info.width, height: shaded.info.height, channels: shaded.info.channels } }).extract({ left: x, top: y, width: w, height: h }).raw().toBuffer(); contrast = Math.min(contrast, whiteContrast(cut, shaded.info.channels)); }
+      const cut = await sharp(shaded.data, { raw: { width: shaded.info.width, height: shaded.info.height, channels: shaded.info.channels } }).extract({ left: x, top: y, width: w, height: h }).raw().toBuffer(); contrast = Math.min(contrast, +(whiteContrast(cut, shaded.info.channels) * (b.ink ?? 1)).toFixed(2)); }
     if (contrast >= 4.5) break;
   }
   return { layer, contrast };
@@ -83,36 +83,51 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
     // stills, colour tables and layouts first, all at once; ffmpeg then only cuts and stacks
     const shots = await Promise.all(plan.slots.map(async (s, i) => {
       const a = byId(s.assetId), l0 = layout(plan, s, look), area = { x: l0.photo.x, y: l0.photo.y, w: even(l0.photo.w), h: even(l0.photo.h) }, still = !a || a.kind === "image" || !!s.still, whole = plan.params.frame === "framed";
-      const frame = a ? await grab(a, Math.min(s.start + 0.2, Math.max(0, (a.duration ?? 1) - 0.1))).catch(() => undefined) : undefined, t = await toneFor(a, frame, plan.params), back = path.join(tmp, `b${i}.png`), front = path.join(tmp, `f${i}.png`), photo = path.join(tmp, `p${i}.jpg`), lut = path.join(tmp, `t${i}.cube`);
+      const frame = a ? await grab(a, Math.min(s.start + 0.2, Math.max(0, (a.duration ?? 1) - 0.1))).catch(() => undefined) : undefined, t = await toneFor(a, frame, plan.params), back = path.join(tmp, `b${i}.png`), photo = path.join(tmp, `p${i}.jpg`), lut = path.join(tmp, `t${i}.cube`);
       let layer = l0, crop = { x: 0.5, y: 0.5 };
       if (frame) {
-        const fit = await fitPhoto(frame, still ? { ...area, w: area.w * 2, h: area.h * 2 } : area, t, { whole, ground: l0.ground }); crop = fit.crop; big.push(still ? fit.enlarged / 2 : fit.enlarged * ((a!.kind === "video" ? Math.min(1920, a!.w ?? 1920) : 1) / (a!.kind === "video" ? a!.w ?? 1920 : 1)));
+        const fit = await fitPhoto(frame, still ? { ...area, w: area.w * 2, h: area.h * 2 } : area, t, { whole, ground: l0.ground }); crop = fit.crop; if (s.role !== "end" || plan.look !== "soft") big.push(still ? fit.enlarged / 2 : fit.enlarged * ((a!.kind === "video" ? Math.min(1920, a!.w ?? 1920) : 1) / (a!.kind === "video" ? a!.w ?? 1920 : 1)));
         if (still) await fit.img.jpeg({ quality: 93, chromaSubsampling: "4:4:4" }).toFile(photo);
         if (l0.boxes.some((b) => b.onPhoto)) { const one = still ? await sharp(photo).resize(area.w, area.h).png().toBuffer() : await fit.img.png().toBuffer(), r = await readable(plan, s, look, await sharp({ create: { width: W, height: H, channels: 3, background: l0.ground } }).composite([{ input: one, left: area.x, top: area.y }]).png().toBuffer()); layer = r.layer; if (r.contrast) contrasts.push(r.contrast); }
       }
-      const same = i > 0 && plan.slots[i - 1].text.join("|") === s.text.join("|") && !!plan.slots[i - 1].panel === !!s.panel, fades = !!s.panel && s.role !== "hook" && !same && !!s.text.length;
-      if (fades) { fs.writeFileSync(back, png(layer.back)); fs.writeFileSync(front, png(layer.front)); } else fs.writeFileSync(back, await sharp(png(layer.back)).composite([{ input: png(layer.front) }]).png().toBuffer());
-      if (a && !still && (t.glow || t.lift)) fs.writeFileSync(lut, cube(t));
-      return { a: frame ? a : undefined, area, still, whole, back, front, photo, lut: fs.existsSync(lut) ? lut : undefined, fades, crop, ground: l0.ground.replace("#", "0x") };
+      const words: { file: string; x: number; y: number }[] = [];                       // the words one piece at a time, each cut to its own size
+      for (const [n, one] of (layer.steps?.length ? layer.steps : s.text.length ? [layer.front] : []).entries()) { const { data, info } = await sharp(png(one)).trim({ background: "#00000000", threshold: 0 }).png().toBuffer({ resolveWithObject: true }), file = path.join(tmp, `f${i}-${n}.png`); fs.writeFileSync(file, data); words.push({ file, x: -(info.trimOffsetLeft ?? 0), y: -(info.trimOffsetTop ?? 0) }); }
+      fs.writeFileSync(back, png(layer.back)); if (a && !still && (t.glow || t.lift)) fs.writeFileSync(lut, cube(t));
+      return { a: frame ? a : undefined, area, still, whole, back, words, photo, lut: fs.existsSync(lut) ? lut : undefined, crop, ground: l0.ground.replace("#", "0x") };
     }));
-    let k = 0; const aLabels: string[] = [];
+    // the timeline in frames: where each shot starts, and for how many frames it runs on under the start of the next one (soft look; the box look cuts hard)
+    const soft = plan.look === "soft", over = soft ? STYLE.meltFrames : 0, at = [0]; for (const s of plan.slots) at.push(at[at.length - 1] + Math.max(1, Math.round(s.dur * fps)));
+    let k = 0; const aLabels: string[] = [], held = (png: string, frames: number) => { args.push("-i", png); return `[${k++}:v]format=rgba,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,trim=end_frame=${frames}`; };
     plan.slots.forEach((s, i) => {
-      const x = shots[i], d = s.dur.toFixed(3), frames = Math.max(1, Math.round(s.dur * fps)), { area } = x, pad = area.w === W && area.h === H ? "" : `,pad=${W}:${H}:${area.x}:${area.y}:color=${x.ground}`, end = `setsar=1,format=yuv420p[c${i}]`;
-      if (!x.a) { args.push("-f", "lavfi", "-t", d, "-i", `color=c=${x.ground}:s=${W}x${H}:r=${fps}`); filters.push(`[${k}:v]${end}`); }
-      else if (x.still) {                                                                // a photo moves very slowly towards the viewer: 3% over the whole shot
-        args.push("-i", x.photo); filters.push(`[${k}:v]zoompan=z='1+0.03*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${area.w}x${area.h}:fps=${fps},trim=end_frame=${frames},setpts=PTS-STARTPTS${pad},${end}`);
+      const x = shots[i], d = s.dur.toFixed(3), frames = at[i + 1] - at[i] + (i < n - 1 ? over : 0), long = (frames / fps + 0.1).toFixed(3), { area } = x, pad = area.w === W && area.h === H ? "" : `,pad=${W}:${H}:${area.x}:${area.y}:color=${x.ground}`, end = `fps=${fps},settb=1/${fps},setpts=N,setsar=1,format=yuv420p[c${i}]`;
+      if (!x.a) { args.push("-f", "lavfi", "-t", long, "-i", `color=c=${x.ground}:s=${W}x${H}:r=${fps}`); filters.push(`[${k}:v]trim=end_frame=${frames},${end}`); }
+      else if (x.still) {                                                                // a photo moves slowly: towards the viewer, in the soft look every other one away from the viewer
+        const by = soft ? 0.07 : 0.03, z = soft && i % 2 ? `1+${by}*(1-on/${frames})` : `1+${by}*on/${frames}`;
+        args.push("-i", x.photo); filters.push(`[${k}:v]zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${area.w}x${area.h}:fps=${fps},trim=end_frame=${frames}${pad},${end}`);
       } else {
-        args.push("-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(x.a.file));
+        args.push("-ss", s.start.toFixed(3), "-t", long, "-i", mediaPath(x.a.file));
         const fit = x.whole ? `scale=${area.w}:${area.h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${area.w}:${area.h}:(ow-iw)/2:(oh-ih)/2:color=${x.ground}` : `scale=${area.w}:${area.h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${area.w}:${area.h}:'min(iw-ow,iw*${x.crop.x.toFixed(4)})':'min(ih-oh,ih*${x.crop.y.toFixed(4)})'`;
-        filters.push(`[${k}:v]${fit}${x.lut ? `,format=gbrp,lut3d=file='${x.lut.replace(/\\/g, "/").replace(/:/g, "\\:")}'` : ""},fps=${fps},tpad=stop_mode=clone:stop_duration=1,trim=duration=${d},setpts=PTS-STARTPTS${pad},${end}`);
+        filters.push(`[${k}:v]${fit}${x.lut ? `,format=gbrp,lut3d=file='${x.lut.replace(/\\/g, "/").replace(/:/g, "\\:")}'` : ""},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${frames}${pad},${end}`);
         if (!useMusic && x.a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
       }
-      k++; args.push("-loop", "1", "-framerate", String(fps), "-t", d, "-i", x.back); filters.push(`[c${i}][${k}:v]overlay=0:0:shortest=1${x.fades ? `[m${i}]` : `,trim=duration=${d},setpts=PTS-STARTPTS[v${i}]`}`); k++;
-      if (x.fades) { args.push("-loop", "1", "-framerate", String(fps), "-t", d, "-i", x.front); filters.push(`[${k}:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1[t${i}]`, `[m${i}][t${i}]overlay=0:0:shortest=1,trim=duration=${d},setpts=PTS-STARTPTS[v${i}]`); k++; }
+      k++; filters.push(`${held(x.back, frames)}[b${i}]`, `[c${i}][b${i}]overlay=0:0:shortest=1,format=yuv420p,settb=1/${fps},setpts=N,fps=${fps}[v${i}]`);
       if (!useMusic && !aLabels[i]) { filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
     });
-    const total = plan.slots.reduce((s, x) => s + x.dur, 0).toFixed(3), music = byId(plan.musicId);
-    filters.push(`${plan.slots.map((_, i) => `[v${i}]`).join("")}concat=n=${n}:v=1:a=0[vout]`);
+    const total = (at[n] / fps).toFixed(3), music = byId(plan.musicId);
+    // the pictures: hard cuts, or each one melting into the next while the brand stands still
+    let last = "[v0]"; if (over && n > 1) for (let i = 1; i < n; i++) { filters.push(`${last}[v${i}]xfade=transition=fade:duration=${(over / fps).toFixed(4)}:offset=${(at[i] / fps).toFixed(4)}[x${i}]`); last = `[x${i}]`; }
+    else { filters.push(`${plan.slots.map((_, i) => `[v${i}]`).join("")}concat=n=${n}:v=1:a=0[x]`); last = "[x]"; }
+    // the words over them: the opening line stands from the first frame, later ones come in (soft look: piece by piece, rising a little) and leave with their shot
+    plan.slots.forEach((s, i) => {
+      const key = (x?: EditSlot) => (x ? `${x.text.join("|")}#${!!x.panel}#${!!x.melt}` : ""); if (!s.text.length || (i > 0 && key(plan.slots[i - 1]) === key(s) && s.role !== "hook")) return;
+      let to = i + 1; while (to < n && key(plan.slots[to]) === key(s)) to++;             // the same words in the next shot stay where they are
+      shots[i].words.forEach((w, j) => {
+        const quiet = i === 0 && (j > 0 || !soft), from = at[i] + (quiet ? 0 : soft ? (i ? Math.round(over * 0.6) : 5) + j * 5 : 0), until = at[to] + (soft && to < n ? Math.round(over * 0.4) : 0), len = Math.max(2, until - from), inn = quiet || (!soft && !s.panel) ? 0 : soft ? 10 : 6, out = soft && to < n ? 6 : 0, T = (from / fps).toFixed(4);
+        filters.push(`${held(w.file, len)}${inn ? `,fade=t=in:s=0:n=${inn}:alpha=1` : ""}${out ? `,fade=t=out:s=${len - out}:n=${out}:alpha=1` : ""},setpts=N+${from}[t${i}_${j}]`);
+        filters.push(`${last}[t${i}_${j}]overlay=x=${w.x}:y='${w.y}${soft && inn ? `+${Math.round(H / 64)}*pow(max(0,1-(t-${T})/0.5),3)` : ""}':eof_action=pass:enable='between(t,${T},${((until - 0.5) / fps).toFixed(4)})'[o${i}_${j}]`); last = `[o${i}_${j}]`;
+      });
+    });
+    filters.push(`${last}format=yuv420p[vout]`);
     if (music) { args.push("-i", mediaPath(music.file)); filters.push(`[${k}:a]atrim=0:${total},asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, +total - 1.2).toFixed(2)}:d=1.2,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`); k++; }
     else filters.push(`${aLabels.join("")}concat=n=${n}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`);
     const out = path.join(outDir, `${name}.mp4`);

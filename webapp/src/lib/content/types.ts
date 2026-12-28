@@ -35,11 +35,13 @@ export type DayStatus = "brief" | "editing" | "in-review" | "awaiting-owner" | "
 /** One shot. text: a big line and a small one. "card" exists only in days made before the panel layout (a text scene without footage). */
 export interface EditSlot {
   role: "hook" | "body" | "proof" | "card" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean;
-  panel?: boolean;                                                                      // video: the words stand on a panel below the footage, instead of on it
+  panel?: boolean;                                                                      // video: a shot that says something (box look: on a panel below the footage, instead of on it)
+  melt?: boolean;                                                                       // video, soft look: footage of another shape than the platform; it covers a part of the frame and melts into the ground
   layout?: "panel" | "paper" | "photo"; kicker?: string; facts?: [string, string][]; cta?: string;   // pictures: which layout, product name, numbers from the spec, reply line
 }
-export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams }
+export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams; look?: "soft" }   // look: without it, the plan was made in the box look
 export interface EditParams {
+  look?: "soft" | "box";                // soft (the standard): full pictures, words on a soft shade, pictures melt into each other. box: words on a plain panel beside the picture
   pace: number; brightness: number; textScale: number; music: boolean; maxSlots?: number; hookSkip?: number; avoid?: string[];
   frame?: "auto" | "fill" | "framed";   // auto: footage of another shape (landscape in a vertical video) is shown whole on a blurred copy, not cropped thin
   cards?: boolean;                      // the words of the middle shots stand on a panel below the footage (default), instead of on the footage

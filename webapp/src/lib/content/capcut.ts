@@ -10,8 +10,8 @@ import { audit, load, transact } from "../store";
 import { platformById, type PlatformId } from "../agents/content";
 import { ffmpeg, probe, frameAt, mediaPath, dirs, ensureDirs, rel } from "./media";
 import { cube, type Tone } from "./grade";
-import { layout, COAL } from "./overlay";
-import { measureVideo, logoFile, brandOf, renderImage, toneOf } from "./render";
+import { layout } from "./overlay";
+import { measureVideo, logoFile, brandOf, png, renderImage, toneOf } from "./render";
 import { contentSettings } from "./plan";
 import { captionsFor } from "./day";
 import { numbers } from "./pick";
@@ -55,14 +55,15 @@ async function shotFile(plan: EditPlan, s: EditSlot, a: ContentAsset, out: strin
   const W = even(plan.w), H = even(plan.h), d = s.dur.toFixed(3), fps = 30, lut = path.join(tmp, `${path.basename(out)}.cube`);
   if (tone.glow || tone.lift) fs.writeFileSync(lut, cube(tone));
   const grade = tone.glow || tone.lift ? `format=gbrp,lut3d=file='${lut.replace(/\\/g, "/").replace(/:/g, "\\:")}',format=yuv420p` : "null";
-  // the shot stands where it stands in the agents' cut: full screen, or above the dark panel that holds the words
-  const at = layout(plan, s).photo, aw = even(at.w), ah = even(at.h), fit = `scale=${aw}:${ah}:force_original_aspect_ratio=increase:flags=lanczos,crop=${aw}:${ah}${aw === W && ah === H ? "" : `,pad=${W}:${H}:${at.x}:${at.y}:color=${COAL.replace("#", "0x")}`}`;
+  // the shot stands where it stands in the agents' cut: full screen, or (footage of another shape) above the dark ground that holds the words
+  const L = layout(plan, s), at = L.photo, aw = even(at.w), ah = even(at.h), fit = `scale=${aw}:${ah}:force_original_aspect_ratio=increase:flags=lanczos,crop=${aw}:${ah}${aw === W && ah === H ? "" : `,pad=${W}:${H}:${at.x}:${at.y}:color=${L.ground.replace("#", "0x")}`}`;
   const still = s.still || a.kind === "image";
   const input = a.kind === "image" ? ["-loop", "1", "-framerate", String(fps), "-t", d, "-i", mediaPath(a.file)]
     : still ? ["-ss", s.start.toFixed(3), "-i", mediaPath(a.file)] : ["-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(a.file)];
   const vf = a.kind !== "image" && still ? `trim=end_frame=1,loop=${Math.round(s.dur * fps)}:1:0,${fit},setsar=1,fps=${fps},format=yuv420p,${grade}` : `${fit},setsar=1,fps=${fps},trim=duration=${d},setpts=PTS-STARTPTS,format=yuv420p,${grade}`;
   const audio = !still && a.hasAudio ? ["-c:a", "aac", "-b:a", "160k"] : ["-an"];
-  await ffmpeg([...input, "-filter_complex", `[0:v]${vf}[v]`, "-map", "[v]", ...(audio[0] === "-an" ? [] : ["-map", "0:a?"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(fps), ...audio, "-t", d, "-movflags", "+faststart", "-y", out]);
+  const melt = s.melt && L.shade ? `${out}.png` : ""; if (melt) fs.writeFileSync(melt, png(L.shade!));
+  await ffmpeg([...input, ...(melt ? ["-i", melt] : []), "-filter_complex", melt ? `[0:v]${vf}[c];[c][1:v]overlay=0:0,format=yuv420p[v]` : `[0:v]${vf}[v]`, "-map", "[v]", ...(audio[0] === "-an" ? [] : ["-map", "0:a?"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(fps), ...audio, "-t", d, "-movflags", "+faststart", "-y", out]);
 }
 
 function readme(d: ContentDay, r: Render, files: { name: string; dur?: number; text?: string[] }[], nums: Map<string, number>): string {
@@ -93,7 +94,7 @@ export function computerUsePrompt(d: ContentDay, r: Render, zipName: string): st
     "1. Unzip it in Downloads. Read README.txt first.",
     `2. In CapCut: new project, ratio ${pl.ratio}. Import everything in shots/ plus endcard.png and music.* (if present).`,
     "3. Put the shots on the timeline in file-name order, then endcard.png at the end with the length given in README.txt.",
-    `4. Import captions_${r.plan.lang}.srt as captions. Style: bold white text, no outline, no box, on the dark panel below the footage (or the upper part of a full-screen shot), kept out of the top and bottom areas named in README.txt.`,
+    `4. Import captions_${r.plan.lang}.srt as captions. Style: bold white text, no outline, no box, on the calm lower part of the picture (or the dark area below the footage), kept out of the top and bottom areas named in README.txt.`,
     "5. Put the music on the audio track at a comfortable level, fade it out over the last second, and mute the shots' own sound.",
     "6. Add simple cut transitions only where they help; no stickers or extra text unless I ask.",
     `7. Export MP4, ${r.plan.w}x${r.plan.h}, 30 fps, to Downloads as KrakaCoal_${d.date}_${r.platform}_final.mp4. Stop and tell me when done; do not post anything.`,
