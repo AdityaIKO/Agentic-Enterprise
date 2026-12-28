@@ -9,8 +9,9 @@ import sharp from "sharp";
 import { dhash } from "./assets";
 
 const req = createRequire(import.meta.url);
-export const DATA_DIR = path.dirname(process.env.DATA_FILE || path.join(process.cwd(), "data", "store.json"));
-export const MEDIA_DIR = process.env.MEDIA_DIR || path.join(DATA_DIR, "media");
+// always full paths: .env.example gives short ones (./data/store.json), and mediaPath compares with a full one
+export const DATA_DIR = path.dirname(path.resolve(process.env.DATA_FILE || path.join("data", "store.json")));
+export const MEDIA_DIR = path.resolve(process.env.MEDIA_DIR || path.join(DATA_DIR, "media"));
 export const dirs = { assets: path.join(MEDIA_DIR, "assets"), thumbs: path.join(MEDIA_DIR, "thumbs"), renders: path.join(MEDIA_DIR, "renders"), packages: path.join(MEDIA_DIR, "packages"), tmp: path.join(MEDIA_DIR, "tmp") };
 export function ensureDirs() { for (const d of Object.values(dirs)) fs.mkdirSync(d, { recursive: true }); }
 /** Absolute path of a media file named relative to MEDIA_DIR; refuses anything that would leave it. */

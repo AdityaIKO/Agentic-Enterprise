@@ -212,3 +212,13 @@ test("end to end with ffmpeg: only the chosen clips, the CapCut pack, a polished
   const pkg = path.join(process.env.MEDIA_DIR!, "packages", date, "ig-reel"), mp4 = fs.readdirSync(pkg).find((f) => f.endsWith(".mp4"))!;
   assert.equal(fs.statSync(path.join(pkg, mp4)).size, fs.statSync(path.join(src, "polished.mp4")).size, "the polished file is what goes out");
 });
+
+test("the short data path of .env.example works: pictures are handed out, and nothing outside the media folder is", async () => {
+  const { spawnSync } = await import("node:child_process"), { pathToFileURL } = await import("node:url"), { createRequire } = await import("node:module"), os = await import("node:os");
+  const line = fs.readFileSync(path.join(process.cwd(), ".env.example"), "utf8").match(/^DATA_FILE=(.*)$/m)![1]; assert.ok(!path.isAbsolute(line), "the case this test is about");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "kc-short-"))), mod = (f: string) => pathToFileURL(path.join(process.cwd(), f)).href, env = { ...process.env, DATA_FILE: line, MEDIA_DIR: "", TSX_TSCONFIG_PATH: path.join(process.cwd(), "tsconfig.json") };
+  const code = `const m = await import(${JSON.stringify(mod("src/lib/content/media.ts"))}), { GET } = await import(${JSON.stringify(mod("src/app/api/content/file/route.ts"))}), fs = await import("node:fs"), path = await import("node:path"); m.ensureDirs(); const t = path.join(m.dirs.thumbs, "a.jpg"); fs.writeFileSync(t, "0123456789");
+    const get = (p, h = {}) => GET(new Request("http://x/?p=" + encodeURIComponent(p), { headers: h })), a = await get(m.rel(t)), b = await get(m.rel(t), { range: "bytes=2-4" }); console.log(JSON.stringify([a.status, await a.text(), b.status, await b.text(), b.headers.get("content-range"), (await get("../store.json")).status, (await get("thumbs/none.jpg")).status, m.MEDIA_DIR]));`;
+  const file = path.join(dir, "t.mts"); fs.writeFileSync(file, code); const r = spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(path.join(process.cwd(), "package.json")).resolve("tsx")).href, file], { cwd: dir, env, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(r.stdout || JSON.stringify(r.stderr.slice(-600))), [200, "0123456789", 206, "234", "bytes 2-4/10", 400, 404, path.join(dir, "data", "media")]); fs.rmSync(dir, { recursive: true, force: true });
+});
