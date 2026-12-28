@@ -56,6 +56,11 @@ test("the soft look: full pictures, words on a shade in the picture, footage of 
   const wideTv = planEdit(d, p, "yt-video", "A", lib); assert.ok(wideTv.slots.filter((x) => x.role !== "end" && ["e1", "p1"].includes(x.assetId!)).every((x) => x.melt), "a tall clip in a wide video melts at its side"); assert.ok(wideTv.slots.slice(1, -1).every((x) => !x.melt || x.text.length), "and its dark side is never empty");
 });
 
+test("the soft look adds no colour of its own: no pink or purple in any corner", () => {
+  const p = lineProduct("coconut", seedStore().products), lib = [asset("p1", { kind: "image", shot: "product", w: 1500, h: 1000 })], warm = /^#(0a0d12|1a2029|ff930f|fff|ffffff|c9ced6|ff4500|efeeeb|17140f|5d564c|cbc6bd|b83200|c23a00)$/i;
+  for (const pl of ["ig-feed", "ig-story", "linkedin", "x-post", "ig-reel", "yt-video"] as const) { const plan = planEdit({ ...day({ date: "2026-12-24" }), params: { ...DEFAULT_PARAMS } }, p, pl, "A", lib); for (const x of plan.slots) for (const c of layout(plan, x).back.match(/#[0-9a-f]{3,6}\b/gi) ?? []) assert.match(c, warm, `${pl} ${x.role}: ${c}`); }
+});
+
 test("the look is a choice: asked for in plain words, remembered, and never by accident", () => {
   const p = { ...DEFAULT_PARAMS };
   for (const t of ["remove the black box", "no black box please", "can the black box become a gradient", "use a gradient", "text over the image", "full image please", "tanpa kotak hitam"]) assert.equal(applyFeedback({ ...p, look: "box" }, t).params.look, "soft", t);

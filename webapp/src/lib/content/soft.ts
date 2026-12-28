@@ -6,7 +6,7 @@ import { platformById, LANGS } from "../agents/content";
 import { FLAME, INK, INK_SOFT, NIGHT, PAPER, brandmark, column, face, svg, type Area, type Item, type Layer, type Look, type Pen } from "./letters";
 import type { EditPlan, EditSlot } from "./types";
 
-const DUSK = "#1a2029", GLOW = "#8f1238", GREY = "#c9ced6";
+const DUSK = "#1a2029", GREY = "#c9ced6";
 const ease = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 /** 0 before a, 1 after b, softly in between (a may lie behind b). */
 const rise = (a: number, b: number) => (v: number) => ease((v - a) / (b - a));
@@ -18,13 +18,13 @@ export function soft(plan: EditPlan, slot: EditSlot, look: Look = {}): Layer {
   const u = Math.min(W, H) / 1080, S = (n: number) => Math.round(n * u), T = (n: number) => Math.round(n * u * k), two = (n: number) => 2 * Math.round(n / 2), deep = Math.min(0.97, 0.7 + 0.2 * scrim), full: Area = { x: 0, y: 0, w: W, h: H };
   const side = wide ? Math.round(W * 0.045) : Math.max(Math.round(W * 0.068), p.safeRight ?? 0);
   const pen = (o: Partial<Pen> = {}): Pen => ({ parts: [], boxes: [], lang: plan.lang, rtl, left: side, right: W - side, onPhoto: true, mid: !wide, steps: [], ...o });
-  // the ground: night blue, a little lighter towards the foot, with a low red glow in one corner
-  const sky = `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${NIGHT}"/><stop offset="1" stop-color="${DUSK}"/></linearGradient><radialGradient id="low" gradientUnits="userSpaceOnUse" cx="${rtl && wide ? W : wide ? 0 : W}" cy="${H}" r="${Math.round(Math.min(W, H) * 0.62)}"><stop offset="0" stop-color="${GLOW}" stop-opacity="0.5"/><stop offset="0.5" stop-color="${GLOW}" stop-opacity="0.16"/><stop offset="1" stop-color="${GLOW}" stop-opacity="0"/></radialGradient>`;
+  // the ground: night blue, a little lighter towards the foot. No coloured glow: the only colour is the brand's orange and what the photo shows
+  const sky = `<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${NIGHT}"/><stop offset="1" stop-color="${DUSK}"/></linearGradient>`;
   /** The ground laid over the picture, as strong at each height (or, across, at each width) as the curve says. */
   const veil = (f: Curve, across = false, fill = "") => {
     const n = 40, len = across ? W : H, stops = Array.from({ length: n + 1 }, (_, i) => `<stop offset="${(i / n).toFixed(3)}" stop-color="#fff" stop-opacity="${Math.min(1, Math.max(0, f((len * i) / n))).toFixed(3)}"/>`).join(""), all = `width="${W}" height="${H}"`;
     return { defs: `${fill ? "" : sky}<linearGradient id="v" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${across ? W : 0}" y2="${across ? 0 : H}">${stops}</linearGradient><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" ${all}><rect ${all} fill="url(#v)"/></mask>`,
-      body: `<g mask="url(#m)">${fill ? `<rect ${all} fill="${fill}"/>` : `<rect ${all} fill="url(#sky)"/><rect ${all} fill="url(#low)"/>`}</g>` };
+      body: `<g mask="url(#m)">${fill ? `<rect ${all} fill="${fill}"/>` : `<rect ${all} fill="url(#sky)"/>`}</g>` };
   };
   const done = (q: Pen, v: { defs: string; body: string }, mark: { svg: string; area: Area }, photo: Area = full, ground = NIGHT): Layer => {
     const cut = [...new Set([...(q.steps ?? []), q.parts.length])].sort((a, b) => a - b), steps = cut.slice(0, -1).map((a, i) => q.parts.slice(a, cut[i + 1]).join("")).filter(Boolean).map((x) => svg(W, H, x));
