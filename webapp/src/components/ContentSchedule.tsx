@@ -23,8 +23,9 @@ export function ContentSchedule({ settings, tokenSet, paired, pairCode }: { sett
         <label className="switch"><span>Make content every day<small>One idea, cut for every platform below, waiting for your OK.</small></span><input type="checkbox" role="switch" checked={c.on} onChange={(e) => setC({ ...c, on: e.target.checked })} /></label>
         <div className="form-grid" style={{ marginTop: 14 }}>
           <label><span>The idea comes at</span><input type="time" value={c.briefTime} onChange={(e) => setC({ ...c, briefTime: e.target.value })} /></label><label><span>Editing starts at</span><input type="time" value={c.editTime} onChange={(e) => setC({ ...c, editTime: e.target.value })} /></label>
-          <label><span>Video length, seconds</span><input type="number" min={8} max={60} value={c.seconds} onChange={(e) => setC({ ...c, seconds: +e.target.value })} /></label><label><span>Words on the pictures in</span><select value={c.screenLang} onChange={(e) => setC({ ...c, screenLang: e.target.value as never })}>{LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label></div>
-        <p className="mute" style={{ margin: "12px 0 0" }}>Times are Jakarta time unless you changed the server&apos;s clock.</p>
+          <label><span>Video length, seconds</span><input type="number" min={8} max={60} value={c.seconds} onChange={(e) => setC({ ...c, seconds: +e.target.value })} /></label><label><span>Words on the pictures in</span><select value={c.screenLang} onChange={(e) => setC({ ...c, screenLang: e.target.value as never })}>{LANGS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+          <label><span>Look of pictures and videos</span><select value={c.style?.params.look ?? "soft"} onChange={(e) => setC({ ...c, style: { params: { ...(c.style?.params ?? {}), look: e.target.value as "soft" | "box" }, notes: c.style?.notes ?? [] } })}><option value="soft">Full picture, soft shade under the words</option><option value="box">Plain box beside the picture</option></select></label></div>
+        <p className="mute" style={{ margin: "12px 0 0" }}>A new look starts with the next idea. Times are Jakarta time unless you changed the server&apos;s clock.</p>
       </div>
       <h3>Where and when</h3>
       <div className="card">{shown.map((p) => { const on = c.platforms.includes(p.id); return (

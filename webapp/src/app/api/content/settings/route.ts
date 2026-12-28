@@ -29,6 +29,7 @@ export async function PATCH(req: Request) {
     if (b.pair) c.telegram = { ...c.telegram, pairCode: String(crypto.randomInt(100000, 999999)) };
     if (b.unpair) c.telegram = {};
     if (b.resetStyle) delete c.style;
+    const look = b.style?.params?.look; if (!b.resetStyle && (look === "soft" || look === "box")) c.style = { params: { ...(c.style?.params ?? {}), look }, notes: c.style?.notes ?? [] };
     s.settings.content = c; return c;
   });
   return NextResponse.json({ settings: { ...out, telegram: { paired: !!out.telegram?.chatId, pairCode: out.telegram?.pairCode } } });
