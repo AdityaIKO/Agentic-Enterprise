@@ -5,6 +5,19 @@ import { graph, pageAccess, MetaError, type MetaConfig, type Transport } from ".
 
 export const META_PLATFORMS: PlatformId[] = ["ig-feed", "ig-reel", "ig-story", "ig-story-video", "fb-feed", "fb-story", "fb-story-video"];
 export const isMetaPlatform = (p: PlatformId) => META_PLATFORMS.includes(p);
+/** How each post of a day leaves: by itself after the OK, by itself as soon as the owner turns it on, or by the owner's hand (no way to post there yet). */
+export type WayOut = "auto" | "could" | "hand";
+export const wayOut = (p: PlatformId, o: { autoPost?: PlatformId[]; ready: boolean; test?: boolean }): WayOut => (!isMetaPlatform(p) ? "hand" : o.ready && !o.test && o.autoPost?.includes(p) ? "auto" : "could");
+/** Why an edit ended without posts, for somebody who does not read error messages. */
+export function whyFailed(log: { text: string }[]): string {
+  const t = [...log].reverse().find((l) => l.text.startsWith("Failed: "))?.text.slice(8) ?? "";
+  if (/\bspawn\b/i.test(t)) return "The video tool did not start. Run npm run doctor in the webapp folder.";
+  if (/no such file|ENOENT/i.test(t)) return "KCMAS could not open one of its files.";
+  if (/no platforms/i.test(t)) return "No platform is chosen. Turn one on under Schedule.";
+  if (/no space|ENOSPC/i.test(t)) return "The disk of this computer is full.";
+  if (/took too long|ETIMEDOUT|timeout/i.test(t)) return "It took too long. Close other heavy programs, or use fewer or shorter clips.";
+  return t ? `What went wrong: ${t.replace(/\[[^\]]*\]\s*/g, "").slice(0, 160)}` : "KCMAS did not write down why.";
+}
 export interface Posted { id: string; url?: string }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

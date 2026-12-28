@@ -99,3 +99,10 @@ test("setup check: finds the Page and its Instagram, names missing permissions a
   assert.equal(ends.endsAt?.toISOString().slice(0, 10), "2027-01-15"); assert.equal((await checkMeta(cfg, fake({ "GET me/accounts": {} }).t)).missing, null);
   assert.match(plain(new MetaError("Invalid appsecret_proof provided in the API argument", 100)), /app secret does not belong/); assert.match(plain(new MetaError("Error validating access token", 190)), /does not accept this token/); assert.match(plain(new TypeError("fetch failed")), /did not answer/);
 });
+
+test("where a post goes: by itself only when connected and switched on, by hand where KCMAS cannot post; a failed edit is explained in plain words", async () => {
+  const { wayOut, whyFailed } = await import("./publish"), on = { autoPost: ["ig-reel", "tiktok"] as never[], ready: true };
+  assert.deepEqual([wayOut("ig-reel", on), wayOut("ig-reel", { ...on, ready: false }), wayOut("ig-reel", { ...on, test: true }), wayOut("fb-feed", on)], ["auto", "could", "could", "could"]);
+  for (const p of ["tiktok", "yt-short", "linkedin", "wa-status"] as const) assert.equal(wayOut(p, on), "hand", p);
+  const f = (t: string) => whyFailed([{ text: "Editing started" }, { text: `Failed: ${t}` }]); assert.match(f("ffmpeg failed: [in#0 @ 0x1f] Error opening input: No such file or directory"), /could not open one of its files/); assert.match(f("spawn /x/ffmpeg ENOENT"), /did not start/); assert.match(f("ENOSPC: no space left on device"), /disk/); assert.doesNotMatch(f("ffmpeg failed: [abc @ 0x1] strange thing"), /0x1/); assert.match(whyFailed([]), /did not write down/);
+});
