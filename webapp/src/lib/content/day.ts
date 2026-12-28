@@ -21,6 +21,7 @@ import { editorReview, assetReview, marketingReview, complianceReview, supervise
 import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
+import { binDue, eraseAssets } from "./library";
 import type { ContentDay, EditParams, Render, Review, Version } from "./types";
 
 // ---------------------------------------------------------------- time (server local time; the app sets Jakarta time by default)
@@ -29,7 +30,7 @@ export const localHHMM = (d = new Date()) => `${String(d.getHours()).padStart(2,
 
 // ---------------------------------------------------------------- notifications (the Telegram bot subscribes; the app works without it)
 type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes" | "published" | "publish_failed"; url?: string; error?: string; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
-const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number } | null; __insightsAt?: number };
+const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number } | null; __insightsAt?: number; __binAt?: number };
 export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= []).push(fn); };
 const notify = (n: Note) => { for (const fn of g.__contentListeners ?? []) { try { fn(n); } catch { /* a listener must never break the pipeline */ } } };
 export const jobRunning = () => g.__contentJob ?? null;
@@ -231,6 +232,7 @@ async function readDue() {
 
 /** One scheduler pass. Makes the brief, starts editing, follows decisions, sends packages when their time comes. */
 export async function contentTick(now = new Date()) {
+  if (Date.now() - (g.__binAt ?? 0) > 3600000) { g.__binAt = Date.now(); if (binDue(load()).length) transact((s) => eraseAssets(s, binDue(s), "Asset manager")); }   // the bin empties itself after 30 days
   const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [], posts: { dayId: string; platform: PlatformId; file: string; caption: string }[] = [];
   update((s) => {
     const before = JSON.stringify([s.contentDays, s.contentAssets?.map((a) => a.used.length)]);
@@ -239,7 +241,7 @@ export async function contentTick(now = new Date()) {
     if (!d && hhmm >= cfg.briefTime) { d = ensureBrief(s, date); out.push({ kind: "brief", day: d }); }
     for (const x of s.contentDays ?? []) {
       sync(s, x);
-      const stale = x.status === "editing" && (!g.__contentJob || g.__contentJob.dayId !== x.id) && Date.now() - Date.parse(x.log.at(-1)?.t ?? x.createdAt) > 20 * 60000;
+      const last = Date.parse(x.log.at(-1)?.t ?? x.createdAt), stale = x.status === "editing" && (!g.__contentJob || g.__contentJob.dayId !== x.id) && (last < Date.now() - process.uptime() * 1000 /* begun before this start of KCMAS: nobody works on it any more */ || Date.now() - last > 20 * 60000);
       if (stale) { x.status = x.versions.length ? "changes" : "brief"; log(x, "Editor", "Editing was interrupted (server restart); trying again"); }
     }
     // editing starts by itself after the edit time once the brief's footage is in the library; with too little footage it waits (the owner can still press Start)
