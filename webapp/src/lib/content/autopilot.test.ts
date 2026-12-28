@@ -7,7 +7,8 @@ import { spawn } from "node:child_process";
 import { seedStore } from "../seed";
 import { load, save, transact, propose } from "../store";
 import { makeBrief, contentSettings, defaultContentSettings } from "./plan";
-import { applyAutopilot, contentTick, dayFor, daysOn, dayNow, decideDay, localDate, outlet, release, seenToday } from "./day";
+import { applyAutopilot, contentTick, dayFor, daysOn, dayNow, decideDay, handList, handZip, localDate, markPosted, outlet, release, seenToday } from "./day";
+import { handDue } from "./byhand";
 import { holds } from "./review";
 import { outcome } from "./learn";
 import { lookAtFinal } from "./board";
@@ -93,6 +94,15 @@ test("the last look says what must not go out unseen; a matter of taste holds no
   const ep = { baseUrl: "http://x", model: "m" } as never, rs = [render("ig-reel"), render("fb-reel"), render("ig-feed", "a.jpg"), render("linkedin", "b.jpg")], say = (issues: unknown[]) => ({ ep, grab: async () => Buffer.from("x"), fetch: (async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ issues }) } }], content: [{ type: "text", text: JSON.stringify({ issues }) }] }), { status: 200, headers: { "content-type": "application/json" } })) as never });
   const a = await lookAtFinal(rs, say([{ frame: 2, problem: "photo does not fit", fix: "photo", stop: true }, { frame: 3, problem: "a bit dark", stop: false }])); assert.ok("stop" in a, JSON.stringify(a)); assert.deepEqual((a as { stop: string[] }).stop, ["ig-feed"]);
   const b = await lookAtFinal(rs, say([{ frame: 1, problem: "words cut off" }])); assert.deepEqual((b as { stop: string[] }).stop, ["ig-reel", "fb-reel"], "every video is cut from the same shots");
+});
+
+test("for you to post: what KCMAS cannot upload is ready with its captions at once, ticked off by hand, and what is left from yesterday stays", async () => {
+  const w = world({ fail: (p) => (p === "fb-feed" ? new PostError("Meta said no") : null) }); outlet.connections = () => ({ meta: true, youtube: false, linkedin: false }); transact((s) => { made(s, 1); made(s, 2, [{ id: "tiktok:contrast", note: "hard to read" }]); }); assert.equal(handList(load(), at("10:00")).length, 0, "not before it is approved"); transact((s) => applyAutopilot(s, D));
+  let l = handList(load(), at("10:00")); const by = (n: number) => l.filter((x) => x.slot === n).map((x) => x.platform).sort(); assert.deepEqual(by(1), ["linkedin", "tiktok", "wa-status", "yt-short"]); assert.deepEqual(by(2), ["linkedin", "wa-status", "yt-short"], "a post that is held back is not handed over"); assert.ok(l.every((x) => !x.due)); assert.deepEqual(l.map((x) => x.time), [...l.map((x) => x.time)].sort());
+  await w.tick("16:45"); l = handList(load(), at("16:45")); assert.deepEqual(l.filter((x) => x.due).map((x) => x.platform), ["wa-status", "linkedin", "fb-feed"], "their time has come, and the upload that was refused is here too"); assert.match(l.find((x) => x.platform === "fb-feed")!.why!, /Meta said no/); assert.equal(handDue(dayFor(load(), D)!), 3); assert.equal(w.count("linkedin"), 0);
+  const z = handZip(load(), l).toString("latin1"); for (const n of [`${D} 14.00 LinkedIn post/KrakaCoal_linkedin_${D}_1.mp4`, `${D} 14.00 LinkedIn post/caption English.txt`, `${D} 19.00 LinkedIn post/KrakaCoal_linkedin_${D}_2.mp4`]) assert.ok(z.includes(n), n);
+  transact((s) => markPosted(s, `CD-${D}`, "linkedin", true)); l = handList(load(), at("16:45")); assert.ok(l.at(-1)!.done && l.at(-1)!.platform === "linkedin", "done goes to the end"); assert.equal(handDue(dayFor(load(), D)!), 2); transact((s) => markPosted(s, `CD-${D}`, "linkedin", false)); assert.equal(handDue(dayFor(load(), D)!), 3); transact((s) => markPosted(s, `CD-${D}`, "linkedin", true)); assert.throws(() => transact((s) => markPosted(s, `CD-${D}`, "x-post", true)), /not ready/);
+  l = handList(load(), at("08:00", "2027-03-11")); assert.ok(l.length > 0 && l.every((x) => x.due && !x.done) && !l.some((x) => x.platform === "linkedin" && x.slot === 1)); assert.equal(handList(load(), at("08:00", "2027-03-12")).length, 0);
 });
 
 test("tidy: drafts go after 3 days, copies after 30, finished files after 90; the library and unknown folders are never touched", async () => {

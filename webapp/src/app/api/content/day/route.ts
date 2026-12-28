@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { load, transact } from "@/lib/store";
-import { ensureBrief, runEdit, decideDay, requestChanges, release, localDate, dayFor, jobRunning } from "@/lib/content/day";
+import { ensureBrief, runEdit, decideDay, requestChanges, release, markPosted, localDate, dayFor, jobRunning } from "@/lib/content/day";
 import { limited, clientKey } from "@/lib/office/limit";
 import { isLine } from "@/lib/content/lines";
 import { angleById, dayId } from "@/lib/content/plan";
@@ -19,7 +19,7 @@ export async function GET(req: Request) {
 /** Owner actions on one post of a day (slot 1 or 2): new brief, edit now, OK, changes, skip, let a held post go. OK and skip use the same governance as the Today page. */
 export async function POST(req: Request) {
   const lim = limited(`content:${clientKey(req)}`, 20); if (!lim.ok) return NextResponse.json({ error: `Too many requests. Try again in ${Math.ceil(lim.retryInMs / 1000)} s.` }, { status: 429 });
-  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string; ids?: string[]; first?: string; mode?: string; slot?: number; platform?: string };
+  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string; ids?: string[]; first?: string; mode?: string; slot?: number; platform?: string; on?: boolean };
   const date = b.date ?? localDate(), slot = slotOf(b.slot), id = dayId(date, slot);
   try {
     switch (b.action) {
@@ -28,6 +28,7 @@ export async function POST(req: Request) {
       case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. It goes out at the posting times." });
       case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Stopped. Nothing more of this post goes out." });
       case "release": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => release(s, id, pl.id)); return NextResponse.json({ ok: true, message: `${pl.name}: it goes out at its time, or in a minute if that has passed.` }); }
+      case "posted": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => markPosted(s, id, pl.id, b.on !== false)); return NextResponse.json({ ok: true }); }
       case "changes": {
         const text = (b.text ?? "").trim().slice(0, 500); if (text.length < 3) return NextResponse.json({ error: "Say what should change" }, { status: 400 });
         const f = transact((s) => requestChanges(s, id, text)); void runEdit(id);

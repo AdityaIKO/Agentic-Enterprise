@@ -6,6 +6,7 @@ import { platformById } from "../agents/content";
 import { contentSettings, daysOn } from "../content/plan";
 import type { ContentDay } from "../content/types";
 import { NET, type Connected } from "../content/channels";
+import { handDue } from "../content/byhand";
 import { briefing, type BriefItem } from "../agents/briefing";
 import { receivables } from "../agents/finance";
 import { followUpCandidates } from "../agents/followup";
@@ -77,7 +78,8 @@ function one(s: Store, day: ContentDay | undefined, a: Around): TeamRow {
     if (back) missing.push({ text: `${s_(back, "post is", "posts are")} held back, look at ${back === 1 ? "it" : "them"}`, href: `/content?post=${day.slot ?? 1}`, hot: true });
     if (day.status === "failed") missing.push({ text: "Editing failed: open it to see why", href, hot: true });
     if (day.status === "brief") { const short = day.needs.filter((n) => n.have < n.min); missing.push(...short.map((n) => ({ text: `${s_(n.min - n.have, "more photo or clip", "more photos or clips")}: ${n.shot}`, href: "/content?tab=library" }))); if (!short.length) missing.push({ text: now < cfg.editTime ? `Editing starts at ${cfg.editTime}` : "Editing starts within a minute", href }); }
-    const wrong = plats.filter((p) => day.published?.[p]?.error && !day.published[p]?.retry); if (wrong.length) missing.push({ text: `${wrong.map((p) => platformById(p).name).join(", ")}: could not be posted`, href, hot: true });
+    const wrong = plats.filter((p) => day.published?.[p]?.error && !day.published[p]?.retry); if (wrong.length) missing.push({ text: `${wrong.map((p) => platformById(p).name).join(", ")}: could not be posted`, href: "/content?tab=post", hot: true });
+    const mine = handDue(day); if (mine) missing.push({ text: `${s_(mine, "post")} for you to upload by hand`, href: "/content?tab=post" });
     const next = day.status === "approved" ? day.platforms.filter((p) => !day.packaged[p.platform]).sort((x, y) => x.time.localeCompare(y.time))[0] : undefined; if (next) missing.push({ text: `Next: ${platformById(next.platform).name} at ${next.time}`, href });
   }
   return { id: "content", name: "Content", sub: "Posts and videos", href, done, total: day?.status === "skipped" ? 0 : plats.length, part: made ? plats.length - done : 0, unit: "posts", none: cfg.on ? "Skipped today" : "Switched off", work: day ? { text: day.title, sub: DAY_STATE[day.status] ?? day.status, href } : null, missing };

@@ -73,6 +73,7 @@ export interface ContentDay {
   test?: boolean;                                      // made from test footage, not real assets
   auto?: boolean;                                      // approved by the owner's standing OK (autopilot), not looked at one by one
   held?: Partial<Record<PlatformId, string>>;          // autopilot: not posted there, and why; the owner can still let it go
+  handed?: Partial<Record<PlatformId, string>>;        // when the owner ticked "I posted it"
   published?: Partial<Record<PlatformId, Outcome>>;    // what KCMAS posted itself, or why it could not
   insights?: Partial<Record<PlatformId, { at: string; reach?: number; interactions?: number; error?: string }>>;   // how a post did, read back from Meta
   footage?: FootagePick;                               // footage the owner chose for this day; without it the editor chooses from the library

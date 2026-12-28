@@ -15,7 +15,8 @@ import { planEdit, applyFeedback } from "./edit";
 import { footageChange, flaggedPicks } from "./footage";
 import { learnTaste, insightsDue } from "./learn";
 import { renderPlan, logoFile } from "./render";
-import { readInsights, sendOut } from "./publish";
+import { readInsights, sendOut, wayOut } from "./publish";
+import { handPosts, type HandPost } from "./byhand";
 import { connections } from "./social";
 import { canAuto, NET, TWIN } from "./channels";
 import { metaConfig } from "../meta/graph";
@@ -224,6 +225,20 @@ export function dayZip(s: Store, d: ContentDay): Buffer {
   files.push({ name: "README.txt", data: Buffer.from(`KrakaCoal content for ${d.date}: ${d.title}\nPost each file on its platform with the caption in the same folder. Captions other than English went through the Linguist agent; its notes on the Content page say whether a language model checked the meaning or only its rules ran.\nPosting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}\n`) });
   return zip(files);
 }
+
+/** Files and captions of the posts the owner sends by hand, one folder each, named by time so they come in the right order. */
+export function handZip(s: Store, list: HandPost[]): Buffer {
+  const files: { name: string; data: Buffer }[] = [];
+  for (const x of list) { const d = (s.contentDays ?? []).find((y) => y.id === x.dayId); if (!d || !fs.existsSync(mediaPath(x.file))) continue; const dir = `${x.date} ${x.time.replace(":", ".")} ${x.name.replace(/[^\w ]+/g, "").trim()}`; files.push({ name: `${dir}/KrakaCoal_${x.platform}_${x.date}_${x.slot}.${x.file.split(".").pop()}`, data: fs.readFileSync(mediaPath(x.file)) }); for (const c of caps(s, d, x.platform)) files.push({ name: `${dir}/caption ${c.name.replace(/[^\w ]+/g, "").trim() || c.lang}.txt`, data: Buffer.from(c.text + "\n") }); }
+  return zip(files);
+}
+/** The owner ticks a post he sent himself, or takes the tick back. */
+export function markPosted(s: Store, id: string, platform: PlatformId, on: boolean, actor = "owner") {
+  const d = (s.contentDays ?? []).find((x) => x.id === id); if (!d?.platforms.some((p) => p.platform === platform) || !["approved", "done"].includes(d.status)) throw new Error("This post is not ready yet");
+  if (on) (d.handed ??= {})[platform] = new Date(outlet.now()).toISOString(); else if (d.handed) delete d.handed[platform]; log(d, actor === "owner" ? "Owner" : actor, `${platformById(platform).name}: ${on ? "posted by hand" : "not posted yet"}`);
+}
+/** Everything the owner has to post himself, today and what is left from yesterday. */
+export function handList(s: Store, now = new Date()): HandPost[] { const cfg = contentSettings(s), ready = outlet.connections(); return handPosts(s, localDate(now), localHHMM(now), (p, d) => wayOut(p, { autoPost: cfg.autoPost, ready, test: d.test })); }
 
 /** What approving the final edit will do, said plainly in the proposal: which platforms KCMAS posts itself and which come to the owner to post. */
 export function autoText(s: Store, d: ContentDay): string {
