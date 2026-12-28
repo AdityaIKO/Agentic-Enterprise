@@ -1,9 +1,10 @@
 "use client";
 /** Asset library: upload photos, clips and music with their product line and shot type; see quality notes; fix tags; archive.
  *  Tick files to choose today's footage: the editor then cuts only those (or those first), in the order they were ticked. */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { send } from "./Actions";
+import { Icon } from "./Icon";
 import { LINES } from "@/lib/content/lines";
 import { SHOT_TYPES, type ContentAsset, type FootagePick } from "@/lib/content/types";
 import { numbers, whyNotUsable, ownerOrder } from "@/lib/content/pick";
@@ -28,19 +29,23 @@ export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAs
   const shown = useMemo(() => assets.filter((a) => !a.archived && (!fLine || a.line === fLine) && (!fKind || a.kind === fKind)), [assets, fLine, fKind]);
   const upload = async () => {
     const files = input.current?.files; if (!files?.length) return setMsg(["Choose one or more files"]);
-    setBusy(true); setMsg([`Uploading ${files.length} file(s)…`]); const f = new FormData();
-    for (const x of Array.from(files)) f.append("file", x); f.append("line", line); f.append("shot", shot); f.append("note", note); f.append("rights", rights ? "yes" : "no");
-    const res = await fetch("/api/content/assets", { method: "POST", body: f }); const j = await res.json().catch(() => ({ error: "Upload failed" })); setBusy(false);
-    setMsg(j.error ? [j.error] : j.results.map((x: { name: string; ok: boolean; error?: string; level?: string; flags?: string[] }) => x.ok ? `${x.name}: added (${x.level}${x.flags?.length ? `: ${x.flags.join("; ")}` : ""})` : `${x.name}: not added. ${x.error}`));
+    setBusy(true); const all = Array.from(files), done: string[] = [];
+    for (const [i, x] of all.entries()) {                                                               // one at a time: the web address takes at most 100 MB in one go, and you see how far it is
+      setMsg([...done, `${x.name}: uploading, ${i + 1} of ${all.length} …`]); const f = new FormData(); f.append("file", x); f.append("line", line); f.append("shot", shot); f.append("note", note); f.append("rights", rights ? "yes" : "no");
+      const res = await fetch("/api/content/assets", { method: "POST", body: f }).catch(() => null), j = await res?.json().catch(() => null), y = j?.results?.[0] as { ok: boolean; error?: string; level?: string; flags?: string[] } | undefined;
+      done.push(y?.ok ? `${x.name}: added (${y.level}${y.flags?.length ? `: ${y.flags.join("; ")}` : ""})` : `${x.name}: not added. ${y?.error ?? j?.error ?? (res?.status === 413 ? "Over the web address a file may have at most 100 MB. Trim it, or open KCMAS on the Mac itself (http://localhost:3000)." : "The upload broke off. Try this file again.")}`);
+    }
+    setBusy(false); setMsg(done);
     if (input.current) input.current.value = ""; r.refresh();
   };
   const patch = async (id: string, body: Record<string, unknown>) => { if (await send(`/api/content/assets/${id}`, body, "PATCH")) r.refresh(); };
+  const [look, setLook] = useState<ContentAsset | null>(null);
   const live = assets.filter((a) => !a.archived), count = (l: string) => live.filter((a) => a.line === l && a.kind !== "music").length, [over, setOver] = useState(false), [names, setNames] = useState<string[]>([]);
   const drop = (l: FileList | null) => { if (!l?.length || !input.current) return; const d = new DataTransfer(); for (const x of Array.from(l)) d.items.add(x); input.current.files = d.files; setNames(Array.from(l).map((x) => x.name)); };
   return (
     <div>
-      <details className="card more" open={!live.length || undefined}><summary>Add photos, clips or music</summary>
-        <label onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); drop(e.dataTransfer.files); }} className="empty" style={{ display: "block", cursor: "pointer", borderColor: over ? "var(--fire)" : undefined }}><b>{names.length ? `${names.length} ${names.length === 1 ? "file" : "files"} chosen` : "Drop files here, or click to choose"}</b>{names.length ? names.slice(0, 4).join(", ") + (names.length > 4 ? ` and ${names.length - 4} more` : "") : "JPG, PNG, WebP, MP4, MOV, MP3 or M4A, up to 300 MB each"}<input ref={input} type="file" multiple className="hide" onChange={(e) => setNames(Array.from(e.target.files ?? []).map((x) => x.name))} accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.m4v,audio/mpeg,audio/mp4,audio/wav,.m4a" /></label>
+      <details className="card more" open={!live.length || msg.length > 0 || undefined}><summary>Add photos, clips or music</summary>
+        <label onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); drop(e.dataTransfer.files); }} className="empty" style={{ display: "block", cursor: "pointer", borderColor: over ? "var(--fire)" : undefined }}><b>{names.length ? `${names.length} ${names.length === 1 ? "file" : "files"} chosen` : "Drop files here, or click to choose"}</b>{names.length ? names.slice(0, 4).join(", ") + (names.length > 4 ? ` and ${names.length - 4} more` : "") : "JPG, PNG, WebP, MP4, MOV, MP3 or M4A. Up to 100 MB each over the web address, 300 MB on the Mac itself"}<input ref={input} type="file" multiple className="hide" onChange={(e) => setNames(Array.from(e.target.files ?? []).map((x) => x.name))} accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm,.m4v,audio/mpeg,audio/mp4,audio/wav,.m4a" /></label>
         <div className="form-grid"><label><span>Product</span><select value={line} onChange={(e) => setLine(e.target.value)}><option value="">Choose</option>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All products (music, factory)</option></select></label>
           <label><span>What it shows</span><select value={shot} onChange={(e) => setShot(e.target.value)}><option value="">Choose</option>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label><span>Note</span><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Optional" /></label></div>
         {shot && <p className="mute" style={{ margin: "8px 0 0" }}>{SHOT_TYPES.find((s) => s.id === shot)?.hint}.</p>}
@@ -58,7 +63,8 @@ export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAs
       {!shown.length && <div className="empty"><b>Nothing here yet</b>{live.length ? "Choose another product or kind." : "Your own photos make the posts. Five good ones per product are a strong start."}</div>}
       <div className="media-grid" style={{ gridTemplateColumns: "repeat(auto-fill,minmax(158px,1fr))" }}>{shown.map((a) => { const no = whyNotUsable(a), at = sel.indexOf(a.id); return (
         <article key={a.id} className="media-card" style={at >= 0 ? { borderColor: "var(--fire)", boxShadow: "0 0 0 2px var(--fire)" } : undefined}>
-          {a.kind === "music" ? <div style={{ padding: 12 }}><audio src={file(a.file)} controls preload="none" style={{ width: "100%" }} /></div> : a.thumb && <button type="button" disabled={!!no} onClick={() => toggle(a.id)} aria-pressed={at >= 0} title={no ?? "Use it today"} style={{ all: "unset", display: "block", position: "relative", cursor: no ? "default" : "pointer", width: "100%" }}><img src={file(a.thumb)} alt={a.original} loading="lazy" style={{ aspectRatio: "1", objectFit: "cover" }} />{at >= 0 && <b className="count" style={{ position: "absolute", top: 10, right: 10, width: 28, height: 28, borderRadius: 14, fontSize: 14 }}>{at + 1}</b>}{a.kind === "video" && <span className="tag" style={{ position: "absolute", left: 10, bottom: 10 }}>{a.duration?.toFixed(0)} s</span>}</button>}
+          {a.kind === "music" ? <div style={{ padding: 12 }}><audio src={file(a.file)} controls preload="none" style={{ width: "100%" }} /></div> : a.thumb && <div style={{ position: "relative" }}><button type="button" disabled={!!no} onClick={() => toggle(a.id)} aria-pressed={at >= 0} title={no ?? "Use it today"} style={{ all: "unset", display: "block", position: "relative", cursor: no ? "default" : "pointer", width: "100%" }}><img src={file(a.thumb)} alt={a.original} loading="lazy" style={{ aspectRatio: "1", objectFit: "cover" }} />{at >= 0 && <b className="count" style={{ position: "absolute", top: 10, right: 10, width: 28, height: 28, borderRadius: 14, fontSize: 14 }}>{at + 1}</b>}{a.kind === "video" && <span className="tag" style={{ position: "absolute", left: 10, bottom: 10 }}>{a.duration?.toFixed(0)} s</span>}</button>
+            <button type="button" className="look" onClick={() => setLook(a)} aria-label={`${a.kind === "video" ? "Play" : "Look at"} ${a.original}`} title={a.kind === "video" ? "Play" : "Look"}><Icon name={a.kind === "video" ? "play" : "zoom"} size={18} /></button></div>}
           <div className="in"><div className="row" style={{ margin: 0, gap: 6, flexWrap: "nowrap" }}><b>#{nums.get(a.id)}</b><span className="mute small" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{a.original}</span></div>
             {a.kind === "music" && <label className="small"><input type="checkbox" disabled={!!no} checked={at >= 0} onChange={() => toggle(a.id)} /> Use it today</label>}
             {a.quality.level !== "good" && <p className={`small ${a.quality.level === "bad" ? "bad" : "warn"}`} style={{ margin: "6px 0 0" }}>{a.quality.level === "bad" ? "Not used. " : ""}{a.quality.flags[0]}</p>}
@@ -67,6 +73,17 @@ export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAs
               {a.quality.flags.length > 1 && <ul className="tight">{a.quality.flags.slice(1).map((f, i) => <li key={i}>{f}</li>)}</ul>}
               <div className="row" style={{ marginBottom: 0 }}>{!a.rights && <button className="btn sm" onClick={() => patch(a.id, { rights: true })}>I may use it</button>}<button className="btn sm alt" onClick={() => patch(a.id, { archived: true })} title="Hidden from the editor; the file is kept">Hide</button></div></details></div>
         </article>); })}</div>
+      {look && <Look a={look} n={nums.get(look.id)} no={whyNotUsable(look)} on={sel.includes(look.id)} toggle={() => toggle(look.id)} close={() => setLook(null)} />}
     </div>
   );
+}
+
+/** One photo or clip in full, to judge it before it is used. */
+function Look({ a, n, no, on, toggle, close }: { a: ContentAsset; n?: number; no: string | null; on: boolean; toggle: () => void; close: () => void }) {
+  const box = useRef<HTMLDialogElement>(null), [bad, setBad] = useState(false); useEffect(() => { box.current?.showModal(); }, []);
+  return <dialog ref={box} className="viewer" onClose={close} onClick={(e) => { if (e.target === box.current) box.current?.close(); }} aria-label={a.original}>
+    {a.kind === "video" ? <video src={file(a.file)} poster={a.thumb ? file(a.thumb) : undefined} controls autoPlay playsInline onError={() => setBad(true)} /> : <img src={file(a.file)} alt={a.original} />}
+    {bad && <p className="warn">This browser cannot play this kind of clip. Open KCMAS in Safari to watch it. For your posts the clip works all the same.</p>}
+    <div className="row"><b>#{n}</b><span className="mute small">{a.original}{a.w && a.h ? `, ${a.w} x ${a.h}` : ""}{a.duration ? `, ${a.duration.toFixed(0)} s` : ""}</span><button type="button" className="btn sm" disabled={!!no} title={no ?? undefined} onClick={toggle}>{on ? "Chosen for today" : "Use it today"}</button><button type="button" className="btn sm alt" autoFocus onClick={() => box.current?.close()}>Close</button></div>
+  </dialog>;
 }
