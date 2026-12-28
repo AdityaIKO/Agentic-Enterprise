@@ -23,7 +23,7 @@ function angleFor(picks: ContentAsset[], current: ContentDay["angle"]): ContentD
 export interface PickResult { day: ContentDay; refused: { id: string; no?: number; why: string }[]; switched?: string; reopened?: boolean }
 
 /** Sets the day's footage. Files the editor cannot use are refused with the reason; the rest are kept in the owner's order. */
-export function setFootage(s: Store, date: string, o: { ids: string[]; first?: string; mode: FootagePick["mode"]; by: string }): PickResult {
+export function setFootage(s: Store, date: string, o: { ids: string[]; first?: string; mode: FootagePick["mode"]; by: string; slot?: number }): PickResult {
   const lib = s.contentAssets ?? [], nums = numbers(lib), refused: PickResult["refused"] = [], ids: string[] = [];
   for (const id of o.ids) {
     const a = lib.find((x) => x.id === id); if (!a) { refused.push({ id, why: "not in the library" }); continue; }
@@ -32,14 +32,14 @@ export function setFootage(s: Store, date: string, o: { ids: string[]; first?: s
   }
   const picks = ids.map((id) => lib.find((a) => a.id === id)!), footage = picks.filter((a) => a.kind !== "music");
   if (!footage.length && o.mode === "only") throw new Error(refused.length ? `None of these can be used: ${refused.map((r) => `#${r.no ?? "?"} ${r.why}`).join("; ")}` : "Pick at least one photo or clip");
-  let d = dayFor(s, date) ?? ensureBrief(s, date);
+  let d = dayFor(s, date, o.slot) ?? ensureBrief(s, date, { slot: o.slot });
   if (d.status === "editing") throw new Error("An edit is running now. Pick again when the preview arrives.");
   if (d.status === "approved" || d.status === "done") throw new Error("Today's content is already approved. Footage picks apply to the next day you edit.");
   const res: PickResult = { day: d, refused };
   // footage of one other product line: today's idea follows the footage (only before anything was edited)
   const lines = [...new Set(footage.map((a) => a.line).filter((l) => l !== "all"))];
   if (lines.length === 1 && lines[0] !== d.line && !d.versions.length && ["brief", "failed", "skipped"].includes(d.status)) {
-    const line = lines[0] as ContentDay["line"]; d = ensureBrief(s, date, { force: true, line, angle: angleFor(footage, d.angle) });
+    const line = lines[0] as ContentDay["line"]; d = ensureBrief(s, date, { slot: o.slot, force: true, line, angle: angleFor(footage, d.angle) });
     res.switched = `Today's idea now follows your footage: ${d.title}`; log(d, "Marketing", `${res.switched} (${lineById(line)?.name})`);
   }
   if (d.status === "awaiting-owner") {
@@ -54,8 +54,8 @@ export function setFootage(s: Store, date: string, o: { ids: string[]; first?: s
 }
 
 /** Back to the editor choosing from the library. */
-export function clearFootage(s: Store, date: string, by: string): ContentDay {
-  const d = dayFor(s, date); if (!d) throw new Error("No content planned for today yet");
+export function clearFootage(s: Store, date: string, by: string, slot?: number): ContentDay {
+  const d = dayFor(s, date, slot); if (!d) throw new Error("No content planned for today yet");
   if (!d.footage) return d;
   delete d.footage; log(d, by === "owner" ? "Owner" : by, "Footage choice cleared; the editor chooses from the library");
   audit(s, by, "content.footage", `${d.date}: cleared`); return d;

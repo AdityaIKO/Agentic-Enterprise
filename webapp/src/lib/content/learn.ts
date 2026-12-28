@@ -11,7 +11,8 @@ const DAY = 86400000;
 export const LEARN_DAYS = 60;
 
 /** One day's outcome as a number: +1 approved as delivered, +0.5 approved after changes, -0.5 skipped or rejected. Undecided days count 0. */
-export function outcome(d: Pick<ContentDay, "status" | "feedback" | "proposalId">): number | null {
+export function outcome(d: Pick<ContentDay, "status" | "feedback" | "proposalId"> & { auto?: boolean }): number | null {
+  if (d.auto && !d.feedback.length && d.status !== "skipped") return null;        // the standing OK is not a judgement of this edit
   if (d.status === "approved" || d.status === "done") return d.feedback.length ? 0.5 : 1;
   if (d.status === "skipped" && d.proposalId) return -0.5;               // only days that reached the owner; a skipped brief says nothing about the edit
   return null;

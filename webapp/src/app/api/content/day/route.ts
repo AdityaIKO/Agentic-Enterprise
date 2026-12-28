@@ -1,30 +1,33 @@
 import { NextResponse } from "next/server";
 import { load, transact } from "@/lib/store";
-import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, jobRunning } from "@/lib/content/day";
+import { ensureBrief, runEdit, decideDay, requestChanges, release, localDate, dayFor, jobRunning } from "@/lib/content/day";
 import { limited, clientKey } from "@/lib/office/limit";
 import { isLine } from "@/lib/content/lines";
-import { angleById } from "@/lib/content/plan";
+import { angleById, dayId } from "@/lib/content/plan";
+import { platformById, type PlatformId } from "@/lib/agents/content";
 import { setFootage, clearFootage, pickSummary } from "@/lib/content/footage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+const slotOf = (x: unknown) => (Number(x) === 2 ? 2 : 1);
 
 export async function GET(req: Request) {
-  const date = new URL(req.url).searchParams.get("date") ?? localDate(); const s = load();
-  return NextResponse.json({ day: dayFor(s, date) ?? null, job: jobRunning() });
+  const q = new URL(req.url).searchParams, date = q.get("date") ?? localDate(); const s = load();
+  return NextResponse.json({ day: dayFor(s, date, slotOf(q.get("slot"))) ?? null, job: jobRunning() });
 }
 
-/** Owner actions on a content day: new brief, edit now, OK, changes, skip. OK and skip use the same governance as the Today page; nothing is posted by the app. */
+/** Owner actions on one post of a day (slot 1 or 2): new brief, edit now, OK, changes, skip, let a held post go. OK and skip use the same governance as the Today page. */
 export async function POST(req: Request) {
   const lim = limited(`content:${clientKey(req)}`, 20); if (!lim.ok) return NextResponse.json({ error: `Too many requests. Try again in ${Math.ceil(lim.retryInMs / 1000)} s.` }, { status: 429 });
-  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string; ids?: string[]; first?: string; mode?: string };
-  const date = b.date ?? localDate(), id = `CD-${date}`;
+  const b = (await req.json().catch(() => ({}))) as { action?: string; date?: string; line?: string; angle?: string; text?: string; ids?: string[]; first?: string; mode?: string; slot?: number; platform?: string };
+  const date = b.date ?? localDate(), slot = slotOf(b.slot), id = dayId(date, slot);
   try {
     switch (b.action) {
-      case "brief": { const d = transact((s) => ensureBrief(s, date, { force: true, line: isLine(b.line) ? b.line : undefined, angle: angleById(b.angle ?? "")?.id })); return NextResponse.json({ ok: true, day: d }); }
-      case "edit": { const d = transact((s) => ensureBrief(s, date)); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running; it will continue after it." }); void runEdit(d.id); return NextResponse.json({ ok: true, message: "Editing started. It takes a few minutes." }); }
-      case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. A ready-to-post package goes out at each posting time." });
-      case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Skipped. Nothing will be posted today." });
+      case "brief": { const d = transact((s) => ensureBrief(s, date, { slot, force: true, line: isLine(b.line) ? b.line : undefined, angle: angleById(b.angle ?? "")?.id })); return NextResponse.json({ ok: true, day: d }); }
+      case "edit": { const d = transact((s) => ensureBrief(s, date, { slot })); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running; it will continue after it." }); void runEdit(d.id); return NextResponse.json({ ok: true, message: "Editing started. It takes a few minutes." }); }
+      case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. It goes out at the posting times." });
+      case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Stopped. Nothing more of this post goes out." });
+      case "release": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => release(s, id, pl.id)); return NextResponse.json({ ok: true, message: `${pl.name}: it goes out at its time, or in a minute if that has passed.` }); }
       case "changes": {
         const text = (b.text ?? "").trim().slice(0, 500); if (text.length < 3) return NextResponse.json({ error: "Say what should change" }, { status: 400 });
         const f = transact((s) => requestChanges(s, id, text)); void runEdit(id);
@@ -32,10 +35,10 @@ export async function POST(req: Request) {
       }
       case "footage": {
         if (!Array.isArray(b.ids) || !b.ids.length) return NextResponse.json({ error: "Tick the photos and clips to use" }, { status: 400 });
-        const r = transact((s) => setFootage(s, date, { ids: b.ids!.map(String).slice(0, 60), first: b.first ? String(b.first) : undefined, mode: b.mode === "plus" ? "plus" : "only", by: "owner" }));
+        const r = transact((s) => setFootage(s, date, { slot, ids: b.ids!.map(String).slice(0, 60), first: b.first ? String(b.first) : undefined, mode: b.mode === "plus" ? "plus" : "only", by: "owner" }));
         return NextResponse.json({ ok: true, message: [r.switched, r.reopened ? "The version that was waiting is withdrawn." : "", pickSummary(load(), r.day, r.refused)].filter(Boolean).join(" ") });
       }
-      case "footage-clear": transact((s) => clearFootage(s, date, "owner")); return NextResponse.json({ ok: true, message: "The editor chooses the footage from the library again." });
+      case "footage-clear": transact((s) => clearFootage(s, date, "owner", slot)); return NextResponse.json({ ok: true, message: "The editor chooses the footage from the library again." });
       default: return NextResponse.json({ error: "unknown action" }, { status: 400 });
     }
   } catch (e) { return NextResponse.json({ error: (e as Error).message }, { status: 400 }); }

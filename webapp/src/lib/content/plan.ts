@@ -20,7 +20,7 @@ export const ANGLES: Angle[] = [
 export const angleById = (id: string) => ANGLES.find((a) => a.id === id);
 
 // ---------------------------------------------------------------- settings
-export const DEFAULT_PLATFORMS: PlatformId[] = ["ig-reel", "ig-story-video", "ig-feed", "tiktok", "yt-short", "fb-feed", "linkedin", "wa-status"];
+export const DEFAULT_PLATFORMS: PlatformId[] = ["ig-reel", "ig-story-video", "ig-feed", "fb-reel", "fb-story-video", "fb-feed", "tiktok", "yt-short", "linkedin", "wa-status"];
 // the owner's own buying windows (approximate; edit them): importers order ahead by production, rest, packing and the weeks at sea, so a window ends well before the feast
 const SEASONS: ContentSettings["seasons"] = [
   { name: "Shisha stock-up before Ramadan 2027", lines: ["coconut"], from: "2026-12-07", to: "2027-01-17" },
@@ -30,16 +30,20 @@ const SEASONS: ContentSettings["seasons"] = [
 const WERE = ["2026-12-07|2027-03-07", "2027-02-01|2027-06-30"];
 export function defaultContentSettings(): ContentSettings {
   return {
-    on: true, briefTime: "06:30", editTime: "07:00", seconds: 15, screenLang: "en", platforms: DEFAULT_PLATFORMS,
+    on: true, perDay: 2, briefTime: "06:30", editTime: "07:00", seconds: 15, screenLang: "en", platforms: DEFAULT_PLATFORMS,
     // starting points in Jakarta time: midday in the Gulf and morning in Europe, while you are awake to post. Adjust them from your own results.
-    postTimes: { "wa-status": "12:00", linkedin: "14:00", "ig-feed": "16:00", "ig-reel": "16:00", "fb-feed": "16:30", "yt-short": "17:00", tiktok: "19:00", "yt-thumb": "17:00", "yt-video": "17:00", "ig-story": "16:00", "fb-story": "16:30", "x-post": "15:00", "ig-story-video": "11:00", "fb-story-video": "11:30" },
+    postTimes: { "wa-status": "12:00", linkedin: "14:00", "ig-feed": "16:00", "ig-reel": "16:00", "fb-feed": "16:30", "yt-short": "17:00", tiktok: "19:00", "yt-thumb": "17:00", "yt-video": "17:00", "ig-story": "16:00", "fb-story": "16:30", "x-post": "15:00", "ig-story-video": "11:00", "fb-story-video": "11:30", "fb-reel": "17:30" },
+    // the second post of the day: late afternoon and evening in the Gulf, afternoon in Europe
+    secondTimes: { "ig-story-video": "18:00", "fb-story-video": "18:15", "wa-status": "18:30", linkedin: "19:00", "x-post": "19:30", "ig-story": "19:45", "fb-story": "19:50", "ig-reel": "20:00", "fb-feed": "20:30", "ig-feed": "21:00", "yt-thumb": "21:00", "yt-video": "21:00", "yt-short": "21:30", tiktok: "21:45", "fb-reel": "22:00" },
     lineLangs: { coconut: ["en", "ar", "tr"], "coconut-bbq": ["en", "tr", "ar"], sawdust: ["en", "ko"], halaban: ["en", "de"], tamarind: ["en", "de", "nl"], mixed: ["en", "nl"] },
     seasons: SEASONS,
   };
 }
 export function contentSettings(s: Pick<Store, "settings">): ContentSettings {
   const d = defaultContentSettings(), c = s.settings.content;
-  return c ? { ...d, ...c, postTimes: { ...d.postTimes, ...c.postTimes }, lineLangs: { ...d.lineLangs, ...c.lineLangs }, ...(c.seasons ? { seasons: c.seasons.map((x) => { const i = WERE.indexOf(`${x.from}|${x.to}`); return i >= 0 && x.name === SEASONS[i].name ? { ...x, from: SEASONS[i].from, to: SEASONS[i].to } : x; }) } : {}) } : d;
+  return c ? { ...d, ...c, perDay: c.perDay ?? d.perDay, postTimes: { ...d.postTimes, ...c.postTimes }, secondTimes: { ...d.secondTimes, ...c.secondTimes },
+    // settings saved before there was a second post and a Facebook reel: both are added once, afterwards the owner's own choice counts
+    ...(c.perDay === undefined && c.platforms ? { platforms: [...new Set([...c.platforms, "fb-reel" as const, "fb-story-video" as const])] } : {}), lineLangs: { ...d.lineLangs, ...c.lineLangs }, ...(c.seasons ? { seasons: c.seasons.map((x) => { const i = WERE.indexOf(`${x.from}|${x.to}`); return i >= 0 && x.name === SEASONS[i].name ? { ...x, from: SEASONS[i].from, to: SEASONS[i].to } : x; }) } : {}) } : d;
 }
 export const DEFAULT_PARAMS: EditParams = { pace: 1, brightness: 0, textScale: 1, music: true, frame: "auto", cards: true, cardSec: 2.6 };
 
@@ -50,8 +54,8 @@ const h32 = (t: string) => { let h = 2166136261; for (let i = 0; i < t.length; i
 
 export interface Candidate { line: LineId; angle: AngleId; score: number; why: string[]; needs: { shot: ShotType; min: number; have: number }[] }
 /** Every line and angle, scored, best first. Each score is a sum of plain reasons, so the brief can say why. */
-export function analyseTopics(s: Store, date: string, cfg = contentSettings(s)): Candidate[] {
-  const hist = (s.contentDays ?? []).filter((d) => d.date < date && d.status !== "skipped" && d.status !== "failed");
+export function analyseTopics(s: Store, date: string, cfg = contentSettings(s), slot = 1): Candidate[] {
+  const hist = (s.contentDays ?? []).filter((d) => (d.date < date || (d.date === date && (d.slot ?? 1) < slot)) && d.status !== "skipped" && d.status !== "failed");
   const lib = s.contentAssets ?? [];
   const recentInq = s.inquiries.filter((i) => Date.parse(i.createdAt) >= Date.parse(date) - 14 * DAY && Date.parse(i.createdAt) < Date.parse(date) + DAY);
   const inqBy = (cat: string) => recentInq.filter((i) => i.parsed?.category === cat).length, maxInq = Math.max(1, ...["coconut", "sawdust", "hardwood"].map(inqBy));
@@ -83,22 +87,32 @@ export function analyseTopics(s: Store, date: string, cfg = contentSettings(s)):
   return out.sort((a, b) => b.score - a.score);
 }
 
+// ---------------------------------------------------------------- the posts of a day
+export const dayFor = (s: Pick<Store, "contentDays">, date: string, slot = 1) => (s.contentDays ?? []).find((d) => d.date === date && (d.slot ?? 1) === slot);
+/** Every post of a day, the first one first. */
+export const daysOn = (s: Pick<Store, "contentDays">, date: string) => (s.contentDays ?? []).filter((d) => d.date === date).sort((a, b) => (a.slot ?? 1) - (b.slot ?? 1));
+/** The post the owner most likely means when no number is given: one that waits for an answer, else one still being made, else the first. */
+export const dayNow = (s: Pick<Store, "contentDays">, date: string) => { const l = daysOn(s, date); return l.find((d) => d.status === "awaiting-owner") ?? l.find((d) => ["brief", "failed", "changes", "editing"].includes(d.status)) ?? l[0]; };
+
 /** Footage the brief needs, counted against the library as it is now. */
 export function needsNow(s: Store, d: Pick<ContentDay, "line" | "angle">): ContentDay["needs"] {
   const mine = usable(s.contentAssets ?? [], { line: d.line }).filter((a) => a.kind !== "music"), a = angleById(d.angle)!;
   return a.needs.map((nd) => ({ shot: nd.shots[0], min: nd.min, have: mine.filter((x) => nd.shots.includes(x.shot)).length }));
 }
 
-/** The brief for a day. Optional overrides let the owner pick the line or angle. LinkedIn is left out at weekends. */
-export function makeBrief(s: Store, date: string, nowIso: string, o: { line?: LineId; angle?: AngleId; test?: boolean } = {}): ContentDay {
-  const cfg = contentSettings(s), ranked = analyseTopics(s, date, cfg);
-  const pick = ranked.find((c) => (!o.line || c.line === o.line) && (!o.angle || c.angle === o.angle)) ?? ranked[0];
-  const line = lineById(pick.line)!, angle = angleById(pick.angle)!, dow = new Date(`${date}T12:00:00Z`).getUTCDay(), weekend = dow === 0 || dow === 6;
-  const platforms = cfg.platforms.filter((p) => !(weekend && p === "linkedin") && PLATFORMS.some((x) => x.id === p)).map((p) => ({ platform: p, time: cfg.postTimes[p] ?? "16:00" })).sort((a, b) => a.time.localeCompare(b.time));
+export const dayId = (date: string, slot = 1) => `CD-${date}${slot > 1 ? `-${slot}` : ""}`;
+/** The brief for one post of a day. Optional overrides let the owner pick the line or angle. The second post of a day is about something else than the first. */
+export function makeBrief(s: Store, date: string, nowIso: string, o: { line?: LineId; angle?: AngleId; test?: boolean; slot?: number } = {}): ContentDay {
+  const cfg = contentSettings(s), slot = o.slot ?? 1, ranked = analyseTopics(s, date, cfg, slot), twin = (s.contentDays ?? []).filter((d) => d.date === date && (d.slot ?? 1) !== slot);
+  const asked = ranked.filter((c) => (!o.line || c.line === o.line) && (!o.angle || c.angle === o.angle)), fresh = asked.filter((c) => !twin.some((d) => d.line === c.line && d.angle === c.angle)), able = fresh.filter((c) => c.needs.every((n) => n.have >= n.min));
+  // nobody is there to send footage when the second post is due or the autopilot runs: take the best idea that can be made from what is in the library
+  const pick = ((slot > 1 || cfg.autopilot) && !o.angle ? able[0] : undefined) ?? fresh[0] ?? asked[0] ?? ranked[0], times = slot > 1 ? cfg.secondTimes : cfg.postTimes;
+  const line = lineById(pick.line)!, angle = angleById(pick.angle)!;
+  const platforms = cfg.platforms.filter((p) => PLATFORMS.some((x) => x.id === p)).map((p) => ({ platform: p, time: times[p] ?? (slot > 1 ? "20:00" : "16:00") })).sort((a, b) => a.time.localeCompare(b.time));
   void lineProduct;
   return {
-    id: `CD-${date}`, date, line: line.id, angle: angle.id, title: `${angle.name}: ${line.name}`, why: [...pick.why, angle.what], platforms,
+    id: dayId(date, slot), date, ...(slot > 1 ? { slot } : {}), line: line.id, angle: angle.id, title: `${angle.name}: ${line.name}`, why: [...pick.why, angle.what], platforms,
     langs: cfg.lineLangs[line.id] ?? ["en"], screenLang: cfg.screenLang, seconds: cfg.seconds, needs: pick.needs, status: "brief", createdAt: nowIso,
-    log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS, ...(cfg.style?.params ?? {}) }, packaged: {}, test: o.test,
+    log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS, ...(cfg.style?.params ?? {}), ...(slot > 1 ? { words: slot - 1, hookSkip: slot - 1 } : {}) }, packaged: {}, test: o.test,
   };
 }

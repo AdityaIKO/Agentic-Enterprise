@@ -65,7 +65,7 @@ test("topic analysis: buying window, rotation, recent inquiries and missing foot
   const again = analyseTopics(s, date).find((c) => c.line === "coconut" && c.angle === "burn")!, other = analyseTopics(s, date).find((c) => c.line === "coconut" && c.angle === "close-up")!;
   assert.ok(again.score < other.score, "yesterday's angle drops"); assert.ok(again.why.some((w) => /used 1 day/.test(w)));
   const sat = makeBrief(s, "2027-01-16", "x"), mon = makeBrief(s, "2027-01-18", "x");
-  assert.ok(!sat.platforms.some((p) => p.platform === "linkedin"), "no LinkedIn on Saturday"); assert.ok(mon.platforms.some((p) => p.platform === "linkedin"));
+  for (const d of [sat, mon]) assert.ok(d.platforms.some((p) => p.platform === "linkedin"), "every channel every day, also on Saturday");
   assert.deepEqual(mon.platforms.map((p) => p.time), [...mon.platforms.map((p) => p.time)].sort());
   const b = makeBrief(s, date, "x", { line: "coconut", angle: "burn" }); assert.deepEqual(b.langs, ["en", "ar", "tr"]); assert.deepEqual(b.needs.map((n) => [n.shot, n.min, n.have]), [["ember", 2, 2], ["product", 1, 2]]);
 });
@@ -187,11 +187,11 @@ test("content day end to end with real rendering: brief, two versions, review, p
     const r = await ingest(s, { name: f, data: fs.readFileSync(path.join(src, f)), line, shot, rights: true, source: "test" }); assert.ok(r.ok, f);
   }
   assert.equal((await ingest(s, { name: "again.jpg", data: fs.readFileSync(path.join(src, "photo.jpg")), line: "coconut", shot: "product", rights: true })).ok, false, "exact duplicate refused");
-  s.settings.content = { ...contentSettings(s), platforms: ["ig-reel", "ig-feed"], seconds: 9, postTimes: { ...contentSettings(s).postTimes, "ig-reel": "00:00", "ig-feed": "23:59" } };
+  s.settings.content = { ...contentSettings(s), perDay: 1, platforms: ["ig-reel", "fb-reel", "ig-feed"], seconds: 9, postTimes: { ...contentSettings(s).postTimes, "ig-reel": "00:00", "fb-reel": "00:00", "ig-feed": "23:59" } };
   const date = localDate(); ensureBrief(s, date, { line: "coconut", angle: "burn" }); save(s);
   assert.ok(await runEdit(`CD-${date}`));
   let d = load().contentDays![0]; assert.equal(d.status, "awaiting-owner", d.log.map((l) => l.text).join(" | "));
-  const final = d.versions.find((v) => v.id === d.chosen)!; assert.deepEqual(final.renders.map((r) => r.platform).sort(), ["ig-feed", "ig-reel"]);
+  const final = d.versions.find((v) => v.id === d.chosen)!; assert.deepEqual(final.renders.map((r) => r.platform).sort(), ["fb-reel", "ig-feed", "ig-reel"]); assert.equal(final.renders.find((r) => r.platform === "fb-reel")!.file, final.renders.find((r) => r.platform === "ig-reel")!.file, "the Facebook reel is the Instagram reel, made once");
   assert.ok(d.versions.some((v) => v.variant === "A") && d.versions.some((v) => v.variant === "B"), "two versions compared");
   const reel = final.renders.find((r) => r.platform === "ig-reel")!; assert.ok(!reel.error, reel.error);
   assert.equal(reel.measured!.w, 1080); assert.equal(reel.measured!.h, 1920); assert.ok(reel.measured!.duration! >= 8 && reel.measured!.duration! <= 30); assert.ok(Math.abs(reel.measured!.loudness! - STYLE.lufs) <= 1.5, `loudness ${reel.measured!.loudness}`);
@@ -220,9 +220,9 @@ test("content day end to end with real rendering: brief, two versions, review, p
 test("the daily pass waits for footage before editing by itself", async () => {
   const { load, transact } = await import("../store"); const { contentTick, localDate, jobRunning } = await import("./day");
   const date = localDate();
-  transact((s) => { s.contentDays = []; s.contentAssets = []; s.settings.content = { ...contentSettings(s), briefTime: "00:00", editTime: "00:00" }; });
+  transact((s) => { s.contentDays = []; s.contentAssets = []; s.settings.content = { ...contentSettings(s), perDay: 2, briefTime: "00:00", editTime: "00:00" }; });
   const r = await contentTick(new Date(`${date}T12:00:00`));
-  const d = load().contentDays!.find((x) => x.date === date)!; assert.equal(d.status, "brief"); assert.equal(r.started, null, "no footage: no edit"); assert.equal(jobRunning(), null);
+  const d = load().contentDays!.find((x) => x.date === date)!; assert.equal(load().contentDays!.length, 2, "two posts a day"); assert.ok(load().contentDays!.every((x) => x.status === "brief")); assert.equal(d.status, "brief"); assert.equal(r.started, null, "no footage: no edit"); assert.equal(jobRunning(), null);
 });
 
 test("editor: pictures use a real photo of a similar shape before a frame from a clip", () => {

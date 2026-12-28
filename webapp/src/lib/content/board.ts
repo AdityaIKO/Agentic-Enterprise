@@ -6,7 +6,7 @@
  *  Results of model calls are cached (per file, per caption) so a revision round does not pay twice. */
 import fs from "node:fs";
 import type { Settings, Product } from "../types";
-import { platformById, LANGS, type LangId } from "../agents/content";
+import { platformById, LANGS, type LangId, type PlatformId } from "../agents/content";
 import { dayCaption } from "./review";
 import { reviewCaption, ruleChecks, type Report } from "../agents/linguist";
 import { mediaEndpoint, askImages, type MediaEndpoint } from "../ai/media";
@@ -88,25 +88,26 @@ export async function lookAtAssets(rs: Render[], lib: ContentAsset[], o: { ep?: 
 /** A frame of a finished video, or a finished picture, small enough to send. */
 const opened = async (file: string, sec: number): Promise<Buffer> => (/\.(jpe?g|png|webp)$/i.test(file) ? (await import("sharp")).default(fs.readFileSync(mediaPath(file))).resize({ width: 540, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer() : frameAt(mediaPath(file), sec, 540));
 
-export interface FrameLook { ok: boolean; issues: string[]; fix?: "text" | "photo" }
+export interface FrameLook { ok: boolean; issues: string[]; fix?: "text" | "photo"; stop?: PlatformId[] }      // stop: posts that must not go out unseen
 const FRAME_SYSTEM = "You are the art director of a charcoal exporter (brand KrakaCoal) and the last person to look before the owner. You see frames of short videos and pictures made from the owner's own photos. "
   + "Judge them the way an importer scrolling on a phone would: does this look like a serious company, or like a cheap or computer-made advert? Report a problem only when it is clearly there: text cut off, too small or hard to read; text over the main thing the picture shows or over the brand mark; "
   + "a photo cut so that you cannot tell what it shows; a blurry, stretched or wrongly coloured photo (glowing charcoal must be orange to red, not pink); a photo that does not fit the words; black or empty areas; two frames that look the same. "
-  + 'The house style is not a problem: words on a dark shade over the calm part of a full picture, a picture that melts softly into a dark or light ground, the dark foot of a tall video or story (the app puts its buttons there), one picture melting into the next, a plain panel beside the photo. Reply with JSON only: {"issues": [{"frame": number starting at 1, "problem": "one short sentence", "fix": "text" or "photo"}]}; an empty list when you would post it as it is.';
+  + 'The house style is not a problem: words on a dark shade over the calm part of a full picture, a picture that melts softly into a dark or light ground, the dark foot of a tall video or story (the app puts its buttons there), one picture melting into the next, a plain panel beside the photo. Reply with JSON only: {"issues": [{"frame": number starting at 1, "problem": "one short sentence", "fix": "text" or "photo", "stop": true or false}]}; an empty list when you would post it as it is. "stop" is true only when posting it would embarrass the company: words cut off or unreadable, a wrong or misspelled word, another company\'s name as if it were ours, a photo that contradicts the words, a broken, black or empty picture. A matter of taste is false.';
 /** Frames of the final cut: the middle of every slot with words, up to 3, from the lead video, and up to 4 pictures. */
 export async function lookAtFinal(rs: Render[], o: { ep?: MediaEndpoint | null; fetch?: F; grab?: (file: string, sec: number) => Promise<Buffer> } = {}): Promise<FrameLook | { skipped: string }> {
   const ep = o.ep === undefined ? mediaEndpoint("vision") : o.ep; if (!ep) return { skipped: "no image model set (AI_MODEL_VISION in webapp/.env)" };
-  const grab = o.grab ?? opened, frames: Buffer[] = [], what: string[] = [];
+  const grab = o.grab ?? opened, frames: Buffer[] = [], what: string[] = [], of: PlatformId[][] = [], videos = rs.filter((r) => r.kind === "video").map((r) => r.platform);
   const vid = rs.find((r) => r.kind === "video" && r.file), imgs = rs.filter((r) => r.kind === "image" && r.file).slice(0, 4);
   try {
-    if (vid) { let t = 0; for (const s of vid.plan.slots) { if (s.text.length && frames.length < 3) { frames.push(await grab(vid.file, t + s.dur / 2)); what.push(`${platformById(vid.platform).name}, ${s.role}`); } t += s.dur; } }
-    for (const img of imgs) { frames.push(await grab(img.file, 0)); what.push(platformById(img.platform).name); }
+    if (vid) { let t = 0; for (const s of vid.plan.slots) { if (s.text.length && frames.length < 3) { frames.push(await grab(vid.file, t + s.dur / 2)); what.push(`${platformById(vid.platform).name}, ${s.role}`); of.push(videos); } t += s.dur; } }
+    for (const img of imgs) { frames.push(await grab(img.file, 0)); what.push(platformById(img.platform).name); of.push([img.platform]); }
   } catch (e) { return { skipped: `the finished files could not be opened (${(e as Error).message.slice(0, 80)})` }; }      // a check that cannot look must not throw away the finished posts
   if (!frames.length) return { ok: true, issues: [] };
   try {
     const j = await ask(ep, "content.look.final", FRAME_SYSTEM, frames, `Frames in order: ${what.map((w, i) => `${i + 1}. ${w}`).join("; ")}.`, o.fetch);
     const issues = (Array.isArray(j.issues) ? j.issues : []).slice(0, 6).map((x: { frame?: number; problem?: string }) => `${what[(x.frame ?? 1) - 1] ?? "a frame"}: ${String(x.problem ?? "").slice(0, 140)}`);
-    return { ok: !issues.length, issues, fix: (j.issues ?? []).some((x: { fix?: string }) => x.fix === "photo") ? "photo" : issues.length ? "text" : undefined };
+    const stop = [...new Set((Array.isArray(j.issues) ? j.issues : []).filter((x: { stop?: unknown }) => x.stop !== false).flatMap((x: { frame?: number }) => of[(x.frame ?? 1) - 1] ?? of.flat()))] as PlatformId[];      // every video is cut from the same shots; without a clear "no" it counts
+    return { ok: !issues.length, issues, ...(stop.length ? { stop } : {}), fix: (j.issues ?? []).some((x: { fix?: string }) => x.fix === "photo") ? "photo" : issues.length ? "text" : undefined };
   } catch (e) { return { skipped: `the image model failed (${(e as Error).message.slice(0, 80)})` }; }
 }
 
@@ -118,7 +119,7 @@ export function visualReview(rs: Render[], variant: "A" | "B", lib: ContentAsset
     out.push(c(`${id}:blur`, !a.vision.blurry, "warn", `${id} looks blurry: ${a.vision.notes}`));
   }
   if (final && "skipped" in final) out.push(c("final", false, "warn", `Final frames not checked: ${final.skipped}`));
-  else if (final) out.push(c(final.ok ? "final" : `final:${final.fix ?? "text"}`, final.ok, "fail", `Final frames: ${final.issues.join("; ")}`));
+  else if (final) out.push({ ...c(final.ok ? "final" : `final:${final.fix ?? "text"}`, final.ok, "fail", `Final frames: ${final.issues.join("; ")}`), ...(final.ok ? {} : { platforms: final.stop ?? [] }) });
   return boardReview("Visual check", variant, out.length ? out : [c("none", true, "warn", "Nothing to look at")]);
 }
 

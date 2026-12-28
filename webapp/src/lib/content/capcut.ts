@@ -104,9 +104,9 @@ export function computerUsePrompt(d: ContentDay, r: Render, zipName: string): st
 /** Builds (or reuses) the CapCut pack for one platform. Returns the ZIP's media path. */
 export async function capcutPack(s: Store, d: ContentDay, platform?: PlatformId): Promise<{ file: string; bytes: number; platform: PlatformId; name: string }> {
   const r = videoRender(d, platform); if (!r) throw new Error(platform ? `No finished video for ${platformById(platform).name} today` : "There is no finished video yet. Wait for the preview.");
-  const lib = s.contentAssets ?? [], nums = numbers(lib), plan = r.plan, name = `KrakaCoal_${d.date}_${r.platform}_capcut.zip`;
+  const lib = s.contentAssets ?? [], nums = numbers(lib), plan = r.plan, name = `KrakaCoal_${d.date}${d.slot ? `_${d.slot}` : ""}_${r.platform}_capcut.zip`;
   const lost = lib.filter((a) => a.gone && (a.id === plan.musicId || plan.slots.some((x) => x.assetId === a.id))); if (lost.length) throw new Error(`${lost.map((a) => `#${nums.get(a.id)}`).join(", ")} was erased from the library, so a CapCut pack of this video cannot be made any more. The finished video is still there.`);
-  ensureDirs(); const outDir = path.join(dirs.packages, d.date, "capcut"); fs.mkdirSync(outDir, { recursive: true });
+  ensureDirs(); const outDir = path.join(dirs.packages, `${d.date}${d.slot ? `-${d.slot}` : ""}`, "capcut"); fs.mkdirSync(outDir, { recursive: true });
   const out = path.join(outDir, `${d.chosen}-${r.platform}.zip`);
   if (fs.existsSync(out)) return { file: rel(out), bytes: fs.statSync(out).size, platform: r.platform, name };
   const tmp = fs.mkdtempSync(path.join(dirs.tmp, "capcut-")), files: { name: string; data: Buffer }[] = [], listed: { name: string; dur?: number; text?: string[] }[] = [];
@@ -171,9 +171,9 @@ export async function acceptPolished(dayId: string, platform: PlatformId | undef
   if (!res.ok) { fs.rmSync(file, { force: true }); return { ...res, platform: r0.platform }; }
   const thumb = path.join(dir, `${r0.platform}-${Date.now()}.jpg`); fs.writeFileSync(thumb, await frameAt(file, Math.min(1, (res.measured?.duration ?? 3) / 3), 540).catch(() => Buffer.alloc(0)));
   transact((s) => {
-    const d = s.contentDays!.find((x) => x.id === dayId)!, v = d.versions.find((x) => x.id === d.chosen)!, r = v.renders.find((x) => x.platform === r0.platform)!;
-    r.polished = { at: new Date().toISOString(), by, original: r.polished?.original ?? r.file, notes: res.notes };
-    r.file = rel(file); r.thumb = rel(thumb); r.measured = res.measured;
+    const d = s.contentDays!.find((x) => x.id === dayId)!, v = d.versions.find((x) => x.id === d.chosen)!, r = v.renders.find((x) => x.platform === r0.platform)!, old = r.file;
+    // a channel that shares this file (Facebook reel and Instagram reel) gets the polished one too
+    for (const y of v.renders.filter((z) => z === r || z.file === old)) { y.polished = { at: new Date().toISOString(), by, original: y.polished?.original ?? old, notes: res.notes }; y.file = rel(file); y.thumb = rel(thumb); y.measured = res.measured; }
     const name = platformById(r.platform).name;
     d.log.push({ t: new Date().toISOString(), who: by === "owner" ? "Owner" : by, text: `${name}: replaced with a file polished in CapCut (${res.measured?.duration?.toFixed(1)} s, ${res.measured?.w}x${res.measured?.h}${res.measured?.loudness !== undefined ? `, ${res.measured.loudness} LUFS` : ""}). Text and effects added in CapCut were not reviewed by the agents.` });
     const p = s.proposals.find((x) => x.id === d.proposalId);

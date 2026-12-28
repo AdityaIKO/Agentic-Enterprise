@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { localDate } from "@/lib/content/day";
 import { acceptPolished } from "@/lib/content/capcut";
+import { dayId } from "@/lib/content/plan";
 import { PLATFORMS, type PlatformId } from "@/lib/agents/content";
 
 export const runtime = "nodejs";
@@ -13,6 +14,6 @@ export async function POST(req: Request) {
   if (f.size > 300 * 1024 * 1024) return NextResponse.json({ error: "The file is over 300 MB; export at a lower bitrate." }, { status: 400 });
   const date = String(form.get("date") ?? localDate()), pl = String(form.get("platform") ?? "");
   const platform = PLATFORMS.some((p) => p.id === pl) ? (pl as PlatformId) : undefined;
-  const r = await acceptPolished(`CD-${date}`, platform, Buffer.from(await f.arrayBuffer()), f.name, "owner");
+  const r = await acceptPolished(dayId(date, Number(form.get("slot")) || 1), platform, Buffer.from(await f.arrayBuffer()), f.name, "owner");
   return NextResponse.json(r.ok ? { ok: true, notes: r.notes, measured: r.measured } : { ok: false, error: r.fails.join("; ") }, { status: r.ok ? 200 : 400 });
 }

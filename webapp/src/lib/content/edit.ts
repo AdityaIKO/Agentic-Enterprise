@@ -3,7 +3,7 @@
  *  in between, one picture melting into the next (box look: hard cuts, words on a panel), natural colour, levelled loudness, and an ending with the website. Pictures of one day use different photos and layouts per platform. */
 import type { Product } from "../types";
 import { platformById, type LangId, type PlatformId } from "../agents/content";
-import { usable } from "./assets";
+import { justUsed, usable } from "./assets";
 import { ownerOrder, whyNotUsable } from "./pick";
 import { angleById } from "./plan";
 import { dayTexts, showsFor } from "./copy";
@@ -67,7 +67,7 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   if (plat.kind === "image") {
     // a real photo first, of a fitting shot type and a similar shape (less cropping); a frame from a clip only when there is no photo
     const fits = showsFor(tx.hookId), shots = pool.some((a) => fits.includes(a.shot)) ? fits : [...angle.hook, ...angle.body], tall = plat.h > plat.w * 1.5, wide = plat.w > plat.h, ratio = wide ? (plat.w * 0.55) / plat.h : plat.w / (plat.h * (tall ? 0.6 : 0.62));
-    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 12) + (a.line === "all" && !fits.includes(a.shot) ? 6 : 0) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 3 : 2) + (a.quality.level === "warn" ? 1 : 0) + Math.max(0, shape(a, plat.w, plat.h * 0.6) - 1.2) * 3;
+    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 12) + (a.line === "all" && !fits.includes(a.shot) ? 6 : 0) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 3 : 2) + (a.quality.level === "warn" ? 1 : 0) + (!owner.length && justUsed(a, day.date) ? 6 : 0) + Math.max(0, shape(a, plat.w, plat.h * 0.6) - 1.2) * 3;
     const ranked = [...pool].sort((a, b) => cost(a) - cost(b) || pool.indexOf(a) - pool.indexOf(b));
     // the photos good enough to choose from: same kind and shot type as the best one; every platform takes another of them
     // among the owner's picks, too, the photo has to show what the headline talks about, as long as one of the photos does

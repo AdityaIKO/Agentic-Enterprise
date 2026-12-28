@@ -8,7 +8,7 @@ import { platformById } from "../agents/content";
 import { LINES, lineById, isLine } from "./lines";
 import { SHOT_TYPES, isShot, type ContentDay } from "./types";
 import { contentSettings, angleById } from "./plan";
-import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, onContent, jobRunning, autoText } from "./day";
+import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, dayNow, daysOn, onContent, jobRunning, autoText } from "./day";
 import { prepare, commit } from "./library";
 import { saveLogo, useLogo } from "./brand";
 import { mediaPath } from "./media";
@@ -28,13 +28,14 @@ const MAX_DOWNLOAD = 20 * 1024 * 1024, MAX_SEND = 49 * 1024 * 1024;
 const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
 const chunk = <T,>(a: T[], n: number) => a.reduce<T[][]>((r, x, i) => (i % n ? r[r.length - 1].push(x) : r.push([x]), r), []);
 
+const nth = (d: ContentDay) => (d.slot ? `, post ${d.slot}` : "");
 export function briefText(d: ContentDay): string {
-  return [`Content idea for ${d.date}: ${d.title}`, "", ...d.why.map((w) => `- ${w}`), "", `Footage: ${d.needs.map((n) => `${n.shot} ${n.have}/${n.min}`).join(", ")}${d.needs.some((n) => n.have < n.min) ? " (send me clips or photos to fill the gaps)" : ""}`,
+  return [`Content idea for ${d.date}${nth(d)}: ${d.title}`, "", ...d.why.map((w) => `- ${w}`), "", `Footage: ${d.needs.map((n) => `${n.shot} ${n.have}/${n.min}`).join(", ")}${d.needs.some((n) => n.have < n.min) ? " (send me clips or photos to fill the gaps)" : ""}`,
     `Platforms: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}`, `Captions: ${d.langs.join(", ")}`].join("\n");
 }
 export function readyText(d: ContentDay): string {
   const v = d.versions.find((x) => x.id === d.chosen); const notes = (v?.reviews ?? []).flatMap((r) => r.checks.filter((c) => !c.ok).map((c) => `${r.role}${c.level === "fail" ? " (must fix)" : ""}: ${c.note}`));
-  return [`Final edit ready: ${d.title}`, v ? `Score ${v.score}, ${versionScore(v.reviews).pass ? "all required checks pass" : "some required checks fail"}.` : "", v ? `Board: ${boardLine(v.reviews)}` : "", ...d.log.filter((l) => l.who === "Supervisor").slice(-3).map((l) => l.text),
+  return [`Final edit ready${nth(d)}: ${d.title}`, v ? `Score ${v.score}, ${versionScore(v.reviews).pass ? "all required checks pass" : "some required checks fail"}.` : "", v ? `Board: ${boardLine(v.reviews)}` : "", ...d.log.filter((l) => l.who === "Supervisor").slice(-3).map((l) => l.text),
     notes.length ? "\nTeam notes:" : "", ...notes.slice(0, 8).map((n) => `- ${n}`), notes.length > 8 ? `- and ${notes.length - 8} more on the Content page` : "", "", footageLine(d), "", autoText(load(), d),
     "Want to finish it in CapCut? Press CapCut pack, polish it, then send the MP4 back as a File with the caption \"final\"."].filter((x) => x !== "").join("\n");
 }
@@ -57,15 +58,17 @@ export function createBot(api: Api) {
     if (method === "sendVideo") f.append("supports_streaming", "true");
     return api.call(method, f);
   };
-  const today = () => dayFor(load(), localDate());
-  const dayButtons = (d: ContentDay): Btn[][] => d.status === "brief" ? [[{ text: "Start editing now", callback_data: "edit" }, { text: "Choose footage", callback_data: "foot" }], [{ text: "Another idea", callback_data: "new" }, { text: "Skip today", callback_data: "skip" }]]
+  const today = (slot?: number) => (slot ? dayFor(load(), localDate(), slot) : dayNow(load(), localDate()));
+  // the second post of a day carries its number on every button, so an old button never acts on the other one
+  const dayButtons = (d: ContentDay): Btn[][] => buttons(d).map((r) => r.map((b) => ({ ...b, callback_data: `${b.callback_data}@${d.slot ?? 1}` })));
+  const buttons = (d: ContentDay): Btn[][] => d.status === "approved" ? [[{ text: "Stop this post", callback_data: "skip" }, { text: "Change something", callback_data: "chg" }]] : d.status === "brief" ? [[{ text: "Start editing now", callback_data: "edit" }, { text: "Choose footage", callback_data: "foot" }], [{ text: "Another idea", callback_data: "new" }, { text: "Skip today", callback_data: "skip" }]]
     : d.status === "awaiting-owner" ? [[{ text: "OK to post", callback_data: "ok" }, { text: "Change something", callback_data: "chg" }], [{ text: "CapCut pack", callback_data: "capcut" }, { text: "Other footage", callback_data: "foot" }], [{ text: "Skip today", callback_data: "skip" }]] : [];
 
   // ------------------------------------------------------------ choosing footage
   // files sent to this bot today (uploads on the Content page are chosen there with the tick boxes)
   const todayNew = () => { const t = localDate(); return (load().contentAssets ?? []).filter((a) => a.source === "telegram" && !a.archived && a.rights && a.quality.level !== "bad" && localDay(a.uploadedAt) === t); };
   async function showList(chat: number, q: ListQuery) {
-    const s = load(), lib = s.contentAssets ?? [], nums = numbers(lib), d = dayFor(s, localDate());
+    const s = load(), lib = s.contentAssets ?? [], nums = numbers(lib), d = dayNow(s, localDate());
     const filter = q.filter && Object.keys(q.filter).length ? q.filter : { line: d?.line };
     const all = candidates(lib, { ...filter, music: q.music }).filter((a) => !q.music || a.kind === "music"), page = all.slice(q.page * PAGE, q.page * PAGE + PAGE);
     chats.set(chat, { ...chats.get(chat), list: q });
@@ -88,26 +91,27 @@ export function createBot(api: Api) {
     : [[{ text: "Change picks", callback_data: "foot" }]];
   async function picked(chat: number, run: (s: Store) => PickResult) {
     let r: PickResult; try { r = transact(run); } catch (e) { return send(chat, (e as Error).message); }
-    const s = load(), d = dayFor(s, localDate())!, text = pickSummary(s, d, r.refused);
+    const s = load(), d = r.day, text = pickSummary(s, d, r.refused);
     return send(chat, [r.switched ?? "", r.reopened ? "The version that was waiting is withdrawn; the next edit uses these files." : "", text].filter(Boolean).join("\n"), kb(pickButtons(d, /too little/.test(text))));
   }
   const ids = (nums: number[]) => { const lib = load().contentAssets ?? []; return nums.map((n) => byNumber(lib, n)?.id ?? `#${n}`); };
   async function pickNumbers(chat: number, text: string): Promise<unknown> {
     const p = parsePicks(text); if (!p) return undefined;
-    const st = chats.get(chat) ?? {}, d = dayFor(load(), localDate()), lib = load().contentAssets ?? [];
+    const st = chats.get(chat) ?? {}, d = today(), lib = load().contentAssets ?? [];
     const unknown = p.nums.filter((n) => !byNumber(lib, n)); if (unknown.length === p.nums.length) return send(chat, `There is no ${unknown.map((n) => `#${n}`).join(", ")} in the library. Send /footage for the list.`);
     // a music number on its own, after "/footage music", is added to the current picks
     if (st.list?.music && d?.footage && p.nums.every((n) => byNumber(lib, n)?.kind === "music")) {
-      const fp = d.footage; return picked(chat, (st2) => setFootage(st2, localDate(), { ids: [...fp.ids.filter((x) => lib.find((a) => a.id === x)?.kind !== "music"), ...ids(p.nums)], first: fp.first, mode: fp.mode, by: "owner (Telegram)" }));
+      const fp = d.footage; return picked(chat, (st2) => setFootage(st2, localDate(), { ids: [...fp.ids.filter((x) => lib.find((a) => a.id === x)?.kind !== "music"), ...ids(p.nums)], first: fp.first, mode: fp.mode, by: "owner (Telegram)", slot: d.slot }));
     }
     const first = p.first ? byNumber(lib, p.first)?.id : undefined;
-    return picked(chat, (st2) => setFootage(st2, localDate(), { ids: ids(p.nums), first, mode: p.plus ? "plus" : "only", by: "owner (Telegram)" }));
+    return picked(chat, (st2) => setFootage(st2, localDate(), { ids: ids(p.nums), first, mode: p.plus ? "plus" : "only", by: "owner (Telegram)", slot: d?.slot }));
   }
-  const status = (d?: ContentDay) => !d ? "No content planned yet today. Send /brief for an idea." : `${d.date}: ${d.title}\nStatus: ${d.status}${d.status === "editing" ? " (this takes a few minutes)" : ""}${d.status === "approved" ? `\nPackages: ${d.platforms.map((p) => `${platformById(p.platform).name} ${d.packaged[p.platform] ? "sent" : p.time}`).join(", ")}` : ""}`;
+  const status = (d?: ContentDay) => !d ? "No content planned yet today. Send /brief for an idea." : `${d.date}${nth(d)}: ${d.title}\nStatus: ${d.status}${d.status === "editing" ? " (this takes a few minutes)" : ""}${d.status === "approved" ? `\nPackages: ${d.platforms.map((p) => `${platformById(p.platform).name} ${d.packaged[p.platform] ? "sent" : p.time}`).join(", ")}` : ""}`;
 
-  async function act(chat: number, what: string) {
-    const d = today();
-    if (what === "new" || what === "brief") { try { const n = transact((s) => ensureBrief(s, localDate(), { force: true })); return send(chat, briefText(n), kb(dayButtons(n))); } catch (e) { return send(chat, (e as Error).message); } }
+  async function act(chat: number, order: string) {
+    const [what, at] = order.split("@"), slot = +at || undefined, d = today(slot);
+    if (what === "today" && !slot && daysOn(load(), localDate()).length > 1) { for (const x of daysOn(load(), localDate())) await send(chat, status(x), kb(dayButtons(x))); return undefined; }
+    if (what === "new" || what === "brief") { try { const n = transact((s) => ensureBrief(s, localDate(), { force: true, slot: d?.slot })); return send(chat, briefText(n), kb(dayButtons(n))); } catch (e) { return send(chat, (e as Error).message); } }
     if (what === "edit") {
       const n = d ?? transact((s) => ensureBrief(s, localDate())); if (jobRunning()) return send(chat, "An edit is already running.");
       if (!["brief", "changes", "failed"].includes(n.status)) return send(chat, status(n), kb(dayButtons(n)));
@@ -117,11 +121,11 @@ export function createBot(api: Api) {
     if (what === "use:lib") return send(chat, "Kept in the library. The editor uses it when it fits a day's idea; /footage lets you pick it any time.");
     if (what === "use:only" || what === "use:plus") {
       const fresh = todayNew(); if (!fresh.length) return send(chat, "No usable files were sent here today. Send clips or photos first, or pick from the library with /footage.");
-      return picked(chat, (s) => setFootage(s, localDate(), { ids: fresh.map((a) => a.id).reverse(), mode: what === "use:only" ? "only" : "plus", by: "owner (Telegram)" }));
+      return picked(chat, (s) => setFootage(s, localDate(), { ids: fresh.map((a) => a.id).reverse(), mode: what === "use:only" ? "only" : "plus", by: "owner (Telegram)", slot: d?.slot }));
     }
     if (what === "fill") {
       const fp = d?.footage; if (!fp) return send(chat, "No footage is chosen today, so the editor already uses the library.");
-      return picked(chat, (s) => setFootage(s, localDate(), { ids: fp.ids, first: fp.first, mode: "plus", by: "owner (Telegram)" }));
+      return picked(chat, (s) => setFootage(s, localDate(), { ids: fp.ids, first: fp.first, mode: "plus", by: "owner (Telegram)", slot: d?.slot }));
     }
     if (what === "capcut" || what.startsWith("capcut ")) {
       if (!d) return send(chat, status());
@@ -135,8 +139,8 @@ export function createBot(api: Api) {
       } catch (e) { return send(chat, (e as Error).message); }
     }
     if (!d) return send(chat, status());
-    if (what === "ok") { try { transact((s) => decideDay(s, d.id, "approved", "owner (Telegram)")); return send(chat, `Approved. You will get each file with its captions at its posting time: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`); } catch (e) { return send(chat, (e as Error).message); } }
-    if (what === "skip") { try { transact((s) => decideDay(s, d.id, "skip", "owner (Telegram)")); return send(chat, "Skipped. Nothing will be posted today."); } catch (e) { return send(chat, (e as Error).message); } }
+    if (what === "ok") { try { transact((s) => decideDay(s, d.id, "approved", "owner (Telegram)")); return send(chat, `Approved${nth(d)}. ${autoText(load(), d)} Times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`); } catch (e) { return send(chat, (e as Error).message); } }
+    if (what === "skip") { try { transact((s) => decideDay(s, d.id, "skip", "owner (Telegram)")); return send(chat, `Stopped${nth(d)}. Nothing more of it goes out.`); } catch (e) { return send(chat, (e as Error).message); } }
     if (what === "chg") { chats.set(chat, { ...chats.get(chat), change: d.id }); return send(chat, "What should change? For example: shorter, brighter, no music, bigger text, different opening shot."); }
     return send(chat, status(d), kb(dayButtons(d)));
   }
@@ -210,7 +214,7 @@ export function createBot(api: Api) {
     if (cmd === "/use" || cmd === "/pakai") { const r = await pickNumbers(chat, arg); return r !== undefined ? r : send(chat, "Send the numbers from /footage, e.g. /use 12 7 3 first 7"); }
     if (cmd === "/footage" || cmd === "/footages" || cmd === "/aset") {
       const a = arg.toLowerCase(), last = st.list;
-      if (/^(clear|reset|hapus)$/.test(a)) { try { transact((s) => clearFootage(s, localDate(), "owner (Telegram)")); return send(chat, "Cleared. The editor chooses the footage from the library again."); } catch (e) { return send(chat, (e as Error).message); } }
+      if (/^(clear|reset|hapus)$/.test(a)) { try { transact((s) => clearFootage(s, localDate(), "owner (Telegram)", today()?.slot)); return send(chat, "Cleared. The editor chooses the footage from the library again."); } catch (e) { return send(chat, (e as Error).message); } }
       if (/^(next|more|lagi|berikutnya)$/.test(a)) return showList(chat, last ? { ...last, page: last.page + 1 } : { filter: {}, page: 0 });
       if (/^(music|musik|lagu)$/.test(a)) return showList(chat, { filter: { line: "any" }, page: 0, music: true });
       if (/^(now|current|picked|pilihan)$/.test(a)) { const d = today(); return send(chat, d ? pickSummary(load(), d) : status()); }
@@ -235,15 +239,16 @@ export function createBot(api: Api) {
   async function notify(n: Parameters<Parameters<typeof onContent>[0]>[0]) {
     const chat = owner(); if (!chat) return;
     if (n.kind === "brief") return send(chat, briefText(n.day), kb(dayButtons(n.day)));
-    if (n.kind === "failed") return send(chat, `Editing failed for ${n.day.date}: ${n.day.log.at(-1)?.text ?? ""}\nOpen the Content page, or send /edit to try again.`);
-    if (n.kind === "ready") {
+    if (n.kind === "failed") return send(chat, `Editing failed for ${n.day.date}${nth(n.day)}: ${n.day.log.at(-1)?.text ?? ""}\nOpen the Content page, or send /edit to try again.`);
+    if (n.kind === "ready" || n.kind === "auto") {
       const v = n.day.versions.find((x) => x.id === n.day.chosen); const vid = v?.renders.find((r) => r.kind === "video" && r.file), img = v?.renders.find((r) => r.kind === "image" && r.file);
       if (vid) await sendFile(chat, "sendVideo", vid.file, `${platformById(vid.platform).name}: final edit`).catch(() => undefined);
       if (img) await sendFile(chat, "sendPhoto", img.file, `${platformById(img.platform).name}: final picture`).catch(() => undefined);
+      if (n.kind === "auto") return send(chat, [`Autopilot${nth(n.day)}: ${n.day.title}. ${autoText(load(), n.day)}`, `Times: ${n.day.platforms.filter((p) => !n.day.held?.[p.platform]).map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`, ...Object.entries(n.day.held ?? {}).map(([p, why]) => `Held back, ${platformById(p as never).name}: ${why}`), "You need to do nothing. To stop or change it, press a button."].join("\n"), kb(dayButtons(n.day)));
       return send(chat, readyText(n.day), kb(dayButtons(n.day)));
     }
     if (n.kind === "published" && n.platform) return send(chat, `${platformById(n.platform).name}: posted.${n.url ? `\n${n.url}` : ""}`);
-    if (n.kind === "publish_failed" && n.platform) return send(chat, `${platformById(n.platform).name}: I could not post it. Meta said: ${n.error}\nThe ready-to-post file follows, so you can post it yourself.`);
+    if (n.kind === "publish_failed" && n.platform) return send(chat, `${platformById(n.platform).name}: I could not post it: ${n.error}\nThe ready-to-post file follows, so you can post it yourself.`);
     if (n.kind === "package" && n.platform) {
       const pl = platformById(n.platform), media = (n.files ?? []).find((f) => !f.endsWith(".txt"));
       if (media) await sendFile(chat, "sendDocument", media, `${pl.name}: post now (${n.day.platforms.find((p) => p.platform === n.platform)?.time})`).catch(() => send(chat, `${pl.name}: the file is on the Content page.`));

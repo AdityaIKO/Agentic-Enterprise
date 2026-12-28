@@ -1,0 +1,152 @@
+import { TEST_DIR } from "./test-env";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { seedStore } from "../seed";
+import { load, save, transact, propose } from "../store";
+import { makeBrief, contentSettings, defaultContentSettings } from "./plan";
+import { applyAutopilot, contentTick, dayFor, daysOn, dayNow, decideDay, localDate, outlet, release, seenToday } from "./day";
+import { holds } from "./review";
+import { outcome } from "./learn";
+import { lookAtFinal } from "./board";
+import { usable, stock } from "./assets";
+import { canAuto, NET, TWIN } from "./channels";
+import { linkedinDaysLeft, littleText, postLinkedIn, postYouTube, PostError, readSocial, saveSocial, connections, SOCIAL_FILE, type Http } from "./social";
+import { sendOut } from "./publish";
+import { PLATFORMS, type PlatformId } from "../agents/content";
+import type { Check, ContentAsset, ContentDay, Render, Review, Role } from "./types";
+import type { Store } from "../types";
+
+const asset = (id: string, shot: ContentAsset["shot"], o: Partial<ContentAsset> = {}): ContentAsset => ({ id, kind: "image", file: `assets/${id}`, original: id, bytes: 1, sha256: id, line: "coconut", shot, note: "", rights: true, uploadedAt: "2026-01-01T00:00:00Z", source: "upload", quality: { flags: [], level: "good" }, w: 1500, h: 2000, used: [], ...o });
+const LIB = () => [asset("p1", "product"), asset("p2", "product"), asset("e1", "ember"), asset("e2", "burn-test"), asset("k1", "packing"), asset("l1", "loading"), asset("b1", "lab")];
+const D = "2027-03-10", at = (hhmm: string, date = D) => new Date(`${date}T${hhmm}:00+07:00`), ALL = { meta: true, youtube: true, linkedin: true };
+const render = (platform: PlatformId, file = `renders/x/${platform}.mp4`): Render => { const p = PLATFORMS.find((x) => x.id === platform)!; return { platform, file, kind: p.kind, plan: { platform, variant: "A", w: p.w, h: p.h, kind: p.kind, slots: [{ role: "hook", assetId: "p1", start: 0, dur: 2, text: ["x"] }], lang: "en", seconds: 2, params: {} as never } }; };
+const board = (...bad: (Partial<Check> & { role?: Role })[]): Review[] => [{ role: "Editor", variant: "A", score: 5, pass: true, checks: [], notes: [] }, ...bad.map(({ role = "Editor", ...c }) => ({ role, variant: "A" as const, score: 3, pass: false, notes: [], checks: [{ id: "x", ok: false, level: "fail" as const, note: "wrong", ...c }] }))];
+/** A day that is edited and waits for its OK. */
+function made(s: Store, slot: number, bad: Parameters<typeof board>[0][] = [], date = D): ContentDay {
+  const d = makeBrief(s, date, `${date}T00:00:00Z`, { slot }), prop = propose(s, { agent: "Content studio agent", level: 2, title: "Post", summary: "", action: { type: "publish_content", data: { dayId: d.id } } });
+  d.versions = [{ id: "V1F", variant: "A", round: 1, renders: d.platforms.map((p) => render(p.platform)), reviews: board(...bad), score: 5, createdAt: "" }]; d.chosen = "V1F"; d.status = "awaiting-owner"; d.proposalId = prop.id; (s.contentDays ??= []).unshift(d); return d;
+}
+/** A store whose owner has given the standing OK, and a pretend outside world that writes down what it gets. */
+function world(o: { autopilot?: boolean; fail?: (p: PlatformId, n: number) => Error | null } = {}) {
+  if (!fs.existsSync(process.env.DATA_FILE!)) save(seedStore());
+  transact((s) => { s.contentDays = []; s.proposals = []; s.contentAssets = LIB(); const c = defaultContentSettings(); s.settings.content = { ...c, briefTime: "23:59", editTime: "23:59", autoPost: c.platforms.filter(canAuto), ...(o.autopilot === false ? {} : { autopilot: { at: "", by: "owner" } }) }; });
+  const sent: { p: PlatformId; day: string; t: string }[] = [], n = new Map<PlatformId, number>(); let clock = "";
+  for (const p of PLATFORMS) { const f = path.join(process.env.MEDIA_DIR!, "renders/x", `${p.id}.mp4`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "x"); }
+  outlet.connections = () => ALL; outlet.send = async (x) => { const k = (n.get(x.platform) ?? 0) + 1; n.set(x.platform, k); const e = o.fail?.(x.platform, k); if (e) throw e; sent.push({ p: x.platform, day: (x as { dayId?: string }).dayId ?? "", t: clock }); return { id: `${x.platform}-${k}`, url: "https://example.org/x" }; };
+  const tick = async (t: string, date = D) => { clock = t; outlet.now = () => at(t, date).getTime(); await contentTick(at(t, date)); await new Promise((r) => setTimeout(r, 5)); };
+  return { sent, tick, count: (p: PlatformId) => sent.filter((x) => x.p === p).length };
+}
+const mins = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3), hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+test("two posts a day: two different ideas, each for every channel, with its own times; settings from before get the Facebook reel once", () => {
+  const s = seedStore(); s.contentDays = []; s.contentAssets = LIB(); const a = makeBrief(s, D, "x"); s.contentDays.unshift(a); const b = makeBrief(s, D, "x", { slot: 2 }); s.contentDays.unshift(b);
+  assert.deepEqual([a.id, b.id, a.slot, b.slot], [`CD-${D}`, `CD-${D}-2`, undefined, 2]); assert.notEqual(`${a.line} ${a.angle}`, `${b.line} ${b.angle}`, "something else in the evening"); assert.ok(b.needs.every((n) => n.have >= n.min), "the second idea can be made from the library");
+  assert.deepEqual(a.platforms.map((p) => p.platform).sort(), b.platforms.map((p) => p.platform).sort()); for (const p of a.platforms) assert.ok(mins(b.platforms.find((x) => x.platform === p.platform)!.time) - mins(p.time) >= 90, p.platform);
+  assert.equal(dayFor(s, D)!.id, a.id, "the first post stays the first, whatever the order in the store"); assert.deepEqual(daysOn(s, D).map((d) => d.id), [a.id, b.id]); b.status = "awaiting-owner"; assert.equal(dayNow(s, D)!.id, b.id, "the one that waits for an answer is the one that is meant");
+  s.settings.content = { ...defaultContentSettings(), perDay: undefined as never, platforms: ["ig-reel", "linkedin"] }; assert.deepEqual(contentSettings(s).platforms, ["ig-reel", "linkedin", "fb-reel", "fb-story-video"]); s.settings.content = { ...contentSettings(s), platforms: ["ig-reel"] }; assert.deepEqual(contentSettings(s).platforms, ["ig-reel"], "afterwards the owner's own choice counts");
+  // what the first post shows comes last in the second one
+  a.versions = [{ id: "V", renders: [render("ig-reel")], reviews: [], variant: "A", round: 1, score: 1, createdAt: "" }]; a.chosen = "V"; const second = usable(seenToday(s, b), { line: "coconut", today: D }).map((x) => x.id), first = usable(seenToday(s, a), { line: "coconut", today: D }).map((x) => x.id); assert.equal(second.at(-1), "p1"); assert.notEqual(first.at(-1), "p1");
+  assert.deepEqual(stock([...LIB(), asset("old", "product", { used: [{ date: "2027-03-01", platform: "ig-feed" }] }), asset("no", "product", { rights: false })], D), { all: 8, fresh: 7 });
+});
+
+test("autopilot: a normal day posts each channel exactly twice, at least 90 minutes apart, and hands over what KCMAS cannot upload", async () => {
+  const w = world(); transact((s) => { made(s, 1); made(s, 2); applyAutopilot(s, D); }); assert.ok(load().contentDays!.every((d) => d.status === "approved" && d.auto)); assert.ok(load().proposals.every((p) => p.status === "approved"));
+  for (let m = 0; m < 24 * 60; m += 10) await w.tick(hhmm(m));
+  const s = load(); for (const p of contentSettings(s).platforms.filter(canAuto)) { const l = w.sent.filter((x) => x.p === p); assert.equal(l.length, 2, p); assert.equal(new Set(l.map((x) => x.day)).size, 2, "two different posts"); assert.ok(mins(l[1].t) - mins(l[0].t) >= 90, p); }
+  assert.deepEqual([w.count("tiktok"), w.count("wa-status")], [0, 0]); for (const d of daysOn(s, D)) { assert.equal(d.status, "done"); assert.ok(d.packaged.tiktok && d.packaged["wa-status"], "ready to post by hand"); assert.ok(fs.existsSync(path.join(process.env.MEDIA_DIR!, "packages", `${D}${d.slot ? "-2" : ""}`, "tiktok"))); assert.equal(outcome(d), null, "the standing OK is not a judgement to learn from"); }
+  for (let m = 0; m < 60; m += 10) await w.tick(hhmm(m), "2027-03-11"); assert.equal(w.sent.length, contentSettings(s).platforms.filter(canAuto).length * 2, "nothing is sent again");
+});
+
+test("lid closed: what was slept through today goes out on waking, the second post keeps its distance, yesterday's posts stay unsent", async () => {
+  const w = world(); transact((s) => { made(s, 1); made(s, 2); applyAutopilot(s, D); }); await w.tick("09:00"); assert.equal(w.sent.length, 0);
+  await w.tick("20:10"); assert.deepEqual([w.count("ig-reel"), w.count("fb-feed"), w.count("linkedin")], [1, 1, 1], "one per channel at once"); await w.tick("20:40"); assert.equal(w.count("ig-reel"), 1); await w.tick("21:45"); assert.equal(w.count("ig-reel"), 2);
+  const w2 = world(); transact((s) => { made(s, 1); made(s, 2); applyAutopilot(s, D); }); await w2.tick("08:00", "2027-03-12"); assert.equal(w2.sent.length, 0, "old posts do not pour out"); const d = dayFor(load(), D)!; assert.match(d.held!["ig-reel"]!, /was not running/); assert.equal(d.status, "done");
+});
+
+test("without the autopilot nothing goes out before the owner's OK", async () => {
+  const w = world({ autopilot: false }); transact((s) => { made(s, 1); applyAutopilot(s, D); }); await w.tick("23:00"); assert.equal(w.sent.length, 0); assert.equal(dayFor(load(), D)!.status, "awaiting-owner");
+  transact((s) => decideDay(s, `CD-${D}`, "approved")); await w.tick("23:01"); assert.equal(w.count("ig-reel"), 1); assert.equal(outcome(dayFor(load(), D)!), 1);
+});
+
+test("held back: only the post with the problem waits, the owner can let it go; a problem in everything asks the owner", async () => {
+  const w = world(); transact((s) => { made(s, 1, [{ id: "ig-feed:contrast", note: "hard to read" }, { role: "Linguist", id: "ar:hard", note: "Arabic" }]); applyAutopilot(s, D); });
+  await w.tick("17:45"); assert.equal(w.count("ig-feed"), 0); assert.equal(w.count("fb-feed"), 1); let d = dayFor(load(), D)!; assert.deepEqual(d.held, { "ig-feed": "hard to read" }, "a caption in a language that is not posted holds nothing");
+  transact((s) => release(s, d.id, "ig-feed")); await w.tick("17:46"); assert.equal(w.count("ig-feed"), 1); d = dayFor(load(), D)!; assert.equal(d.held, undefined); assert.throws(() => transact((s) => release(s, d.id, "ig-feed")), /not held/);
+  const w2 = world(); transact((s) => { made(s, 1, [{ role: "Compliance", id: "prices", note: "A price appears" }]); applyAutopilot(s, D); }); await w2.tick("23:00"); assert.equal(w2.sent.length, 0); assert.equal(dayFor(load(), D)!.status, "awaiting-owner");
+  const v = { renders: [render("ig-reel"), render("ig-feed"), { ...render("linkedin"), error: "boom" }], reviews: board({ role: "Visual check", id: "final:photo", platforms: ["ig-feed"], note: "photo contradicts the words" }, { role: "Visual check", id: "final:text", platforms: [], note: "a matter of taste" }) };
+  assert.deepEqual(Object.keys(holds(v, ["en"]).held).sort(), ["ig-feed", "linkedin"]); assert.equal(holds(v, ["en"]).all, undefined);
+  assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ role: "Brand", id: "p1:logo" }) }, ["en"]).held).length, 3, "a photo with a foreign logo holds every post that shows it"); assert.ok(holds({ ...v, reviews: board({ role: "Brand", id: "logo" }) }, ["en"]).all);
+  assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ id: "ig-feed:ar:caption" }) }, ["en", "ar"]).held), ["linkedin"]);
+});
+
+test("an upload that fails: tried again only while nothing can have been published, never twice after a stop, by hand in the end", async () => {
+  const w = world({ fail: (p, n) => (p === "ig-reel" && n < 3 ? new PostError("no network", true) : p === "fb-feed" ? new PostError("Meta said no") : p === "linkedin" ? new PostError("no network", true) : null) }); transact((s) => { made(s, 1); applyAutopilot(s, D); });
+  await w.tick("17:45"); let d = dayFor(load(), D)!; assert.equal(d.published!["ig-reel"]!.retry, true); assert.equal(d.published!["fb-feed"]!.retry, undefined); assert.ok(fs.existsSync(path.join(process.env.MEDIA_DIR!, "packages", D, "fb-feed")), "handed over");
+  await w.tick("17:50"); assert.equal(dayFor(load(), D)!.published!["ig-reel"]!.tries, 1, "not at once"); await w.tick("17:56"); assert.equal(w.count("ig-reel"), 0); await w.tick("18:10"); assert.equal(w.count("ig-reel"), 0, "the second wait is longer"); await w.tick("18:20"); assert.equal(w.count("ig-reel"), 1); d = dayFor(load(), D)!; assert.equal(d.published!["ig-reel"]!.error, undefined); assert.equal(d.published!.linkedin!.retry, undefined, "three times, then by hand"); assert.ok(fs.existsSync(path.join(process.env.MEDIA_DIR!, "packages", D, "linkedin")));
+  transact((s) => { dayFor(s, D)!.published!["ig-story-video"] = { t: new Date().toISOString(), sending: true }; }); const before = w.sent.length; await w.tick("19:30"); d = dayFor(load(), D)!; assert.match(d.published!["ig-story-video"]!.error!, /Look there whether it arrived/); assert.equal(d.published!["ig-story-video"]!.retry, undefined); assert.equal(w.sent.length, before);
+});
+
+test("the last look says what must not go out unseen; a matter of taste holds nothing, a missing answer counts as a stop", async () => {
+  const ep = { baseUrl: "http://x", model: "m" } as never, rs = [render("ig-reel"), render("fb-reel"), render("ig-feed", "a.jpg"), render("linkedin", "b.jpg")], say = (issues: unknown[]) => ({ ep, grab: async () => Buffer.from("x"), fetch: (async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ issues }) } }], content: [{ type: "text", text: JSON.stringify({ issues }) }] }), { status: 200, headers: { "content-type": "application/json" } })) as never });
+  const a = await lookAtFinal(rs, say([{ frame: 2, problem: "photo does not fit", fix: "photo", stop: true }, { frame: 3, problem: "a bit dark", stop: false }])); assert.ok("stop" in a, JSON.stringify(a)); assert.deepEqual((a as { stop: string[] }).stop, ["ig-feed"]);
+  const b = await lookAtFinal(rs, say([{ frame: 1, problem: "words cut off" }])); assert.deepEqual((b as { stop: string[] }).stop, ["ig-reel", "fb-reel"], "every video is cut from the same shots");
+});
+
+test("tidy: drafts go after 3 days, copies after 30, finished files after 90; the library and unknown folders are never touched", async () => {
+  const { tidy } = await import("./tidy"), M = process.env.MEDIA_DIR!, put = (f: string) => { fs.mkdirSync(path.dirname(path.join(M, f)), { recursive: true }); fs.writeFileSync(path.join(M, f), "1234"); return f; }, has = (f: string) => fs.existsSync(path.join(M, f)), s = seedStore();
+  const day = (date: string, status: string) => { const d = makeBrief(s, date, "x"); d.status = status as never; d.versions = [{ id: "F", variant: "A", round: 1, reviews: [], score: 1, createdAt: "", renders: [{ ...render("ig-reel", put(`renders/CD-${date}/r1-A/ig-reel-A.mp4`)), thumb: put(`renders/CD-${date}/r1-A/ig-reel-A.jpg`) }] }]; d.chosen = "F"; put(`renders/CD-${date}/r1-B/ig-reel-B.mp4`); put(`packages/${date}/ig-reel/a.mp4`); return d; };
+  s.contentDays = [day("2027-03-09", "done"), day("2027-03-01", "done"), day("2027-02-28", "awaiting-owner"), day("2027-01-20", "done"), day("2026-11-01", "done")]; for (const f of ["assets/mine.jpg", "renders/quick/x/a.jpg", "renders/other.txt"]) put(f);
+  assert.ok(tidy(s, D) > 0); assert.ok(has("renders/CD-2027-03-09/r1-B/ig-reel-B.mp4"), "yesterday stays whole"); assert.ok(!has("renders/CD-2027-03-01/r1-B") && has("renders/CD-2027-03-01/r1-A/ig-reel-A.mp4") && has("renders/CD-2027-03-01/r1-A/ig-reel-A.jpg") && has("packages/2027-03-01/ig-reel/a.mp4")); assert.ok(has("renders/CD-2027-02-28/r1-B/ig-reel-B.mp4"), "still waiting for the owner");
+  assert.ok(has("renders/CD-2027-01-20/r1-A/ig-reel-A.mp4") && !has("packages/2027-01-20")); assert.ok(!has("renders/CD-2026-11-01")); for (const f of ["assets/mine.jpg", "renders/quick/x/a.jpg", "renders/other.txt"]) assert.ok(has(f), f); assert.equal(tidy(s, D), 0, "nothing left to do");
+});
+
+// ---------------------------------------------------------------- the networks, played by a pretend server
+type Call = { url: string; method: string; headers: Record<string, string>; body: string };
+function pretend(answer: (c: Call) => { status?: number; json?: unknown; headers?: Record<string, string> } | Error): { http: Http; calls: Call[] } {
+  const calls: Call[] = []; return { calls, http: async (url, init) => { const c = { url, method: init.method, headers: init.headers ?? {}, body: typeof init.body === "string" ? init.body : `<${init.body?.length ?? 0} bytes>` }; calls.push(c); const r = answer(c); if (r instanceof Error) throw r; return { status: r.status ?? 200, headers: { get: (n) => r.headers?.[n.toLowerCase()] ?? null }, text: async () => JSON.stringify(r.json ?? {}) }; } };
+}
+const FILE = path.join(TEST_DIR, "clip.mp4"); fs.writeFileSync(FILE, "12345");
+const Y = { clientId: "c", clientSecret: "SECRET-C", refreshToken: "SECRET-R", since: "" };
+
+test("YouTube: a public video with title and text; a lost connection before the upload may be tried again, after it never", async () => {
+  const good = (c: Call) => (c.url.includes("oauth2") ? { json: { access_token: "T" } } : c.method === "POST" ? { headers: { location: "https://up.example/1" } } : { json: { id: "abc", status: { privacyStatus: "public" } } });
+  const a = pretend(good), r = await postYouTube(FILE, { title: "How long\ndoes it <burn>?", description: "More\nkrakacoal.com" }, a.http, Y); assert.equal(r.url, "https://www.youtube.com/watch?v=abc"); const meta = JSON.parse(a.calls[1].body); assert.deepEqual([meta.snippet.title, meta.status.privacyStatus, meta.status.selfDeclaredMadeForKids], ["How long does it burn?", "public", false]); assert.equal(a.calls[2].body, "<5 bytes>"); assert.equal(a.calls[1].headers.authorization, "Bearer T");
+  const fails = async (f: (c: Call) => ReturnType<Parameters<typeof pretend>[0]>) => { try { await postYouTube(FILE, { title: "t", description: "d" }, pretend(f).http, Y); } catch (e) { return e as PostError; } throw new Error("should fail"); };
+  assert.equal((await fails((c) => (c.url.includes("up.example") ? new Error("reset") : good(c)))).retry, false); assert.equal((await fails((c) => (c.url.includes("oauth2") ? new Error("offline") : good(c)))).retry, true); assert.equal((await fails((c) => (c.url.includes("uploadType") ? { status: 503, json: {} } : good(c)))).retry, true); assert.equal((await fails((c) => (c.url.includes("uploadType") ? { status: 403, json: { error: { message: "quota" } } } : good(c)))).retry, false);
+  const ended = await fails((c) => (c.url.includes("oauth2") ? { status: 400, json: { error: "invalid_grant", error_description: "Token has been expired or revoked." } } : good(c))); assert.match(ended.message, /youtube:setup/); assert.doesNotMatch(ended.message, /SECRET/);
+  assert.match((await fails((c) => (c.url.includes("up.example") ? { json: { id: "abc", status: { privacyStatus: "private" } } } : good(c)))).message, /keeps the video private/);
+});
+
+test("LinkedIn: the profile and the page each in their own way, hashtags stay hashtags, the permission renews or says when it ends", async () => {
+  const L = { clientId: "c", clientSecret: "SECRET-C", accessToken: "T1", endsAt: new Date(Date.now() + 40 * 86400000).toISOString(), author: "urn:li:person:9", name: "Me" };
+  const person = pretend((c) => (c.url.includes("registerUpload") ? { json: { value: { asset: "urn:li:digitalmediaAsset:A", uploadMechanism: { "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest": { uploadUrl: "https://up.example/2" } } } } } : c.url.includes("ugcPosts") ? { status: 201, headers: { "x-restli-id": "urn:li:share:5" } } : {}));
+  assert.equal((await postLinkedIn(FILE, "Hello (world) #charcoal", person.http, L)).url, "https://www.linkedin.com/feed/update/urn:li:share:5"); const post = JSON.parse(person.calls[2].body); assert.equal(post.specificContent["com.linkedin.ugc.ShareContent"].shareCommentary.text, "Hello (world) #charcoal"); assert.equal(post.visibility["com.linkedin.ugc.MemberNetworkVisibility"], "PUBLIC"); assert.equal(person.calls[1].method, "PUT");
+  const page = pretend((c) => (c.url.includes("initializeUpload") ? { json: { value: { uploadUrl: "https://up.example/3", image: "urn:li:image:B" } } } : c.url.endsWith("/rest/posts") ? { status: 201, headers: { "x-restli-id": "urn:li:share:6" } } : {})); await postLinkedIn(FILE, "2–3 h (burn) #shisha_coal", page.http, { ...L, author: "urn:li:organization:77" }); const p = JSON.parse(page.calls[2].body); assert.equal(p.author, "urn:li:organization:77"); assert.equal(p.commentary, "2–3 h \\(burn\\) #shisha\\_coal"); assert.match(page.calls[2].headers["linkedin-version"], /^\d{6}$/); assert.equal(littleText("a|b # c #d"), "a\\|b \\# c #d");
+  const lost = pretend((c) => (c.url.includes("ugcPosts") ? new Error("reset") : c.url.includes("registerUpload") ? { json: { value: { asset: "A", uploadMechanism: { "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest": { uploadUrl: "https://up.example/2" } } } } } : {})); await assert.rejects(postLinkedIn(FILE, "x", lost.http, L), (e: PostError) => e.retry === false);
+  saveSocial({ linkedin: { ...L, endsAt: new Date(Date.now() + 86400000).toISOString(), refreshToken: "SECRET-R" } }); assert.equal(fs.statSync(SOCIAL_FILE()).mode & 0o777, 0o600); const again = pretend((c) => (c.url.includes("oauth/v2/accessToken") ? { json: { access_token: "T2", expires_in: 5184000 } } : c.url.includes("registerUpload") ? { status: 401, json: { message: "no" } } : {})); await assert.rejects(postLinkedIn(FILE, "x", again.http)); assert.equal(readSocial().linkedin!.accessToken, "T2"); assert.equal(linkedinDaysLeft(), null);
+  saveSocial({ linkedin: { ...L, endsAt: new Date(Date.now() - 1000).toISOString() } }); assert.equal(connections({}).linkedin, false); assert.ok(linkedinDaysLeft()! < 0); await assert.rejects(postLinkedIn(FILE, "x", again.http), /linkedin:setup/); fs.unlinkSync(SOCIAL_FILE());
+});
+
+test("a Facebook reel: fetched from our link, published once; a refusal is final, a hiccup before publishing is not", async () => {
+  const { clearMetaCache } = await import("../meta/graph"), real = globalThis.fetch, seen: string[] = []; Object.assign(process.env, { META_TOKEN: "x".repeat(60), META_PAGE_ID: "7", PUBLIC_BASE_URL: "https://ops.example" }); let mode = "ok";
+  globalThis.fetch = (async (u: string, i: RequestInit) => { const url = String(u), b = String(i.body ?? ""), j = (x: unknown, s = 200) => new Response(JSON.stringify(x), { status: s }); seen.push(`${url.replace(/\?.*/, "")} ${b.match(/upload_phase=\w+/)?.[0] ?? ""}`); if (url.includes("/7?")) return j({ access_token: "PT" }); if (b.includes("upload_phase=start")) return mode === "down" ? j({ error: { message: "try later", code: 2 } }, 500) : j({ video_id: "V", upload_url: "https://rupload.example/V" }); if (url.includes("rupload")) { assert.match(String((i.headers as Record<string, string>).file_url), /^https:\/\/ops\.example\/api\/share\?/); return j({ success: true }); } if (mode === "cut") throw new TypeError("fetch failed"); return j({ success: true, post_id: "P" }); }) as never;
+  try {
+    clearMetaCache(); const go = () => sendOut({ platform: "fb-reel", file: "renders/x/ig-reel.mp4", caption: "Hi" }); assert.deepEqual(await go(), { id: "P", url: "https://www.facebook.com/reel/V" }); assert.ok(seen.some((x) => x.endsWith("/7/video_reels upload_phase=finish")));
+    mode = "down"; await assert.rejects(go(), (e: PostError) => e.retry === true); mode = "cut"; await assert.rejects(go(), (e: PostError) => e.retry === false, "it may have been published");
+  } finally { globalThis.fetch = real; for (const k of ["META_TOKEN", "META_PAGE_ID", "PUBLIC_BASE_URL"]) delete process.env[k]; clearMetaCache(); }
+  for (const [a, b] of Object.entries(TWIN) as [PlatformId, PlatformId][]) { const x = PLATFORMS.find((p) => p.id === a)!, y = PLATFORMS.find((p) => p.id === b)!; assert.deepEqual([x.w, x.h, x.safeTop, x.safeBottom, x.safeRight, x.secMin, x.secMax], [y.w, y.h, y.safeTop, y.safeBottom, y.safeRight, y.secMin, y.secMax], `${a} can use the file of ${b}`); } assert.equal(NET["wa-status"], undefined);
+});
+
+test("setup commands: the secret is never shown, the sign-in comes back to this computer, the key is saved for this user only", { timeout: 60000 }, async () => {
+  const http = await import("node:http"), srv = http.createServer((q, r) => { r.setHeader("content-type", "application/json"); const u = q.url ?? ""; r.end(JSON.stringify(u.includes("channels") ? { items: [{ snippet: { title: "KrakaCoal" } }] } : u.includes("userinfo") ? { sub: "me1", name: "Owner" } : { access_token: "AT", refresh_token: u.includes("google") ? "RT" : undefined, expires_in: 5184000, scope: "youtube.upload" })); }); await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok)); const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`, file = path.join(TEST_DIR, "social-setup.json");
+  const run = (script: string, input: string, bad = false) => new Promise<string>((ok) => { const p = spawn(process.execPath, ["--import", "tsx", path.join(process.cwd(), "scripts", script)], { env: { ...process.env, SOCIAL_FILE: file, KCMAS_NO_BROWSER: "1", KCMAS_GOOGLE_TOKEN: `${base}/google/token`, KCMAS_GOOGLE_API: base, KCMAS_LINKEDIN_AUTH: base, KCMAS_LINKEDIN_API: base } }); let out = "", went = false; const on = (d: Buffer) => { out += d; const u = out.match(/https:\/\/(accounts\.google|www\.linkedin)\S+/)?.[0]; if (u && !went) { went = true; const q = new URL(u).searchParams; void fetch(`${q.get("redirect_uri")!.replace("localhost", "127.0.0.1")}?code=abc&state=${bad ? "wrong" : q.get("state")}`); } }; p.stdout.on("data", on); p.stderr.on("data", on); p.on("close", () => ok(out)); p.stdin.end(input); });
+  try {
+    const [y, l] = await Promise.all([run("youtube-setup.ts", "123-abc.apps.googleusercontent.com\nGOCSPX-very-secret-1\n"), run("linkedin-setup.ts", "77abcdefgh\nWPL-very-secret-2\n\n")]); assert.match(y, /ok {5}YouTube channel: KrakaCoal/); assert.match(l, /ok {5}LinkedIn: Owner/); assert.match(l, /LinkedIn ends this permission on/); assert.doesNotMatch(y + l, /very-secret/);
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")); assert.equal(saved.youtube.refreshToken, "RT"); assert.equal(saved.linkedin.author, "urn:li:person:me1"); assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.match(await run("youtube-setup.ts", "\n\n", true), /did not fit[\s\S]*Nothing was changed/); assert.match(await run("linkedin-setup.ts", "no spaces please\nx\n\n"), /does not look like a client ID/);
+  } finally { srv.close(); }
+});
+void localDate;

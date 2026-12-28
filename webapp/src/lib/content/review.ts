@@ -2,7 +2,7 @@
  *  the best version and asks for revisions when a problem can be fixed by re-editing. These are checklists, not opinions from a language model;
  *  the Linguist, Brand and Visual check experts are in board.ts. */
 import type { Settings } from "../types";
-import { platformById, captionCheck, type LangId, type Platform } from "../agents/content";
+import { platformById, captionCheck, type LangId, type Platform, type PlatformId } from "../agents/content";
 import { captionFor, slopIn } from "./copy";
 import { daysSinceUse } from "./assets";
 import { STYLE, framed } from "./edit";
@@ -94,6 +94,23 @@ export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentD
 
 /** Total score of a version and whether nothing failed. */
 export const versionScore = (reviews: Review[]) => ({ score: +reviews.reduce((s, r) => s + r.score, 0).toFixed(1), pass: reviews.every((r) => r.pass) });
+
+/** Autopilot: what must not go out unseen, and why. A failed check on one platform holds that post only; one that touches everything holds the day.
+ *  Only the first caption language counts here, because that is the one KCMAS posts. */
+export function holds(v: Pick<Version, "reviews" | "renders">, langs: LangId[]): { all?: string; held: Partial<Record<PlatformId, string>> } {
+  const held: Partial<Record<PlatformId, string>> = {}, plats = v.renders.map((r) => r.platform), hold = (ps: PlatformId[], why: string) => { for (const p of ps) held[p] ??= why; }; let all: string | undefined;
+  for (const r of v.renders) if (r.error || !r.file) hold([r.platform], `could not be made${r.error ? `: ${r.error.slice(0, 120)}` : ""}`);
+  for (const r of v.reviews.filter((x) => x.role !== "Supervisor")) for (const x of r.checks.filter((y) => !y.ok && y.level === "fail")) {
+    const [a, b] = x.id.split(":"), plat = plats.find((p) => p === a), words = plats.filter((p) => platformById(p).maxCaption > 0);
+    if (x.platforms) hold(x.platforms, x.note);
+    else if (plat) { if (!x.id.endsWith(":caption") || b === langs[0]) hold([plat], x.note); }
+    else if (r.role === "Linguist") { if (a === langs[0]) hold(b === "hard" ? words : words.filter((p) => p === b), x.note); }
+    else if (r.role === "Brand" && a !== "logo") hold(v.renders.filter((y) => y.plan.slots.some((s) => s.assetId === a)).map((y) => y.platform), x.note);
+    else all ??= x.note;
+  }
+  if (!all && plats.length && plats.every((p) => held[p])) all = held[plats[0]];
+  return { all, held };
+}
 
 /** Turns what the board found into edit settings for another cut. Only problems an edit can fix: footage problems need new footage. */
 export function fixesFor(v: Version, library: ContentAsset[], params: EditParams, keep: string[] = []): { revise: Partial<EditParams>; what: string[] } {

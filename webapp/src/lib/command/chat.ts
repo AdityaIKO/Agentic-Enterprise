@@ -20,7 +20,7 @@ import { pipeline, moves } from "../sales/money";
 import { MARKETS } from "../sales/markets";
 import { canProspect, prospect, prospectingNow } from "../sales/run";
 import { ROUTINES, runRoutine, routineConfig, type RoutineId } from "../routines";
-import { ensureBrief, jobRunning, localDate, requestChanges, runEdit } from "../content/day";
+import { dayNow, daysOn, ensureBrief, jobRunning, localDate, requestChanges, runEdit } from "../content/day";
 import { checkReliability } from "../ops/runtime";
 import { summary } from "../agents/reliability";
 import { usd } from "../format";
@@ -89,10 +89,10 @@ async function start(work: Do, detail: string): Promise<{ said: string; link?: s
       const m = MARKETS.find((x) => x.name.toLowerCase() === detail.trim().toLowerCase()); void prospect("owner", {}, { markets: m ? [m.name] : undefined }).catch((e) => transact((s) => audit(s, "Buyer researcher", "prospects.failed", String(e instanceof Error ? e.message : e).slice(0, 200))));
       return { said: `Searching for buyers${m ? ` in ${m.name}` : ""}. It takes one to four minutes.`, link: "/leads" };
     }
-    case "make_content": { const d = transact((s) => ensureBrief(s, localDate())); if (jobRunning()) return { said: "Not started: an edit is still running. Ask me again when it has ended.", link: "/content" }; if (["approved", "done"].includes(d.status)) return { said: "Today's posts are finished already.", link: "/content" }; void runEdit(d.id); return { said: "Editing today's posts. It takes a few minutes.", link: "/content" }; }
+    case "make_content": { const d = transact((s) => { const l = daysOn(s, localDate()); return l.find((x) => ["brief", "failed", "changes"].includes(x.status)) ?? l[0] ?? ensureBrief(s, localDate()); }); if (jobRunning()) return { said: "Not started: an edit is still running. Ask me again when it has ended.", link: "/content" }; if (["approved", "done"].includes(d.status)) return { said: "Today's posts are finished already.", link: "/content" }; void runEdit(d.id); return { said: "Editing today's posts. It takes a few minutes.", link: "/content" }; }
     case "change_content": {
       if (detail.trim().length < 3) return { said: "Tell me what to change in the posts.", link: "/content" };
-      try { const id = `CD-${localDate()}`, f = transact((s) => requestChanges(s, id, detail.slice(0, 500))); void runEdit(id); return { said: f.understood.length ? `Changing the posts: ${f.understood.join(", ")}.` : "Making the posts again with another opening.", link: "/content" }; } catch (e) { return { said: `Not changed: ${(e as Error).message}`, link: "/content" }; }
+      try { const id = dayNow(load(), localDate())?.id ?? "", f = transact((s) => requestChanges(s, id, detail.slice(0, 500))); void runEdit(id); return { said: f.understood.length ? `Changing the posts: ${f.understood.join(", ")}.` : "Making the posts again with another opening.", link: "/content" }; } catch (e) { return { said: `Not changed: ${(e as Error).message}`, link: "/content" }; }
     }
     case "record_inquiry": { if (detail.trim().length < 10) return { said: "Paste the buyer's whole message and I will file it.", link: "/inquiries" }; const inq = await transactAsync((s) => intakeMessage(s, detail, "web-form", "office")); return { said: `Filed as ${inq.id}.`, link: `/inquiries/${inq.id}` }; }
   }

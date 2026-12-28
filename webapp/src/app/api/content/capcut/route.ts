@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 /** The CapCut pack for one platform of the day's final edit: clean shots, music, captions (.srt), end card, logo, the agents' cut and a README. */
 export async function GET(req: Request) {
-  const u = new URL(req.url), date = u.searchParams.get("date") ?? localDate(), pl = u.searchParams.get("platform") ?? undefined, s = load(), d = dayFor(s, date);
+  const u = new URL(req.url), date = u.searchParams.get("date") ?? localDate(), pl = u.searchParams.get("platform") ?? undefined, s = load(), d = dayFor(s, date, Number(u.searchParams.get("slot")) || 1);
   if (!d?.chosen) return new Response("There is no final edit for that day yet", { status: 409 });
   if (pl && !PLATFORMS.some((p) => p.id === pl)) return new Response("unknown platform", { status: 400 });
   try {

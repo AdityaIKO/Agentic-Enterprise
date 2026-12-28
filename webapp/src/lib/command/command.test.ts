@@ -1,6 +1,7 @@
 import { TEST_DIR } from "../content/test-env";
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { contentSettings } from "../content/plan";
 import fs from "node:fs";
 import path from "node:path";
 import { load, propose, reset, save, transact } from "../store";
@@ -51,12 +52,13 @@ test("strip: says what is known and does not guess", () => {
   assert.equal(inWords(59 * 60000), "59 min"); assert.equal(inWords(49 * 3600000), "2 days");
 });
 test("today: rows follow the recorded data, and an empty day says so", () => {
-  const s = load(); let rows = teams(s, around()); assert.deepEqual(rows.map((r) => r.id), ["content", "sell", "leads", "follow", "orders", "money"]); for (const r of rows) assert.ok(r.done <= r.total && r.none);
+  const s = load(); let rows = teams(s, around()); assert.equal(rows[0].total, contentSettings(s).platforms.length * 2, "two posts a day on every channel"); s.settings.content = { ...contentSettings(s), perDay: 1 }; rows = teams(s, around()); assert.deepEqual(rows.map((r) => r.id), ["content", "sell", "leads", "follow", "orders", "money"]); for (const r of rows) assert.ok(r.done <= r.total && r.none);
   assert.equal(rows[2].total, 4, "letters per day from the search settings"); assert.equal(teams(s, around({ canSearch: false }))[2].total, 0);
   s.contentDays = [{ id: `CD-${s.today}`, date: s.today, line: "coconut", angle: "ash", title: "Why ash matters", why: [], platforms: [{ platform: "ig-feed", time: "16:00" }, { platform: "tiktok", time: "19:00" }, { platform: "fb-feed", time: "16:30" }], langs: ["en"], screenLang: "en", seconds: 15, needs: [], status: "awaiting-owner", createdAt: now.toISOString(), log: [], versions: [], feedback: [], params: {}, packaged: {} } as unknown as ContentDay];
   rows = teams(s, around()); assert.deepEqual([rows[0].done, rows[0].total, rows[0].part], [0, 3, 3]); assert.equal(rows[0].missing[0].hot, true); assert.equal(commandState(s, around()).approvePosts, 1);
   Object.assign(s.contentDays![0], { status: "approved", packaged: { "ig-feed": now.toISOString() } }); rows = teams(s, around()); assert.deepEqual([rows[0].done, rows[0].part], [1, 2]); assert.match(rows[0].missing[0].text, /^Next: Facebook .* 16:30$/);
   Object.assign(s.contentDays![0], { published: { "ig-feed": { t: "", error: "refused" } } }); assert.match(teams(s, around())[0].missing[0].text, /could not be posted/);
+  const one = s.contentDays![0]; s.contentDays = [one, { ...one, id: `${one.id}-2`, slot: 2, status: "awaiting-owner", packaged: {}, published: undefined }]; rows = teams(s, around()); assert.deepEqual([rows[0].done, rows[0].total], [1, 6], "both posts count"); assert.equal(commandState(s, around()).approvePosts, 1);
 });
 test("agents: working before waiting before paused before idle; the line says why nothing runs", () => {
   const s = load(), mood = (a: Around, id: string) => commandState(s, a).agents.find((x) => x.id === id)!; assert.equal(commandState(s, around()).agents.length, 14); assert.equal(mood(around(), "finance").mood, "idle");

@@ -3,9 +3,9 @@
 import type { Proposal, Store } from "../types";
 import { AGENTS, agentForActor, actionLabel, type OfficeAgent } from "../office/layout";
 import { platformById } from "../agents/content";
-import { contentSettings } from "../content/plan";
+import { contentSettings, daysOn } from "../content/plan";
 import type { ContentDay } from "../content/types";
-import { isMetaPlatform } from "../content/publish";
+import { NET, type Connected } from "../content/channels";
 import { briefing, type BriefItem } from "../agents/briefing";
 import { receivables } from "../agents/finance";
 import { followUpCandidates } from "../agents/followup";
@@ -31,7 +31,7 @@ export interface CommandState {
   board: { decide: number; posts: [number, number]; quotes: [number, number] }; ticker: { who: string; text: string }[]; teams: TeamRow[]; approvePosts: number; chat: ChatLine[];
 }
 /** What the pure builder cannot know from the store. */
-export interface Around { now: Date; memory: Memory; jobs: Job[]; edit: { dayId: string; since: number } | null; searching: boolean; canSearch: boolean; metaReady: boolean; plan: { on: boolean; limits: PlanLimits | null; saving?: boolean /* hard work goes to a smaller model until the limit starts again */; paused: { until: string; why: string } | null; calls: number; cap: number; model: string | null } }
+export interface Around { now: Date; memory: Memory; jobs: Job[]; edit: { dayId: string; since: number } | null; searching: boolean; canSearch: boolean; metaReady: boolean; nets?: Connected; plan: { on: boolean; limits: PlanLimits | null; saving?: boolean /* hard work goes to a smaller model until the limit starts again */; paused: { until: string; why: string } | null; calls: number; cap: number; model: string | null } }
 
 const PAGE: Record<string, string> = { rfq: "/inquiries", memory: "/customers", followup: "/followups", quote: "/inquiries", negotiation: "/inquiries", procurement: "/suppliers", logistics: "/orders", docs: "/orders", finance: "/finance", leads: "/leads", content: "/content", marketing: "/marketing", orchestrator: "/activity", registry: "/registry" };
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -54,23 +54,30 @@ export function meters(s: Store, a: Around): Meter[] {
     out.push(win("plan5", "Your plan, 5 hours", a.plan.limits?.fiveHour), win("planweek", "Your plan, this week", a.plan.limits?.week));
   } else out.push({ id: "model", label: "AI model", value: a.plan.model ?? "Off", note: a.plan.model ? "Answers and drafts" : "The team works by fixed rules", share: a.plan.model ? 0 : null, tone: a.plan.model ? "ok" : "off" },
     { id: "calls", label: "AI calls today", value: String(a.plan.calls), note: a.plan.model ? "Since KCMAS started" : "None without a model", share: 0, tone: "ok" });
-  const cfg = contentSettings(s), auto = (cfg.autoPost ?? []).filter((p) => isMetaPlatform(p) && cfg.platforms.includes(p)).length;
-  out.push(a.metaReady && auto ? { id: "post", label: "Facebook and Instagram", value: "Automatic", note: `${s_(auto, "place")}, after your OK`, share: 1, tone: "ok" } : { id: "post", label: "Facebook and Instagram", value: "By hand", note: a.metaReady ? "Turn it on under Content, Schedule" : "Meta is not connected yet", share: null, tone: "off" });
+  const cfg = contentSettings(s), auto = (cfg.autoPost ?? []).filter((p) => { const n = NET[p]; return !!n && (n === "meta" ? a.metaReady : !!a.nets?.[n]) && cfg.platforms.includes(p); }).length, some = a.metaReady || !!a.nets?.youtube || !!a.nets?.linkedin;
+  out.push(auto ? { id: "post", label: "Posting", value: cfg.autopilot ? "Autopilot" : "Automatic", note: `${s_(auto, "place")}, ${cfg.autopilot ? "without asking" : "after your OK"}`, share: 1, tone: "ok" } : { id: "post", label: "Posting", value: "By hand", note: some ? "Turn it on under Content, Schedule" : "Facebook and Instagram are not connected yet", share: null, tone: "off" });
   return out;
 }
 
 // ---------------------------------------------------------------- today, team by team
 const DAY_STATE: Record<string, string> = { brief: "Idea ready, editing not started", editing: "The team is editing", "in-review": "In review", "awaiting-owner": "Ready for your OK", approved: "Approved, goes out at the set times", changes: "Being changed as you asked", skipped: "Skipped today", done: "All delivered", failed: "Editing failed" };
-export function contentRow(s: Store, day: ContentDay | undefined, a: Around): TeamRow {
-  const cfg = contentSettings(s), plats = day ? day.platforms.map((p) => p.platform) : cfg.platforms, done = day ? plats.filter((p) => day.packaged[p]).length : 0, now = hm(a.now), missing: Need[] = [], href = "/content";
+/** Both posts of a day as one line: the sums, and what is missing from either. */
+export function contentRow(s: Store, days: ContentDay[], a: Around): TeamRow {
+  const cfg = contentSettings(s), rows = (days.length ? days : [undefined]).map((d) => one(s, d, a)); if (rows.length < 2 && cfg.perDay < 2) return rows[0];
+  const hot = rows.find((r) => r.missing.some((m) => m.hot)) ?? rows.find((r) => r.done < r.total) ?? rows[0], plan = days.length < cfg.perDay && days.length ? (cfg.perDay - days.length) * cfg.platforms.length : 0;
+  return { ...hot, done: rows.reduce((n, r) => n + r.done, 0), part: rows.reduce((n, r) => n + r.part, 0), total: days.length ? rows.reduce((n, r) => n + r.total, 0) + plan : cfg.on ? cfg.platforms.length * cfg.perDay : 0, missing: [...new Map(rows.flatMap((r) => r.missing).map((m) => [m.text, m])).values()].slice(0, 4) };
+}
+function one(s: Store, day: ContentDay | undefined, a: Around): TeamRow {
+  const cfg = contentSettings(s), plats = day ? day.platforms.map((p) => p.platform) : cfg.platforms, done = day ? plats.filter((p) => day.packaged[p]).length : 0, back = Object.keys(day?.held ?? {}).length, now = hm(a.now), missing: Need[] = [], href = "/content";
   const made = !!day && ["in-review", "awaiting-owner", "approved"].includes(day.status);
   if (!cfg.on) missing.push({ text: "Daily content is switched off", href: "/content?tab=schedule" });
   else if (!day) missing.push({ text: now < cfg.briefTime ? `The idea comes at ${cfg.briefTime}` : "No idea for today yet", href });
   else {
     if (day.status === "awaiting-owner") missing.push({ text: "Your OK for today's posts", href, hot: true });
+    if (back) missing.push({ text: `${s_(back, "post is", "posts are")} held back, look at ${back === 1 ? "it" : "them"}`, href: `/content?post=${day.slot ?? 1}`, hot: true });
     if (day.status === "failed") missing.push({ text: "Editing failed: open it to see why", href, hot: true });
     if (day.status === "brief") { const short = day.needs.filter((n) => n.have < n.min); missing.push(...short.map((n) => ({ text: `${s_(n.min - n.have, "more photo or clip", "more photos or clips")}: ${n.shot}`, href: "/content?tab=library" }))); if (!short.length) missing.push({ text: now < cfg.editTime ? `Editing starts at ${cfg.editTime}` : "Editing starts within a minute", href }); }
-    const wrong = plats.filter((p) => day.published?.[p]?.error); if (wrong.length) missing.push({ text: `${wrong.map((p) => platformById(p).name).join(", ")}: could not be posted`, href, hot: true });
+    const wrong = plats.filter((p) => day.published?.[p]?.error && !day.published[p]?.retry); if (wrong.length) missing.push({ text: `${wrong.map((p) => platformById(p).name).join(", ")}: could not be posted`, href, hot: true });
     const next = day.status === "approved" ? day.platforms.filter((p) => !day.packaged[p.platform]).sort((x, y) => x.time.localeCompare(y.time))[0] : undefined; if (next) missing.push({ text: `Next: ${platformById(next.platform).name} at ${next.time}`, href });
   }
   return { id: "content", name: "Content", sub: "Posts and videos", href, done, total: day?.status === "skipped" ? 0 : plats.length, part: made ? plats.length - done : 0, unit: "posts", none: cfg.on ? "Skipped today" : "Switched off", work: day ? { text: day.title, sub: DAY_STATE[day.status] ?? day.status, href } : null, missing };
@@ -79,7 +86,7 @@ const from = (items: BriefItem[], agents: string[], max = 2): Need[] => items.fi
 const onDay = (iso: string | undefined, a: Around) => !!iso && localClock(Date.parse(iso), a.now.getTimezoneOffset()).date === localClock(a.now.getTime(), a.now.getTimezoneOffset()).date;
 
 export function teams(s: Store, a: Around): TeamRow[] {
-  const day = (s.contentDays ?? []).find((d) => d.date === s.today), items = briefing(s), rows: TeamRow[] = [contentRow(s, day, a)], pend = (type: string) => s.proposals.filter((p) => p.status === "pending" && p.action.type === type).length;
+  const items = briefing(s), rows: TeamRow[] = [contentRow(s, daysOn(s, s.today), a)], pend = (type: string) => s.proposals.filter((p) => p.status === "pending" && p.action.type === type).length;
   const open = s.inquiries.filter((i) => i.status === "new" || (i.status === "quoted" && onDay(i.createdAt, a))), priced = new Set(s.proposals.filter((p) => p.action.type === "send_quote").map((p) => (p.action.data as { inquiryId?: string })?.inquiryId)), answered = open.filter((i) => i.status === "quoted" || priced.has(i.id)).length;
   const unclear = s.inquiries.filter((i) => i.status === "new" && i.clarify?.needed).length, write = awaitingOwner(s).length, first = open.filter((i) => i.status === "new" && !priced.has(i.id)).sort((x, y) => x.createdAt.localeCompare(y.createdAt))[0], example = pipeline(s).example;
   const need = (n: number, text: string, href: string, hot = false): Need[] => (n ? [{ text, href, hot }] : []);
@@ -126,9 +133,9 @@ export function statusLine(s: Store, a: Around): string {
 }
 
 export function commandState(s: Store, a: Around): CommandState {
-  const day = (s.contentDays ?? []).find((d) => d.date === s.today), rows = teams(s, a), row = (id: string) => rows.find((r) => r.id === id)!, decide = s.proposals.filter((p) => p.status === "pending").length;
+  const rows = teams(s, a), row = (id: string) => rows.find((r) => r.id === id)!, decide = s.proposals.filter((p) => p.status === "pending").length;
   return { at: a.now.toISOString(), day: a.now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }), paused: s.settings.paused ? { at: s.settings.paused.at } : null, line: statusLine(s, a), jobs: a.jobs.map(({ agent, what, since }) => ({ agent, what, since })), meters: meters(s, a), agents: agentsNow(s, a),
     board: { decide, posts: [row("content").done, row("content").total], quotes: [row("sell").done, row("sell").total] },
     ticker: [...a.jobs.map((j) => ({ who: AGENTS.find((x) => x.id === j.agent)?.name ?? "Team", text: `${j.what} …` })), ...recentNotices(s, 6).map((n) => ({ who: n.source ? agentForActor(n.source)?.name ?? n.source : "Team", text: n.text }))].slice(0, 3),
-    teams: rows, approvePosts: day?.status === "awaiting-owner" ? 1 : 0, chat: (s.command?.chat ?? []).slice(-40) };
+    teams: rows, approvePosts: daysOn(s, s.today).filter((d) => d.status === "awaiting-owner").length, chat: (s.command?.chat ?? []).slice(-40) };
 }
