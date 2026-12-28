@@ -12,7 +12,7 @@ import { reviewCaption, ruleChecks, type Report } from "../agents/linguist";
 import { mediaEndpoint, askImages, type MediaEndpoint } from "../ai/media";
 import { withBrief } from "../agents/briefs";
 import { layout } from "./overlay";
-import { frameAt } from "./media";
+import { frameAt, mediaPath } from "./media";
 import { assetFile } from "./library";
 import type { Check, ContentAsset, ContentDay, Render, Review, Role } from "./types";
 
@@ -91,10 +91,12 @@ const FRAME_SYSTEM = "You are the art director of a charcoal exporter (brand Kra
 /** Frames of the final cut: the middle of every slot with words, up to 3, from the lead video, and up to 4 pictures. */
 export async function lookAtFinal(rs: Render[], o: { ep?: MediaEndpoint | null; fetch?: F; grab?: (file: string, sec: number) => Promise<Buffer> } = {}): Promise<FrameLook | { skipped: string }> {
   const ep = o.ep === undefined ? mediaEndpoint("vision") : o.ep; if (!ep) return { skipped: "no image model set (AI_MODEL_VISION in webapp/.env)" };
-  const grab = o.grab ?? ((file: string, sec: number) => frameAt(file, sec, 540)), frames: Buffer[] = [], what: string[] = [];
+  const grab = o.grab ?? ((file: string, sec: number) => frameAt(mediaPath(file), sec, 540)), frames: Buffer[] = [], what: string[] = [];
   const vid = rs.find((r) => r.kind === "video" && r.file), imgs = rs.filter((r) => r.kind === "image" && r.file).slice(0, 4);
-  if (vid) { let t = 0; for (const s of vid.plan.slots) { if (s.text.length && frames.length < 3) { frames.push(await grab(vid.file, t + s.dur / 2)); what.push(`${platformById(vid.platform).name}, ${s.role}`); } t += s.dur; } }
-  for (const img of imgs) { frames.push(await grab(img.file, 0)); what.push(platformById(img.platform).name); }
+  try {
+    if (vid) { let t = 0; for (const s of vid.plan.slots) { if (s.text.length && frames.length < 3) { frames.push(await grab(vid.file, t + s.dur / 2)); what.push(`${platformById(vid.platform).name}, ${s.role}`); } t += s.dur; } }
+    for (const img of imgs) { frames.push(await grab(img.file, 0)); what.push(platformById(img.platform).name); }
+  } catch (e) { return { skipped: `the finished files could not be opened (${(e as Error).message.slice(0, 80)})` }; }      // a check that cannot look must not throw away the finished posts
   if (!frames.length) return { ok: true, issues: [] };
   try {
     const j = await ask(ep, "content.look.final", FRAME_SYSTEM, frames, `Frames in order: ${what.map((w, i) => `${i + 1}. ${w}`).join("; ")}.`, o.fetch);

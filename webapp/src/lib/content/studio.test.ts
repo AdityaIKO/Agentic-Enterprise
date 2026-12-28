@@ -141,3 +141,12 @@ test("supervisor: the board's findings become fixes for another cut; the owner g
   const sup = supervise([v], { library: [asset("AS-1")], params: DEFAULT_PARAMS, canRevise: true }); assert.ok(sup.revise); assert.ok(sup.notes.some((n) => /another cut: swap footage/.test(n)));
   assert.equal(boardLine(v.reviews), "Editor must fix 1 · Brand must fix 1 · Linguist skipped · Marketing ok");
 });
+
+test("the last look opens the finished files themselves, and a file it cannot open never stops the edit", async () => {
+  const { ffmpeg, dirs, ensureDirs, rel } = await import("./media"), path = await import("node:path"), sharp = (await import("sharp")).default; ensureDirs();
+  const v = path.join(dirs.renders, "look.mp4"), i = path.join(dirs.renders, "look.jpg"); await ffmpeg(["-f", "lavfi", "-i", "color=c=red:s=270x480:d=2:r=10", "-pix_fmt", "yuv420p", "-y", v]); await sharp({ create: { width: 270, height: 340, channels: 3, background: "#7a4a2a" } }).jpeg().toFile(i);
+  const ep = { baseUrl: "http://x", apiKey: "", model: "m" } as never, seen: number[] = [], fetch = async (_: string, o: { body?: unknown }) => { seen.push((String(o.body).match(/data:image\/jpeg;base64,[A-Za-z0-9+/]{100}/g) ?? []).length); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"issues": []}' } }] }) }; };
+  const plan = (n: number) => ({ slots: Array.from({ length: n }, () => ({ role: "hook", start: 0, dur: 1, text: ["Words"] })) }), rs = [{ platform: "ig-reel", kind: "video", file: rel(v), plan: plan(2) }, { platform: "ig-feed", kind: "image", file: rel(i), plan: plan(1) }] as never[];
+  assert.deepEqual(await lookAtFinal(rs, { ep, fetch: fetch as never }), { ok: true, issues: [], fix: undefined }); assert.deepEqual(seen, [3], "two frames of the video and the picture");
+  const lost = await lookAtFinal([{ platform: "ig-reel", kind: "video", file: "renders/none.mp4", plan: plan(1) }] as never[], { ep, fetch: fetch as never }); assert.match((lost as { skipped: string }).skipped, /could not be opened/);
+});
