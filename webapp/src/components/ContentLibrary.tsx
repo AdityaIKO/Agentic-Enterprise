@@ -15,7 +15,8 @@ const file = (p: string) => `/api/content/file?p=${encodeURIComponent(p)}`;
 const BIN_DAYS = 30, DAY = 86400000, many = (n: number) => `${n} ${n === 1 ? "file" : "files"}`, usedText = (n: number) => (n === 0 ? "not used yet" : n === 1 ? "used once" : `used ${n} times`);
 const lineName = (id: string) => LINES.find((l) => l.id === id)?.name ?? "All lines";
 
-export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAsset[]; picks?: FootagePick; dayStatus?: string }) {
+export function ContentLibrary({ assets, posts = [{ slot: 1 }] }: { assets: ContentAsset[]; posts?: { slot: number; status?: string; picks?: FootagePick }[] }) {
+  const [slot, setSlot] = useState(posts.find((p) => p.picks)?.slot ?? 1), now = posts.find((p) => p.slot === slot), picks = now?.picks, dayStatus = now?.status;
   const r = useRouter(), input = useRef<HTMLInputElement>(null);
   const [line, setLine] = useState(""), [shot, setShot] = useState(""), [note, setNote] = useState(""), [rights, setRights] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string[]>([]);
   const [fLine, setFLine] = useState(""), [fKind, setFKind] = useState("");
@@ -24,11 +25,11 @@ export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAs
   const toggle = (id: string) => setSel((x) => x.includes(id) ? x.filter((y) => y !== id) : [...x, id]);
   const choose = async (mode: "only" | "plus", edit: boolean) => {
     setBusy(true); const post = (body: Record<string, unknown>) => fetch("/api/content/day", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ error: "Request failed" }));
-    const j = await post({ action: "footage", ids: sel, first: sel[0], mode });
-    let m = j.error ?? j.message ?? ""; if (!j.error && edit) { const e = await post({ action: "edit" }); m += ` ${e.error ?? e.message ?? ""}`; }
+    const j = await post({ action: "footage", slot, ids: sel, first: sel[0], mode });
+    let m = j.error ?? j.message ?? ""; if (!j.error && edit) { const e = await post({ action: "edit", slot }); m += ` ${e.error ?? e.message ?? ""}`; }
     setBusy(false); setPickMsg(m); r.refresh();
   };
-  const clear = async () => { setBusy(true); const j = await fetch("/api/content/day", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "footage-clear" }) }).then((x) => x.json()).catch(() => ({})); setBusy(false); setSel([]); setPickMsg(j.error ?? j.message ?? ""); r.refresh(); };
+  const clear = async () => { setBusy(true); const j = await fetch("/api/content/day", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "footage-clear", slot }) }).then((x) => x.json()).catch(() => ({})); setBusy(false); setSel([]); setPickMsg(j.error ?? j.message ?? ""); r.refresh(); };
   const [look, setLook] = useState<ContentAsset | null>(null);
   const [bin, setBin] = useState(false), [undo, setUndo] = useState<{ ids: string[]; note?: string } | null>(null), [sure, setSure] = useState(""), binned = assets.filter((a) => a.archived && !a.gone), editing = dayStatus === "editing";
   useEffect(() => { if (!editing) return; const t = setInterval(() => r.refresh(), 5000); return () => clearInterval(t); }, [editing, r]);          // the buttons come back by themselves when the edit is done
@@ -72,9 +73,9 @@ export function ContentLibrary({ assets, picks, dayStatus }: { assets: ContentAs
         <div className="media-grid lib">{binned.map((a) => <article key={a.id} className="media-card">{a.thumb && <img src={file(a.thumb)} alt={a.original} loading="lazy" style={{ aspectRatio: "1", objectFit: "cover", opacity: 0.6 }} />}<div className="in"><div className="name"><b>#{nums.get(a.id)}</b><span className="mute small">{a.original}</span></div><p className="mute small" style={{ margin: "6px 0 10px" }}>{a.deletedAt ? `Erased in ${Math.max(1, Math.ceil((Date.parse(a.deletedAt) + BIN_DAYS * DAY - Date.now()) / DAY))} days` : "Hidden, not erased by itself"}</p><div className="row" style={{ margin: 0, gap: 8 }}><button className="btn sm" disabled={busy} onClick={() => move("restore", [a.id])}>Put back</button><button className={`btn sm ${sure === a.id ? "no" : "alt"}`} disabled={busy} onClick={() => (sure === a.id ? move("erase", [a.id]) : setSure(a.id))}>{sure === a.id ? "Yes, erase" : "Erase now"}</button></div></div></article>)}</div></>}
       {!bin && <>
       {(sel.length > 0 || picks) && <div className="card pending" style={{ position: "sticky", top: 74, zIndex: 5 }}>
-        <div className="row" style={{ margin: 0 }}><b>{sel.length ? `${sel.length} for today` : "Chosen for today"}</b><span className="mute">{(sel.length ? sel : picks ? ownerOrder(picks) : []).map((id, i) => `#${nums.get(id) ?? "?"}${i === 0 ? " opens" : ""}`).join(", ")}</span></div>
+        <div className="row" style={{ margin: 0 }}><b>{sel.length ? `${sel.length} for today` : "Chosen for today"}</b>{posts.length > 1 && <span className="chips" role="group" aria-label="For which post">{posts.map((p) => <button type="button" key={p.slot} className="chip" style={{ minHeight: 30 }} aria-pressed={p.slot === slot} onClick={() => setSlot(p.slot)}>Post {p.slot}</button>)}</span>}<span className="mute">{(sel.length ? sel : picks ? ownerOrder(picks) : []).map((id, i) => `#${nums.get(id) ?? "?"}${i === 0 ? " opens" : ""}`).join(", ")}</span></div>
         <div className="row" style={{ marginBottom: 0 }}><button className="btn sm go" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("only", true)}>Edit with only these</button><button className="btn sm alt" disabled={busy || !sel.length || dayStatus === "editing"} onClick={() => choose("plus", true)}>These first, then the library</button><button className="btn sm alt" disabled={busy || !sel.length} onClick={() => choose("only", false)}>Save for later</button><button className="btn sm alt" disabled={busy} onClick={clear}>Clear</button>{sel.length > 0 && <button className="btn sm alt" disabled={busy} onClick={() => move("delete", sel)} style={{ marginInlineStart: "auto" }}><Icon name="bin" size={16} />Delete {sel.length === 1 ? "it" : `these ${sel.length}`}</button>}</div>
-        {editing && <p className="mute" style={{ margin: "10px 0 0" }}>Today&apos;s posts are being edited now, which takes a few minutes. The two buttons work again when that is done. <Link href="/content">Watch it under Today</Link></p>}
+        {editing && <p className="mute" style={{ margin: "10px 0 0" }}>This post is being edited now, which takes a few minutes. The two buttons work again when that is done. <Link href="/content">Watch it under Today</Link></p>}
         {pickMsg && <p role="status" style={{ margin: "10px 0 0", whiteSpace: "pre-line" }}>{pickMsg}</p>}</div>}
       {!shown.length && <div className="empty"><b>Nothing here yet</b>{live.length ? "Choose another product or kind." : "Your own photos make the posts. Five good ones per product are a strong start."}</div>}
       <div className="media-grid lib">{shown.map((a) => { const no = whyNotUsable(a), at = sel.indexOf(a.id); return (

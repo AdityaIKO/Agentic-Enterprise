@@ -1,11 +1,12 @@
 "use client";
-/** Today's content: the brief, the team's work, the final edit for every platform, your decision, and the ready-to-post files. Nothing is posted by the app. */
+/** Today's content: each post of the day with its idea, the team's work, the final edit for every platform, your decision, and where it went. */
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PLATFORMS, LANGS } from "@/lib/agents/content";
 import { LINES } from "@/lib/content/lines";
 import { ANGLES } from "@/lib/content/plan";
 import { SHOT_TYPES, type ContentDay, type Render, type Review } from "@/lib/content/types";
+import { NET, NET_NAME, NOBODY, type Connected } from "@/lib/content/channels";
 import { send } from "./Actions";
 import { toast } from "./Shell";
 import { Steps } from "./ui";
@@ -16,7 +17,7 @@ function Polish({ day, platform, done }: { day: ContentDay; platform: string; do
   return <label className="btn sm alt" style={{ cursor: "pointer" }} title="An MP4 exported from CapCut; the agents check length, size, shape, loudness and black frames">
     {busy ? "Checking…" : "Replace with my version"}
     <input type="file" accept="video/mp4,.mp4,.m4v" style={{ display: "none" }} disabled={busy} onChange={async (e) => {
-      const f = e.target.files?.[0]; if (!f) return; setBusy(true); const fd = new FormData(); fd.append("file", f); fd.append("date", day.date); fd.append("platform", platform);
+      const f = e.target.files?.[0]; if (!f) return; setBusy(true); const fd = new FormData(); fd.append("file", f); fd.append("date", day.date); fd.append("slot", String(day.slot ?? 1)); fd.append("platform", platform);
       const j = await fetch("/api/content/polish", { method: "POST", body: fd }).then((x) => x.json()).catch(() => ({ error: "Upload failed" })); setBusy(false); e.target.value = "";
       done(j.ok ? `Polished file accepted for ${pname(platform)}.${j.notes?.length ? ` Note: ${j.notes.join("; ")}.` : ""} Text and effects added in CapCut were not reviewed by the agents.` : `Not used: ${j.error}`);
     }} /></label>;
@@ -24,7 +25,7 @@ function Polish({ day, platform, done }: { day: ContentDay; platform: string; do
 
 const file = (p: string, download?: string) => `/api/content/file?p=${encodeURIComponent(p)}${download ? `&download=${encodeURIComponent(download)}` : ""}`;
 const pname = (id: string) => PLATFORMS.find((p) => p.id === id)?.name ?? id;
-const STATUS: Record<string, string> = { brief: "Idea ready", editing: "Editing", "in-review": "In review", "awaiting-owner": "Waiting for your OK", approved: "Approved", changes: "Re-editing after your changes", skipped: "Skipped", done: "All packages delivered", failed: "Editing failed" };
+const STATUS: Record<string, string> = { brief: "Idea ready", editing: "Editing", "in-review": "In review", "awaiting-owner": "Waiting for your OK", approved: "Approved", changes: "Re-editing after your changes", skipped: "Skipped", done: "Finished", failed: "Editing failed" };
 
 function Media({ r }: { r: Render }) {
   if (r.error || !r.file) return <p className="bad" style={{ padding: 14, margin: 0 }}>This one could not be made: {r.error}</p>;
@@ -40,28 +41,41 @@ function Caption({ list }: { list: { lang: string; text: string }[] }) {
   return <div style={{ marginTop: 10 }}>{list.length > 1 && <div className="chips" role="group" aria-label="Language of the caption">{list.map((x, k) => <button key={x.lang} className="chip" style={{ minHeight: 30, padding: "0 10px", fontSize: 13 }} aria-pressed={k === i} onClick={() => setI(k)}>{x.lang.replace(/ \(.*/, "")}</button>)}</div>}<pre className="small" dir={LANGS.find((l) => l.name === c.lang)?.rtl ? "rtl" : "ltr"} style={{ maxHeight: 210, overflow: "auto" }}>{c.text}</pre><button className="btn sm alt" onClick={() => { void navigator.clipboard?.writeText(c.text).then(() => toast("Caption copied")); }}>Copy caption</button></div>;
 }
 
-const WAY = ["Idea", "Editing", "Your OK", "Going out", "Done"], AT: Record<string, number> = { brief: 0, failed: 0, skipped: 0, editing: 1, changes: 1, "in-review": 1, "awaiting-owner": 2, approved: 3, done: 5 };
+const WAY = ["Idea", "Editing", "Your OK", "Going out", "Done"], WAY_AUTO = ["Idea", "Editing", "Checked", "Going out", "Done"], AT: Record<string, number> = { brief: 0, failed: 0, skipped: 0, editing: 1, changes: 1, "in-review": 1, "awaiting-owner": 2, approved: 3, done: 5 };
 const QUICK: [string, string][] = [["Other words", "other words"], ["Other photo", "another photo"], ["Other opening", "different opening"], ["Shorter", "shorter"], ["Slower", "slower"], ["Brighter", "brighter"], ["Bigger text", "bigger text"], ["No music", "no music"]];
 
 const HOW = { auto: "posted by KCMAS", could: "by hand for now", hand: "by hand" } as const;
 /** Which posts go out by themselves after the OK and which the owner posts. */
-function WhereItGoes({ day, ways, connected }: { day: ContentDay; ways: Record<string, "auto" | "could" | "hand">; connected: boolean }) {
+function WhereItGoes({ day, ways, connected, autopilot }: { day: ContentDay; ways: Record<string, "auto" | "could" | "hand">; connected: Connected; autopilot: boolean }) {
+  const off = [...new Set(day.platforms.filter((p) => ways[p.platform] === "could").map((p) => NET[p.platform]!))], missing = off.filter((n) => !connected[n]);
   const of = (w: string) => day.platforms.filter((p) => ways[p.platform] === w).map((p) => `${pname(p.platform)} ${p.time}${day.packaged[p.platform] ? " (sent)" : ""}`).join(", "), auto = of("auto"), could = of("could"), hand = of("hand");
-  return <ul className="tight">{auto && <li><b>KCMAS posts these by itself after your OK:</b> {auto}.</li>}{could && <li><b>{connected ? "These can go out by themselves:" : "These can go out by themselves once Facebook and Instagram are connected:"}</b> {could}. {connected ? <a href="/content?tab=schedule">Turn it on under Schedule</a> : "Until then you post them by hand."}</li>}{hand && <li><b>You post these by hand:</b> {hand}. The finished file and the caption are ready to copy.</li>}</ul>;
+  return <ul className="tight">{auto && <li><b>KCMAS posts these by itself{autopilot ? "" : " after your OK"}:</b> {auto}.</li>}{could && <li><b>These can go out by themselves{missing.length ? `, once connected (${missing.map((n) => NET_NAME[n]).join(", ")})` : ""}:</b> {could}. {off.length > missing.length ? <a href="/content?tab=schedule">Turn it on under Schedule</a> : "Until then you post them by hand."}</li>}{hand && <li><b>You post these by hand:</b> {hand}. The finished file and the caption are ready to copy.</li>}</ul>;
 }
 
-export function ContentDayView({ day, ways, connected, failed, captions, job, footage }: { day: ContentDay | null; ways: Record<string, "auto" | "could" | "hand">; connected: boolean; failed?: string; captions: Record<string, { lang: string; text: string }[]>; job: boolean; footage?: string }) {
-  const r = useRouter(), [busy, setBusy] = useState(false), [text, setText] = useState(""), [line, setLine] = useState(day?.line ?? ""), [angle, setAngle] = useState(""), live = day?.status === "editing" || day?.status === "changes" || job;
-  useEffect(() => { if (!live) return; const t = setInterval(() => r.refresh(), 5000); return () => clearInterval(t); }, [live, r]);
-  const post = async (body: Record<string, unknown>) => { setBusy(true); const j = await send("/api/content/day", body); setBusy(false); if (j) { if (j.ok === false) toast(j.error, "bad"); else if (j.message) toast(j.message); r.refresh(); } return !!j; };
+/** The switch for posting without asking, with what it does and what it needs. */
+export function Autopilot({ on, connected, busy, set }: { on: boolean; connected: Connected; busy: boolean; set: (on: boolean) => void }) {
+  const nets = ["meta", "linkedin", "youtube"] as const, yes = nets.filter((n) => connected[n]).map((n) => NET_NAME[n]), no = nets.filter((n) => !connected[n]).map((n) => NET_NAME[n]);
+  return <div className="card"><label className="switch"><span>Autopilot: post every day without asking me<small>{on ? "On. What passes every required check goes out at its time. What fails one waits here for you." : "Off. Every post waits for your OK."}</small></span><input type="checkbox" role="switch" checked={on} disabled={busy} onChange={(e) => set(e.target.checked)} /></label>
+    <p className="mute small" style={{ margin: "10px 0 0" }}>{yes.length ? `Connected: ${yes.join(", ")}. ` : "Nothing is connected yet, so you would still post by hand. "}{no.length ? `Not connected: ${no.join(", ")}. ` : ""}TikTok and WhatsApp status always come to you as finished files.</p></div>;
+}
+
+export function ContentDayView({ day, slot = 1, posts = [], autopilot = false, stock, linkedinDays, ways, connected = NOBODY, failed, captions, job, footage }: { day: ContentDay | null; slot?: number; posts?: { slot: number; title?: string; status?: string }[]; autopilot?: boolean; stock?: { all: number; fresh: number }; linkedinDays?: number | null; ways: Record<string, "auto" | "could" | "hand">; connected?: Connected; failed?: string; captions: Record<string, { lang: string; text: string }[]>; job: boolean; footage?: string }) {
+  const r = useRouter(), [busy, setBusy] = useState(false), [text, setText] = useState(""), [line, setLine] = useState(day?.line ?? ""), [angle, setAngle] = useState(""), live = day?.status === "editing" || day?.status === "changes" || job, sending = Object.values(day?.published ?? {}).some((o) => o?.sending);
+  useEffect(() => { if (!live && !sending) return; const t = setInterval(() => r.refresh(), 5000); return () => clearInterval(t); }, [live, sending, r]);
+  const post = async (body: Record<string, unknown>) => { setBusy(true); const j = await send("/api/content/day", { slot, ...body }); setBusy(false); if (j) { if (j.ok === false) toast(j.error, "bad"); else if (j.message) toast(j.message); r.refresh(); } return !!j; };
   const change = async (t: string) => { if (await post({ action: "changes", text: t })) setText(""); };
-  if (!day) return <div className="empty"><b>No idea for today yet</b>It comes by itself at the time in the schedule. Or start now.<div className="row"><button className="btn go" disabled={busy} onClick={() => post({ action: "brief" })}>Make today&apos;s idea</button></div></div>;
+  const pilot = async (on: boolean) => { setBusy(true); const j = await send("/api/content/settings", { standingOk: on }, "PATCH"); setBusy(false); if (j) { toast(on ? "Autopilot is on" : "Autopilot is off: every post waits for your OK"); r.refresh(); } };
+  const head = <><Autopilot on={autopilot} connected={connected} busy={busy} set={(on) => void pilot(on)} />
+    {stock && autopilot && stock.fresh < 6 && <p className="warn">{stock.fresh === 0 ? "All your photos and clips were posted in the last two weeks" : `Only ${stock.fresh} of your ${stock.all} photos and clips were not posted in the last two weeks`}, so posts start to repeat. <a href="/content?tab=library">Add new ones</a>: about ten a week keep two posts a day fresh.</p>}
+    {typeof linkedinDays === "number" && linkedinDays <= 7 && <p className="warn">The LinkedIn permission {linkedinDays < 0 ? "has ended" : `ends in ${linkedinDays} day${linkedinDays === 1 ? "" : "s"}`}. Run <code>npm run linkedin:setup</code> in the webapp folder.</p>}
+    {posts.length > 1 && <nav className="chips" aria-label="Posts of today" style={{ margin: "0 0 14px" }}>{posts.map((p) => <a key={p.slot} className="chip" href={`/content?post=${p.slot}`} aria-current={p.slot === slot ? "page" : undefined}>Post {p.slot}{p.status ? `: ${(STATUS[p.status] ?? p.status).toLowerCase()}` : ""}</a>)}</nav>}</>;
+  if (!day) return <div>{head}<div className="empty"><b>No idea for today yet</b>It comes by itself at the time in the schedule. Or start now.<div className="row"><button className="btn go" disabled={busy} onClick={() => post({ action: "brief" })}>{posts.length > 1 ? "Make this idea" : "Make the idea"}</button></div></div></div>;
 
   const final = day.versions.find((v) => v.id === day.chosen), cuts = day.versions.filter((v) => !v.id.endsWith("F")), idea = ANGLES.find((a) => a.id === day.angle), short = day.needs.filter((n) => n.have < n.min), wait = day.status === "awaiting-owner";
   return (
-    <div>
+    <div>{head}
       <div className="card">
-        <Steps all={WAY} now={AT[day.status] ?? 0} />
+        <Steps all={day.auto || (autopilot && day.status !== "awaiting-owner") ? WAY_AUTO : WAY} now={AT[day.status] ?? 0} />
         <div className="row" style={{ justifyContent: "space-between", margin: "20px 0 0" }}><div><b style={{ fontSize: 20 }}>{LINES.find((l) => l.id === day.line)?.name}: {idea?.name.toLowerCase()}</b><div className="mute">{idea?.what}</div></div>
           <div className="row" style={{ margin: 0 }}>{day.test && <span className="tag high">test footage</span>}{live ? <span className="tag medium">Editing, this page updates by itself</span> : <span className={`tag ${wait ? "fire" : day.status === "failed" ? "high" : ["approved", "done"].includes(day.status) ? "ok" : ""}`}>{STATUS[day.status] ?? day.status}</span>}</div></div>
         {short.length > 0 && !final && <p className="warn" style={{ margin: "14px 0 0" }}>It would be better with more footage: {short.map((n) => `${n.min - n.have} more of "${SHOT_TYPES.find((x) => x.id === n.shot)?.name.toLowerCase() ?? n.shot}"`).join(", ")}. <a href="/content?tab=library">Add photos or clips</a></p>}
@@ -72,7 +86,7 @@ export function ContentDayView({ day, ways, connected, failed, captions, job, fo
           <select value={angle} onChange={(e) => setAngle(e.target.value)} aria-label="Idea"><option value="">Any idea</option>{ANGLES.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <button className="btn alt" disabled={busy} onClick={() => post({ action: "brief", line, angle })}>Change the idea</button>
           {day.status === "brief" && <button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Skip today</button>}</div>}
-        <details className="more" style={{ marginBottom: 0 }}><summary>Why this idea, and where it goes</summary><ul className="tight">{day.why.map((w, i) => <li key={i}>{w}</li>)}</ul><p style={{ margin: "14px 0 6px", fontWeight: 600 }}>Where it goes</p><WhereItGoes day={day} ways={ways} connected={connected} /><p className="mute">Captions with hashtags in {day.langs.map((l) => LANGS.find((x) => x.id === l)?.name ?? l).join(", ")}. Posts that KCMAS sends use the first language. Stories and WhatsApp status have their words on the picture, without a caption.</p><p className="mute" style={{ whiteSpace: "pre-line" }}>{day.footage ? <>Footage you chose: {footage}</> : "The editor chose the footage."} <a href="/content?tab=library">Choose it yourself</a></p></details>
+        <details className="more" style={{ marginBottom: 0 }}><summary>Why this idea, and where it goes</summary><ul className="tight">{day.why.map((w, i) => <li key={i}>{w}</li>)}</ul><p style={{ margin: "14px 0 6px", fontWeight: 600 }}>Where it goes</p><WhereItGoes day={day} ways={ways} connected={connected} autopilot={autopilot} /><p className="mute">Captions with hashtags in {day.langs.map((l) => LANGS.find((x) => x.id === l)?.name ?? l).join(", ")}. Posts that KCMAS sends use the first language. Facebook reels and stories use the same file as Instagram. Stories and WhatsApp status have their words on the picture, without a caption.</p><p className="mute" style={{ whiteSpace: "pre-line" }}>{day.footage ? <>Footage you chose: {footage}</> : "The editor chose the footage."} <a href="/content?tab=library">Choose it yourself</a></p></details>
       </div>
 
       {final && <>
@@ -82,15 +96,17 @@ export function ContentDayView({ day, ways, connected, failed, captions, job, fo
           <div className="chips">{QUICK.map(([n, t]) => <button key={t} className="chip" disabled={busy} onClick={() => change(t)}>{n}</button>)}</div>
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (text.trim().length > 2) void change(text); }}><input style={{ flex: 1, minWidth: 220 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Another change" placeholder="Or say it in your words, English or Indonesian" /><button className="btn alt" disabled={busy || text.trim().length < 3}>Change it</button></form>
         </div>}
-        {["approved", "done"].includes(day.status) && <div className="row"><a className="btn go" href={`/api/content/zip?date=${day.date}`}>Download everything</a><span className="mute">All files and captions in one ZIP.</span></div>}
+        {["approved", "done"].includes(day.status) && <div className="row"><a className="btn go" href={`/api/content/zip?date=${day.date}&slot=${slot}`}>Download everything</a>{day.status === "approved" && <><button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Stop this post</button><button className="btn alt" disabled={busy} onClick={() => change("another photo")}>Make it again with another photo</button></>}<span className="mute">All files and captions in one ZIP.</span></div>}
+        {(() => { const mine = day.platforms.filter((p) => ways[p.platform] !== "auto" && day.packaged[p.platform]); return mine.length > 0 && <p style={{ margin: "16px 0 0" }}><b>For you to post by hand:</b> {mine.map((p, i) => <span key={p.platform}>{i > 0 && ", "}<a href={`#${p.platform}`}>{pname(p.platform)}</a></span>)}. Open one, download the file and copy the caption. This also works on your phone.</p>; })()}
         <div className="media-grid" style={{ marginTop: 18 }}>{final.renders.map((x) => (
-          <article className="media-card" key={x.platform}><Media r={x} />
+          <article className="media-card" key={x.platform} id={x.platform} style={{ scrollMarginTop: 90 }}><Media r={x} />
             <div className="in"><div className="row" style={{ margin: 0, justifyContent: "space-between" }}><b>{pname(x.platform)}</b><span className="mute small">{day.platforms.find((p) => p.platform === x.platform)?.time}{x.measured?.duration ? `, ${Math.round(x.measured.duration)} s` : ""}</span></div>
               <p className="mute small" style={{ margin: "2px 0 0" }}>{HOW[ways[x.platform] ?? "hand"]}</p>
-              {day.published?.[x.platform as never] && <p className="small" style={{ margin: "4px 0 0" }}>{(day.published as Record<string, { url?: string; error?: string }>)[x.platform].error ? <span className="warn">Could not be posted by itself: {(day.published as Record<string, { error?: string }>)[x.platform].error}</span> : <span className="ok">Posted. {(day.published as Record<string, { url?: string }>)[x.platform].url && <a href={(day.published as Record<string, { url?: string }>)[x.platform].url} target="_blank" rel="noreferrer">See it</a>}</span>}</p>}
+              {day.held?.[x.platform] && <div className="small" style={{ margin: "6px 0 0" }}><span className="warn">Held back: {day.held[x.platform]}</span><div className="row" style={{ marginTop: 6 }}><button className="btn sm alt" disabled={busy} onClick={() => post({ action: "release", platform: x.platform })}>Post it anyway</button></div></div>}
+              {day.published?.[x.platform]?.sending ? <p className="small" style={{ margin: "4px 0 0" }}>On its way now.</p> : day.published?.[x.platform as never] && <p className="small" style={{ margin: "4px 0 0" }}>{(day.published as Record<string, { url?: string; error?: string }>)[x.platform].error ? <span className="warn">{day.published?.[x.platform]?.retry ? "Not out yet, KCMAS tries again: " : "Could not be posted by itself: "}{(day.published as Record<string, { error?: string }>)[x.platform].error}</span> : <span className="ok">Posted. {(day.published as Record<string, { url?: string }>)[x.platform].url && <a href={(day.published as Record<string, { url?: string }>)[x.platform].url} target="_blank" rel="noreferrer">See it</a>}</span>}</p>}
               {x.polished && <p className="mute small" style={{ margin: "4px 0 0" }}>Finished in CapCut by {x.polished.by}.</p>}
               <Caption list={captions[x.platform] ?? []} />
-              <details className="more small"><summary>More</summary><div className="row" style={{ marginTop: 6 }}>{x.file && <a className="btn sm alt" href={file(x.file, `KrakaCoal_${day.line}_${x.platform}_${day.date}.${x.file.split(".").pop()}`)}>Download</a>}{x.kind === "video" && x.file && wait && <><a className="btn sm alt" href={`/api/content/capcut?date=${day.date}&platform=${x.platform}`} title="Clean shots, music, captions, ending and a guide">CapCut pack</a><Polish day={day} platform={x.platform} done={(m) => { toast(m); r.refresh(); }} /></>}</div><Notes reviews={final.reviews} platform={x.platform} /></details></div>
+              <details className="more small"><summary>More</summary><div className="row" style={{ marginTop: 6 }}>{x.file && <a className="btn sm alt" href={file(x.file, `KrakaCoal_${day.line}_${x.platform}_${day.date}.${x.file.split(".").pop()}`)}>Download</a>}{x.kind === "video" && x.file && wait && <><a className="btn sm alt" href={`/api/content/capcut?date=${day.date}&slot=${slot}&platform=${x.platform}`} title="Clean shots, music, captions, ending and a guide">CapCut pack</a><Polish day={day} platform={x.platform} done={(m) => { toast(m); r.refresh(); }} /></>}</div><Notes reviews={final.reviews} platform={x.platform} /></details></div>
           </article>))}</div>
       </>}
 
