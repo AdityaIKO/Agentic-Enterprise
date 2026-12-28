@@ -104,6 +104,7 @@ export function computerUsePrompt(d: ContentDay, r: Render, zipName: string): st
 export async function capcutPack(s: Store, d: ContentDay, platform?: PlatformId): Promise<{ file: string; bytes: number; platform: PlatformId; name: string }> {
   const r = videoRender(d, platform); if (!r) throw new Error(platform ? `No finished video for ${platformById(platform).name} today` : "There is no finished video yet. Wait for the preview.");
   const lib = s.contentAssets ?? [], nums = numbers(lib), plan = r.plan, name = `KrakaCoal_${d.date}_${r.platform}_capcut.zip`;
+  const lost = lib.filter((a) => a.gone && (a.id === plan.musicId || plan.slots.some((x) => x.assetId === a.id))); if (lost.length) throw new Error(`${lost.map((a) => `#${nums.get(a.id)}`).join(", ")} was erased from the library, so a CapCut pack of this video cannot be made any more. The finished video is still there.`);
   ensureDirs(); const outDir = path.join(dirs.packages, d.date, "capcut"); fs.mkdirSync(outDir, { recursive: true });
   const out = path.join(outDir, `${d.chosen}-${r.platform}.zip`);
   if (fs.existsSync(out)) return { file: rel(out), bytes: fs.statSync(out).size, platform: r.platform, name };

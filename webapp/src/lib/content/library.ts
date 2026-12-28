@@ -6,6 +6,7 @@ import { uid, audit } from "../store";
 import { kindOf, refusedType, quality, duplicateOf, LIMITS } from "./assets";
 import { analyse, dirs, ensureDirs, rel, sha256, mediaPath } from "./media";
 import { isLine, type LineId } from "./lines";
+import { numbers } from "./pick";
 import { isShot, type ContentAsset, type ShotType } from "./types";
 
 export interface Upload { name: string; data: Buffer; line: LineId | "all"; shot: ShotType; note?: string; rights: boolean; source?: ContentAsset["source"] }
@@ -59,3 +60,44 @@ export function updateAsset(s: Store, id: string, patch: Partial<Pick<ContentAss
   return a;
 }
 export const assetFile = (a: ContentAsset) => mediaPath(a.file);
+
+// ---- the bin
+export const BIN_DAYS = 30;
+const wipe = (a: ContentAsset) => { for (const f of [a.file, a.thumb]) if (f) fs.rmSync(mediaPath(f), { force: true }); a.gone = true; a.archived = true; };
+const nameOf = (a: ContentAsset, nums: Map<string, number>) => `#${nums.get(a.id)}`;
+export interface BinResult { done: string[]; refused: string[]; note?: string }
+/** Puts files in the bin. They leave the library at once and are erased after BIN_DAYS. Not possible while the editor may be using them; posts that are already
+ *  made keep their picture, so the owner is told when a deleted file is in one that has not gone out. */
+export function binAssets(s: Store, ids: string[], by = "owner"): BinResult {
+  const lib = s.contentAssets ?? [], nums = numbers(lib), out: BinResult = { done: [], refused: [] }, waiting: string[] = [];
+  for (const id of new Set(ids)) {
+    const a = lib.find((x) => x.id === id); if (!a || a.archived) continue;
+    const busy = (s.contentDays ?? []).some((d) => d.status === "editing" && (d.footage?.ids.includes(id) || (d.footage?.mode !== "only" && (a.line === d.line || a.line === "all"))));
+    if (busy) { out.refused.push(`${nameOf(a, nums)} may be in the posts that are being edited right now. Try again when they are done.`); continue; }
+    a.archived = true; a.deletedAt = new Date().toISOString(); out.done.push(id);
+    for (const d of s.contentDays ?? []) {
+      if (["awaiting-owner", "approved"].includes(d.status) && d.versions.find((v) => v.id === d.chosen)?.renders.some((r) => !d.packaged[r.platform] && (r.plan.musicId === id || r.plan.slots.some((x) => x.assetId === id)))) waiting.push(nameOf(a, nums));
+      if (d.footage?.ids.includes(id)) { const left = d.footage.ids.filter((x) => x !== id); if (left.length) d.footage = { ...d.footage, ids: left, first: d.footage.first === id ? undefined : d.footage.first }; else delete d.footage; }
+    }
+    for (const x of lib) if (x.quality.flags.some((f) => f.startsWith("Looks like") && f.includes(`(${id})`))) { x.quality = { ...x.quality, flags: x.quality.flags.filter((f) => !f.includes(`(${id})`)) }; if (x.quality.level === "warn" && !x.quality.flags.length) x.quality.level = "good"; }
+  }
+  if (out.done.length) audit(s, by, "asset.deleted", `${out.done.length} file(s) to the bin: ${out.done.join(", ")}`.slice(0, 400));
+  if (waiting.length) out.note = `${[...new Set(waiting)].join(", ")} ${new Set(waiting).size === 1 ? "is" : "are"} still in posts that have not gone out. If you do not want that, ask for a change under Today.`;
+  return out;
+}
+export function restoreAssets(s: Store, ids: string[], by = "owner"): BinResult {
+  const lib = s.contentAssets ?? [], nums = numbers(lib), out: BinResult = { done: [], refused: [] };
+  for (const id of new Set(ids)) {
+    const a = lib.find((x) => x.id === id); if (!a?.archived) continue; if (a.gone) { out.refused.push(`${nameOf(a, nums)} is erased and cannot come back.`); continue; }
+    const same = lib.find((x) => !x.archived && x.sha256 === a.sha256); if (same) { out.refused.push(`${nameOf(a, nums)} is in the library again as ${nameOf(same, nums)}.`); continue; }
+    a.archived = undefined; a.deletedAt = undefined; out.done.push(id);
+  }
+  if (out.done.length) audit(s, by, "asset.restored", `${out.done.length} file(s) back from the bin: ${out.done.join(", ")}`.slice(0, 400)); return out;
+}
+/** Erases files that are in the bin. Anything still in the library is left alone. */
+export function eraseAssets(s: Store, ids: string[], by = "owner"): BinResult {
+  const out: BinResult = { done: [], refused: [] }; for (const id of new Set(ids)) { const a = (s.contentAssets ?? []).find((x) => x.id === id); if (a?.archived && !a.gone) { wipe(a); out.done.push(id); } }
+  if (out.done.length) audit(s, by, "asset.erased", `${out.done.length} file(s) erased for good: ${out.done.join(", ")}`.slice(0, 400)); return out;
+}
+/** What has been in the bin long enough. Files that were only hidden (no date) stay until the owner erases them. */
+export const binDue = (s: Pick<Store, "contentAssets">, now = Date.now()) => (s.contentAssets ?? []).filter((a) => a.archived && !a.gone && a.deletedAt && now - Date.parse(a.deletedAt) > BIN_DAYS * 86400000).map((a) => a.id);

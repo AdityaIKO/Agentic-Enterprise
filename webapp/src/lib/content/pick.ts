@@ -1,5 +1,5 @@
 /** Footage the owner chooses, pure: library numbers, reading "3 2 1 7 first 3", and clip numbers inside a change request.
- *  Every asset has a fixed number (#1 is the oldest upload). Assets are archived, never deleted, so a number never moves to another file. */
+ *  Every asset has a fixed number (#1 is the oldest upload). A deleted file leaves its record behind, so a number never moves to another file. */
 import type { ContentAsset, FootagePick, ShotType } from "./types";
 import { SHOT_TYPES } from "./types";
 import { LINES, type LineId } from "./lines";
@@ -9,7 +9,7 @@ export const localDay = (iso: string) => { const d = new Date(iso); return `${d.
 
 /** Why the editor cannot use a file even when the owner picks it; null when it can. */
 export function whyNotUsable(a: ContentAsset): string | null {
-  if (a.archived) return "it is archived";
+  if (a.archived) return "it is in the bin";
   if (!a.rights) return "you have not confirmed you may use it";
   if (a.quality.level === "bad") return `its quality check failed (${a.quality.flags[0] ?? "not usable"})`;
   return null;

@@ -23,7 +23,8 @@ export interface ContentAsset {
   line: LineId | "all"; shot: ShotType; note: string; rights: boolean;
   uploadedAt: string; source: "upload" | "telegram" | "test";
   quality: { sharpness?: number; brightness?: number; flags: string[]; level: "good" | "warn" | "bad" };
-  archived?: boolean;
+  archived?: boolean;                               // not offered to the editor any more: in the bin (deletedAt), or hidden before there was a bin
+  deletedAt?: string; gone?: boolean;               // when the owner deleted it; gone = the file itself is erased, only this record stays, so numbers and old posts keep their meaning
   vision?: { at: string; model: string; watermark: boolean; foreignLogo: boolean; blurry: boolean; notes: string };   // the visual check's look at this file, done once
   used: { date: string; platform: PlatformId }[];
 }
