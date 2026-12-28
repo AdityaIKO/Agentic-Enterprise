@@ -119,7 +119,9 @@ A daily content pipeline for five product lines (Coconut shisha charcoal, Sawdus
 | YouTube Short, YouTube video | yes, public (Google lifted the lock on small own apps on 2 November 2026) | `npm run youtube:setup` |
 | LinkedIn, your profile | yes; the permission ends every 60 days, KCMAS reminds you | `npm run linkedin:setup` |
 | LinkedIn, company page | yes, after LinkedIn has approved your app for the "Community Management API" | the same command, with the page number |
-| TikTok, WhatsApp status, X | no: finished file and caption at the time | TikTok hides uploads of an own app until it passes their audit; WhatsApp has no way to post a status; X charges per post |
+| TikTok, WhatsApp status, X | no: finished file and caption under "For you to post" | TikTok hides uploads of an own app until it passes their audit; WhatsApp has no way to post a status; X charges per post |
+
+**For you to post** (Content, second tab; `byhand.ts`). Everything KCMAS does not upload is here as soon as the edit is approved, both posts of the day and what is left from yesterday: the finished file, the caption in each language, the best time, a link to the network and a tick "I posted it". On a phone **Share** hands the file to LinkedIn, TikTok or WhatsApp and copies the caption. **Download all** gives one ZIP with a folder per post. An upload that failed appears here too, with the reason. LinkedIn asks for an e-mail address at your own domain before it approves a company page app; without one, LinkedIn stays on this page.
 
 The Facebook reel and stories use the same file as Instagram. The keys for YouTube and LinkedIn are kept in `data/social.json`, readable for this user only.
 
