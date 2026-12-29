@@ -36,7 +36,7 @@ const form = (o: Record<string, string>) => ({ method: "POST", headers: { "conte
 // ---------------------------------------------------------------- YouTube
 export async function youtubeToken(y: Pick<YouTubeKeys, "clientId" | "clientSecret" | "refreshToken">, http: Http = net): Promise<string> {
   try { const { j } = await call(http, "YouTube", "https://oauth2.googleapis.com/token", form({ client_id: y.clientId, client_secret: y.clientSecret, refresh_token: y.refreshToken, grant_type: "refresh_token" }), true); return String(j.access_token ?? ""); }
-  catch (e) { if (/invalid_grant|expired or revoked/i.test((e as Error).message)) throw new PostError("YouTube has ended the permission. Run npm run youtube:setup again (in the Google console the app must be \"In production\", else it ends every 7 days)."); throw e; }
+  catch (e) { if (/invalid_grant|expired or revoked/i.test((e as Error).message)) throw new PostError("YouTube has ended the permission. Run npm run youtube:setup again. (If your Google app has the audience \"External\", it must be \"In production\", else this happens every 7 days.)"); throw e; }
 }
 /** Uploads one video as a public video. A vertical one of up to 3 minutes becomes a Short by itself. */
 export async function postYouTube(file: string, o: { title: string; description: string }, http: Http = net, y = readSocial().youtube): Promise<{ id: string; url: string }> {

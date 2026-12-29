@@ -123,6 +123,8 @@ A daily content pipeline for five product lines (Coconut shisha charcoal, Sawdus
 
 **For you to post** (Content, second tab; `byhand.ts`). Everything KCMAS does not upload is here as soon as the edit is approved, both posts of the day and what is left from yesterday: the finished file, the caption in each language, the best time, a link to the network and a tick "I posted it". On a phone **Share** hands the file to LinkedIn, TikTok or WhatsApp and copies the caption. **Download all** gives one ZIP with a folder per post. An upload that failed appears here too, with the reason. LinkedIn asks for an e-mail address at your own domain before it approves a company page app; without one, LinkedIn stays on this page.
 
+**Connecting YouTube.** In console.cloud.google.com, signed in with the account that owns the channel: make a project, turn on "YouTube Data API v3", open Google Auth Platform, press Get started and choose the audience **Personal** (only your own account, no review, no warning screen, no 7-day limit; it cannot be changed later). If Personal is not offered, choose External and press Audience, Publish app. Then Clients, Create client, "Desktop app"; Google shows the client secret only once. Run `npm run youtube:setup` and paste both. Google allows 100 uploads a day.
+
 The Facebook reel and stories use the same file as Instagram. The keys for YouTube and LinkedIn are kept in `data/social.json`, readable for this user only.
 
 **Tidying up** (`tidy.ts`). Cuts nobody chose go after 3 days, the ready-to-post copies after 30, finished files after 90. The library is never touched.
