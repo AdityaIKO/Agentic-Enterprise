@@ -43,7 +43,7 @@ export function startScheduler() {
     if (paused) return ops();   // the owner pressed Pause: only the health checks and the Operations bot go on
     try { tick(); } catch { /* next tick tries again */ } void import("./content/day").then((m) => m.contentTick()).catch(() => { /* next tick tries again */ });
     ops();
-    void import("./sales/run").then((m) => m.salesTick()).catch((e) => { try { transact((s) => audit(s, "Buyer researcher", "prospects.failed", String(e instanceof Error ? e.message : e).slice(0, 200))); } catch { /* the log itself failed */ } });   // once a day: new buyers and due outreach
+    void import("./sales/run").then((m) => { void m.lettersTick().catch(() => { /* next pass tries again */ }); return m.salesTick(); }).catch((e) => { try { transact((s) => audit(s, "Buyer researcher", "prospects.failed", String(e instanceof Error ? e.message : e).slice(0, 200))); } catch { /* the log itself failed */ } });   // once a day: new buyers and due outreach
     void import("./sales/autopilot").then((m) => m.autopilotTick()).catch(() => { /* next pass tries again */ });   // prepares the next step of every deal, for approval
     void import("./ycloud").then((m) => m.ycloudTick()).catch(() => { /* next pass tries again */ });   // WhatsApp: is the delivery still on?
     void import("./ads/live").then((m) => m.adsTick()).catch(() => { /* next pass tries again */ });   // Meta Ads results, every three hours

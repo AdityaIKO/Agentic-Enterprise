@@ -3,14 +3,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { load, transact } from "../store";
 import { seedStore } from "../seed";
-import { scoreLead } from "../agents/leads";
+import { outreachDraft, scoreLead } from "../agents/leads";
 import { decide } from "../governance";
 import type { AiConfig, Transport } from "../ai/gateway";
-import type { Lead } from "../types";
+import type { Category, Lead } from "../types";
 import { nextArms, refuse, publicUrl, record, settingsOf, sameCountry, REST_DAYS, type Candidate } from "./prospect";
 import { checkCandidate, type FetchFn } from "./verify";
 import { outreachProblems, writeOutreach } from "./outreach";
-import { salesTick, outreachDue, mailLink, draftFor } from "./run";
+import { salesTick, outreachDue, mailLink, draftFor, lettersTick, outdated } from "./run";
+import { offerFor, offerNote, offTopic } from "./offer";
 import type { Prospect } from "./types";
 import { MARKETS, searchHints } from "./markets";
 import { parseRfq } from "../agents/rfq";
@@ -141,4 +142,19 @@ test("every market we look for buyers in is understood by the reader's rules, by
   for (const [port, country] of [["Marseille", "France"], ["Barcelona", "Spain"], ["Gdansk", "Poland"], ["Houston", "United States"], ["Santos", "Brazil"], ["Alexandria", "Egypt"], ["Melbourne", "Australia"], ["Felixstowe", "United Kingdom"], ["Doha", "Qatar"], ["Osaka", "Japan"], ["Mersin'e", "Turkey"], ["İstanbul", "Turkey"], ["İzmir'e", "Turkey"], ["Umm Qasr", "Iraq"]]) assert.equal(parseRfq(`Price CIF ${port} please, 25 tons shisha charcoal`).country, country, port);
   for (const [t, q] of [["necesitamos 25 toneladas de carbón, contenedor 40ft", 25], ["wir brauchen 26 Tonnen im 40ft Container", 26], ["25 tonnes de charbon, 40ft", 25], ["25 ton nargile kömürü 40ft", 25], ["нужно 25 тонн, 40ft", 25], ["참숯 25톤 40ft", 25], ["25 طن حاوية 40 قدم", 25]] as const) assert.equal(parseRfq(t).qtyT, q, t);
   for (const t of ["The container is laden with 25 tons", "a woman asked for a roman style box", "Jordanian or not, 25 tons please", "we ask for ukulele shaped boxes"]) assert.equal(parseRfq(t).country, /Jordan/.test(t) ? "Jordan" : null, t);
+});
+
+test("the letter offers what the company itself sells, names the rest of the range, and warns about wood into the EU", () => {
+  const at = (companyName: string, country: string, notes: string, category?: "coconut" | "hardwood") => lead({ companyName, country, notes, scan: undefined, contactName: undefined, prospect: category && ({ runId: "r", arm: { market: country, category, angle: "" }, evidence: notes, evidenceUrl: "https://a.example", seen: "confirmed" } satisfies Prospect) });
+  const grill = at("DHG Vertrieb mbH", "Germany", "Imports charcoal from Namibia and sells a brand for restaurants.", "coconut"), o = offerFor(grill), text = outreachDraft(grill, 1); assert.deepEqual([o.lead, o.second, o.origin], ["bbq-coconut", "hardwood", true]); assert.match(offerNote(o), /EUDR/); assert.match(text, /^Subject: Coconut shell BBQ briquettes from Indonesia/); assert.match(text, /We export coconut shell BBQ briquettes and hardwood lump charcoal .* We also have coconut shisha charcoal and sawdust briquettes\./);
+  const pick = (...a: Parameters<typeof at>) => { const x = offerFor(at(...a)); return [x.lead, x.second]; };
+  assert.deepEqual(pick("Noor", "Saudi Arabia", "Distributor of hookah tobacco and coconut charcoal"), ["coconut", undefined]); assert.deepEqual(pick("Smoke & Grill", "United Kingdom", "Wholesaler of shisha charcoal and BBQ lump charcoal"), ["coconut", "hardwood"]); assert.deepEqual(pick("Sup", "South Korea", "Imports goods"), ["sawdust", undefined]); assert.deepEqual(pick("Kohle GmbH", "Germany", "Wholesaler", "hardwood"), ["hardwood", undefined]); assert.equal(offerFor(at("Noor", "Saudi Arabia", "hookah")).origin, undefined);
+  assert.ok(offTopic("We export coconut shisha charcoal", o)); assert.ok(!offTopic(text, o)); for (const st of [2, 3] as const) assert.ok(!/shisha/i.test(outreachDraft(grill, st)));
+});
+
+test("letters that still wait and speak about the wrong charcoal are written again, once; what was decided or changed stays", async () => {
+  fresh(); const old = "Subject: coconut shisha charcoal from Indonesia: full-container supply\n\nDear Sir/Madam,\n\nI am writing from PT. Kraka Coal Indonesia. We export coconut shisha charcoal."; transact((s) => {
+    s.proposals = []; for (const [id, notes, status] of [["L1", "Imports charcoal for restaurants", "pending"], ["L2", "Imports charcoal for restaurants", "approved"], ["L3", "Hookah wholesaler", "pending"]] as const) { s.leads.push({ ...lead({ notes, scan: undefined, prospect: undefined }), id, companyName: `Firm ${id}` }); s.proposals.push({ id: `P${id}`, agent: "Lead finder", title: "Outreach 1/3", summary: "x", detail: id === "L3" ? "Subject: Shisha\n\nHello, we have shisha charcoal for you." : old, action: { type: "send_outreach", data: { leadId: id, step: 1 } }, level: 2, status, createdAt: "" }); } });
+  assert.deepEqual(outdated(load()).map((x) => x.id), ["PL1"]); const w = async (l: Lead, c: Category) => ({ subject: "New", body: `For ${l.companyName}: ${c}`, meaning: "m", lang: "de", byModel: true }); assert.equal(await lettersTick(w as never), 1); const p = (id: string) => load().proposals.find((x) => x.id === id)!;
+  assert.match(p("PL1").detail!, /^Subject: New\n\nFor Firm L1: bbq-coconut/); assert.match(p("PL1").summary, /Offers coconut shell BBQ briquettes/); assert.equal(p("PL2").detail, old); assert.match(p("PL3").detail!, /Hello, we have shisha/); transact((s) => { s.proposals.find((x) => x.id === "PL1")!.detail = old; }); assert.equal(await lettersTick(w as never), 0, "once, not at every look");
 });

@@ -12,6 +12,7 @@ import { SPECS, checkDraft, noDashes } from "../leads/playbook";
 import { detectLang, LANG_NAME } from "../leads/lang";
 import { detectInjection } from "../ai/guard";
 import { marketOf } from "./markets";
+import { offerFor, offered, restNames, RANGE } from "./offer";
 
 export interface Outreach { subject: string; body: string; meaning: string; lang: string; byModel: boolean; reviewed?: string; drop?: string }
 const CLOSE: Record<string, { no: string; regards: string }> = {
@@ -54,7 +55,7 @@ interface Verdict { verdict: "send" | "fix" | "drop"; reason: string; fixes: str
 const written = obj<Written>({ subject: str(100), body: str(1600), meaning: str(1800), skip: optStr(300) }), verdict = obj<Verdict>({ verdict: oneOf("send", "fix", "drop"), reason: str(300), fixes: arr(str(200), 4) });
 
 export async function writeOutreach(l: Lead, category: Category, step: 1 | 2 | 3, settings: Settings, o: { cfg?: AiConfig | null; transport?: Transport; before?: string; keep?: boolean } = {}): Promise<Outreach> {
-  const market = marketOf(l.country), lang = market?.lang ?? "en", close = CLOSE[lang] ?? CLOSE.en, facts = SPECS.filter((x) => PRODUCT_LINE[category].test(x)).concat(SPECS.filter((x) => /^40ft|^Loading port/.test(x)));
+  const offer = offerFor(l), also = [offer.lead, offer.second, ...offer.rest].filter((c): c is Category => !!c && c !== category), market = marketOf(l.country), lang = market?.lang ?? "en", close = CLOSE[lang] ?? CLOSE.en, facts = SPECS.filter((x) => PRODUCT_LINE[category].test(x)).concat(SPECS.filter((x) => /^40ft|^Loading port/.test(x)));
   const template = (): Outreach => { const t = outreachDraft(l, step), [subj, , ...rest] = t.split("\n"); return { subject: subj.replace(/^Subject:\s*/, ""), body: rest.join("\n"), meaning: "", lang: "en", byModel: false }; };
   const evidence = `${l.companyName} (${l.country}, ${l.type}). ${l.notes}${l.scan?.title ? ` Website title: ${l.scan.title}.` : ""}`; if (detectInjection(evidence).flagged) return template();
   const system = [
@@ -67,6 +68,7 @@ export async function writeOutreach(l: Lead, category: Category, step: 1 | 2 | 3
     "Do not mention prices, discounts, delivery times, stock, certificates, other customers or samples. Do not claim to know their supplier or volumes. Say that Iko supplies or exports: never that he produces or manufactures, and no factory of his own.",
     "End with the question. A sentence that lets them say no, the closing and the signature are added after your text: do not write them.",
     "Facts you may use:", ...facts.map((x) => `- ${x}`),
+    ...(step === 1 ? [`Before the question, one short sentence says that Iko also exports: ${also.map((c) => RANGE[c].short).join(", ")}. Name them only, no facts about them.`] : []),
     ...(o.keep ? [] : ['skip: normally empty. Judge the company first: when the company text shows that it would not buy charcoal by the container (it makes or exports charcoal itself, is a single shop, or is in another trade), give the reason in one sentence and leave subject, body and meaning empty. A wholesaler, distributor, importer or brand is never skipped only because importing is not shown.']),
     `Return JSON only: {"subject": at most 8 words, "body": the message starting with a greeting, "meaning": the English meaning of subject and body, "skip": ${o.keep ? "always empty" : "the reason, or empty"}}`,
   ].join("\n");

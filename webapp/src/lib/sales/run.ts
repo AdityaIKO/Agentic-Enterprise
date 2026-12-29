@@ -18,6 +18,7 @@ import { planOn } from "../ai/plan";
 import { nextArms, refuse, sales, settingsOf, toLead, publicUrl, type Candidate } from "./prospect";
 import { checkCandidate, type FetchFn } from "./verify";
 import { writeOutreach, type Outreach } from "./outreach";
+import { offerFor, offerNote, offTopic } from "./offer";
 import { mailNote, marketOf, searchHints } from "./markets";
 import type { Arm, ProspectRun } from "./types";
 import { routeNote } from "../market/watch";
@@ -37,15 +38,33 @@ async function research(arm: Arm, known: string[]): Promise<{ value: { companies
 
 /** The proposal the owner sees: the message itself, what it says in English, where the claim comes from and how it may be sent. */
 export function proposeOutreach(s: Store, l: Lead, step: 1 | 2 | 3, m: Outreach) {
+  return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`, summary: aboutLetter(s, l, m), detail: joinLetter(m.subject, m.body), action: { type: "send_outreach", data: { leadId: l.id, step } } });
+}
+function aboutLetter(s: Store, l: Lead, m: Outreach): string {
   const chk = claimsCheck(`${m.subject}\n${m.body}`, s.settings), p = l.prospect;
-  return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`,
-    summary: [`Send to: ${l.email ? `${l.email}${p && !p.emailSeen ? " (not seen on their site: check it)" : ""}` : l.website ? `the contact form on ${l.website}` : l.linkedinUrl ?? "(add a contact)"}. ${mailNote(l.country)}`,
-      p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", routeNote(s, l.country) ? `Market watch: ${routeNote(s, l.country)!.title}. The letter promises no delivery.` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n"),
-    detail: joinLetter(m.subject, m.body), action: { type: "send_outreach", data: { leadId: l.id, step } } });
+  return [`Send to: ${l.email ? `${l.email}${p && !p.emailSeen ? " (not seen on their site: check it)" : ""}` : l.website ? `the contact form on ${l.website}` : l.linkedinUrl ?? "(add a contact)"}. ${mailNote(l.country)}`,
+      p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", offerNote(offerFor(l)), m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", routeNote(s, l.country) ? `Market watch: ${routeNote(s, l.country)!.title}. The letter promises no delivery.` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n");
+}
+/** Once after an update of the rules: letters that still wait and speak about the wrong charcoal, or come from the older plain text that named one
+ *  product only, are written again. What the owner had changed or already answered is left alone. */
+export const LETTER_RULES = 1;
+export const outdated = (s: Store): { id: string; lead: Lead; step: 1 | 2 | 3; detail: string }[] => s.proposals.flatMap((p) => {
+  const d = p.action.data as { leadId?: string; step?: 1 | 2 | 3 }; if (p.status !== "pending" || p.action.type !== "send_outreach" || !p.detail || p.redraftOf) return []; const lead = s.leads.find((x) => x.id === d.leadId), step = d.step ?? 1; if (!lead) return [];
+  return offTopic(p.detail, offerFor(lead)) || (step === 1 && /^I am writing from PT/m.test(p.detail) && !/^We also have |We also have /m.test(p.detail)) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
+});
+export async function lettersTick(write: typeof writeOutreach = writeOutreach): Promise<number> {
+  if (g.__letters || load().sales?.letters === LETTER_RULES) return 0; g.__letters = true; let n = 0;
+  try {
+    for (const x of outdated(load())) {
+      const m = await write(x.lead, offerFor(x.lead).lead, x.step, load().settings, { keep: true }); if (m.drop || !m.body) continue;
+      if (transact((s) => { const p = s.proposals.find((y) => y.id === x.id), l = s.leads.find((y) => y.id === x.lead.id); if (!p || !l || p.status !== "pending" || p.detail !== x.detail) return false; p.detail = joinLetter(m.subject, m.body); p.summary = aboutLetter(s, l, m); audit(s, "Lead finder", "letter.rewritten", `${p.id} ${l.companyName}: ${offerNote(offerFor(l))}`); return true; })) n++;
+    }
+    transact((s) => { sales(s).letters = LETTER_RULES; }); return n;
+  } finally { g.__letters = false; }
 }
 const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);
 
-const g = globalThis as unknown as { __prospecting?: boolean; __prospectAgain?: number };
+const g = globalThis as unknown as { __letters?: boolean; __prospecting?: boolean; __prospectAgain?: number };
 export const prospectingNow = () => !!g.__prospecting;
 export interface RunReport { runs: ProspectRun[]; drafts: number; error?: string }
 /** So many first messages may wait for the owner. Beyond that nothing new is searched or written at night: a pile nobody reads helps nobody and costs usage. */
@@ -95,7 +114,7 @@ const refused = (s: Store, leadId: string, step: number) => s.proposals.some((p)
 /** Writes one message and files it. A company the reviewer would not write to is set aside with the reason, not written to. */
 export async function draftFor(l: Lead, step: 1 | 2 | 3, write: typeof writeOutreach = writeOutreach, keep = false): Promise<boolean> {
   const s0 = load(), before = [...s0.proposals].sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? "")).find((p) => p.status === "approved" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === l.id)?.detail;
-  const m = await write(l, l.prospect?.arm.category ?? "coconut", step, s0.settings, { before, keep });
+  const m = await write(l, offerFor(l).lead, step, s0.settings, { before, keep });
   return transact((s) => {
     const x = s.leads.find((y) => y.id === l.id); if (!x || waiting(s, x.id)) return false;
     if (m.drop) { x.status = "skip"; if (x.prospect) x.prospect.reviewer = m.drop; x.flags = [...x.flags, `set aside by the reviewer: ${m.drop}`]; audit(s, "Lead finder", "lead.set_aside", `${x.id} ${x.companyName}: ${m.drop}`); return false; }
