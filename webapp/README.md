@@ -203,6 +203,17 @@ Data lives in `data/store.json` (created from demo seed data on first run). If t
 
 **No made-up business.** A new installation starts with products and suppliers to correct, and no orders, invoices or leads. Data from before that is cleaned once, at the first start after the update: the shipped example orders, invoices, shipment, leads and channel numbers go, with everything that hangs from them; a copy of the data as it was is kept in `data/backups`. Your own records are not touched (`lib/demo.ts`). For trying things out: `DEMO_DATA=1`, or Settings, Start over, with examples.
 
+## Letters KCMAS sends itself (`src/lib/mail/`)
+```
+npm run mail:setup             # an address at your own domain, its password, a test letter to yourself
+```
+* **Your yes to each letter stays.** With a mailbox the button under a letter is **Approve and send**. The letter leaves in office hours there, at the earliest ten minutes later, and can be stopped on the Lead finder page until then. At most ten letters in 24 hours, twelve minutes apart.
+* **Never from a free address** (Gmail, Outlook and so on): they forbid business letters to people who did not ask, and can close the account.
+* **Refused by the server, whatever the page shows:** an address or company that said no, somebody who answered already, a letter about the wrong charcoal, with a blank or an unproven claim, a second letter to one company within three days. Countries that ask for consent need your tick that they agreed; an address not seen on their own website needs your tick that you checked it; the United States need your full postal address in the letter.
+* **Never twice.** A letter is marked on the disk before the line opens. If the connection breaks while sending, or KCMAS is stopped, it is shown as "not sure it went out" and never sent again by itself.
+* **Answers.** Every ten minutes, and right before a letter leaves, KCMAS reads the heads of new mails and opens only those that belong to a letter of ours; nothing is marked as read. An answer stops all further letters, a "no" in many languages puts the company on a list for ever, a returned letter takes the address off. If the mailbox does not answer, second and third letters wait.
+* Plain text only: no pictures, no tracking. A copy is put under Sent. The password lies in `webapp/.env` on this computer only. Pause stops the letters too.
+
 ## Starting by itself on a Mac (`scripts/autostart.mjs`)
 ```
 npm run autostart              # turn it on; asks whether the page should also open when you log in
@@ -282,7 +293,8 @@ Every day at 04:30 (Leads page: time, number of searches and messages, on/off; o
 2. **Search**: the buyer researcher searches the web, mostly in the market's own language with the words the trade uses there, and returns companies with the page that shows what they do.
 3. **Refuse**: producers, Indonesian sellers, shops, marketplaces, the wrong country, companies without a source and those you already have. Every refusal is listed with its reason.
 4. **Check**: the company's own pages are opened (robots.txt respected) to confirm the claim and to find a published e-mail address; the legal entity is looked up in GLEIF.
-5. **Write**: for the best ones a first message in their language, from one fact about them and your catalogue. Which charcoal it offers follows what the company sells (shisha, grill, both), not the country; the rest of the range is named in one sentence, and the card says why (`sales/offer.ts`). A second reading, as the buyer would do it, sends it back once or says that the company is not worth writing to. Code refuses prices, invented numbers, unverified claims and any wording that makes you the producer, and adds the sentence that lets them say no.
+5. **Write**: for the best ones a first message in their language, from one fact about them and your catalogue. Which charcoal it offers follows what the company sells (shisha, grill, both), not the country; the rest of the range is named in one sentence, and the card says why (`sales/offer.ts`). A letter about another charcoal than the company sells cannot be approved.
+ A second reading, as the buyer would do it, sends it back once or says that the company is not worth writing to. Code refuses prices, invented numbers, unverified claims and any wording that makes you the producer, and adds the sentence that lets them say no.
 6. **You decide**: each message is a proposal with its English meaning, the source, and a note on the e-mail rules of that country. After approval one button opens it in Gmail, filled in. The second and third message come by themselves on day 4 and day 10.
 
 The search is the most expensive work of the day. On a night when enough good companies are left for that night's letters, KCMAS writes to those and does not search; with eight letters waiting for you it does neither. The button on the Leads page always searches.
