@@ -43,4 +43,4 @@ jobs:
           cache-dependency-path: webapp/package-lock.json
       - run: npm ci
       - run: node -e "const p=require('ffmpeg-static');require('child_process').execFileSync(p,['-version'],{stdio:'inherit'})"
-      - run: DEMO_DATA=1 npx tsx --test src/lib/content/render.test.ts src/lib/content/content.test.ts src/lib/content/footage.test.ts src/lib/content/autopilot.test.ts scripts/autostart.test.mjs
+      - run: DEMO_DATA=1 npx tsx --test src/lib/content/render.test.ts src/lib/content/hush.test.ts src/lib/content/content.test.ts src/lib/content/footage.test.ts src/lib/content/autopilot.test.ts scripts/autostart.test.mjs

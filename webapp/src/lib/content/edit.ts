@@ -62,7 +62,7 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   const pool = !fp ? libPool : fp.mode === "only" ? mine : [...mine, ...libPool.filter((a) => !mine.includes(a))];
   const owner = mine.map((a) => a.id);
   const pacing = (params.pace || 1) * (variant === "B" ? 1.15 : 1);
-  const music = !params.music ? undefined : myMusic ?? (fp?.mode === "only" && picked.length ? undefined : usable(library, { line: day.line, kind: "music" })[variant === "B" ? 1 : 0] ?? usable(library, { line: day.line, kind: "music" })[0]);
+  const music = params.music ? myMusic : undefined;       // silent, unless the owner ticked a track for this post
   const shape = (a: ContentAsset, w: number, h: number) => (a.w && a.h ? Math.max(w / a.w, h / a.h) : 1);                 // how much a file has to be enlarged to fill an area
   if (plat.kind === "image") {
     // a real photo first, of a fitting shot type and a similar shape (less cropping); a frame from a clip only when there is no photo
@@ -132,8 +132,8 @@ export function applyFeedback(params: EditParams, text: string): { params: EditP
   if (/\b(darker|too bright|lebih gelap|terlalu terang)\b/.test(t)) { p.brightness = Math.max(-0.12, p.brightness - 0.05); u.push("darker"); }
   if (/\b(bigger|larger) text|text (bigger|larger)|teks lebih besar\b/.test(t)) { p.textScale = Math.min(1.3, +(p.textScale + 0.1).toFixed(2)); u.push("bigger text"); }
   if (/\b(smaller|less) text|text smaller|teks lebih kecil\b/.test(t)) { p.textScale = Math.max(0.8, +(p.textScale - 0.1).toFixed(2)); u.push("smaller text"); }
-  if (/\bno music|without music|tanpa musik|natural sound|suara asli\b/.test(t)) { p.music = false; u.push("no music, natural sound"); }
-  if (/\b(add|with|use) music|pakai musik\b/.test(t)) { p.music = true; u.push("with music"); }
+  if (/\bno music|without music|tanpa musik|natural sound|suara asli\b/.test(t)) { p.music = false; u.push("no music, silent"); }
+  if (/\b(add|with|use) music|pakai musik\b/.test(t)) { p.music = true; u.push("with the music you tick for it in the Library"); }
   if (/\b(other|different|another|new) (hook|opening|first shot)|ganti (pembuka|hook)\b/.test(t)) { p.hookSkip = (p.hookSkip ?? 0) + 1; u.push("different opening shot"); }
   if (/\b(fewer shots|less cuts|fewer cuts|lebih sedikit potongan)\b/.test(t)) { p.maxSlots = 5; u.push("fewer shots"); }
   if (/\b(bigger|larger) (video|footage|picture|frame)|zoom( in)?|fill the screen|full ?screen|crop (it )?(in|to)|(video|gambar) (lebih besar|terlalu kecil)|(video|footage|picture|layout) (is )?too small\b/.test(t)) { p.frame = "fill"; u.push("footage fills the screen (cropped)"); }

@@ -40,7 +40,7 @@ const both = (name: string, slots: () => EditSlot[], music?: string) => Promise.
 test("only photos and clips without sound: a video with a silent track", async () => {
   await both("photos", () => [slot("photo", 1, ["How long", "does it burn?"]), slot("photo2", 1.2, ["5 to 8 hours"]), slot("photo", 1, ["krakacoal.com"])]); await both("silent", () => [slot("silent", 1, ["Loading day"]), slot("photo", 1), slot("silent", 1, ["krakacoal.com"])]);
 });
-test("stereo, mono and no sound in one video", async () => { const [r] = await both("mixed", () => [slot("stereo", 1, ["One"]), slot("silent", 0.8), slot("mono", 1, ["Two"]), slot("photo", 0.8), slot("wide", 1, ["End"])]); assert.ok(r.measured!.loudness! > -40, "the sound of the clips is there"); });
+test("stereo, mono and no sound in one video", async () => { const [r] = await both("mixed", () => [slot("stereo", 1, ["One"]), slot("silent", 0.8), slot("mono", 1, ["Two"]), slot("photo", 0.8), slot("wide", 1, ["End"])]); assert.ok((r.measured!.loudness ?? -99) < -60, "the clips' own sound is never used"); assert.equal(r.sound, "none"); });
 test("music under photos and clips", async () => { const [r] = await both("music", () => [slot("photo", 1, ["One"]), slot("stereo", 1), slot("silent", 1, ["End"])], "music"); assert.ok(r.measured!.loudness! > -30); });
 test("every speed, a turned phone, uneven frames, a clip that is shorter than its place", async () => {
   await Promise.all([both("speeds", () => [slot("fast", 1, ["One"]), slot("film", 1), slot("uneven", 1, ["End"])]), both("turned", () => [slot("turned", 1, ["One"]), slot("short", 1.2), slot("photo", 0.8, ["End"])])]);

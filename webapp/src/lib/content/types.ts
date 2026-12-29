@@ -52,6 +52,7 @@ export interface EditParams {
 export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean; contrast?: number; enlarged?: number }
 export interface Render {
   platform: PlatformId; file: string; thumb?: string; kind: "video" | "image"; plan: EditPlan; measured?: Measured; error?: string;
+  sound?: "none" | "kept" | "ok";   // video: none = silent; kept = the sound could not be taken out, so it is held back; ok = the owner's choice, a track he ticked or a file he let go. Missing = made before this was looked after
   polished?: { at: string; by: string; original: string; notes: string[] };   // the owner replaced the agents' cut with a file polished in CapCut; original = the agents' file
 }
 

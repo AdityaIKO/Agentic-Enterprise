@@ -44,7 +44,7 @@ export function Caption({ list }: { list: { lang: string; text: string }[] }) {
 }
 
 const WAY = ["Idea", "Editing", "Your OK", "Going out", "Done"], WAY_AUTO = ["Idea", "Editing", "Checked", "Going out", "Done"], AT: Record<string, number> = { brief: 0, failed: 0, skipped: 0, editing: 1, changes: 1, "in-review": 1, "awaiting-owner": 2, approved: 3, done: 5 };
-const QUICK: [string, string][] = [["Other words", "other words"], ["Other photo", "another photo"], ["Other opening", "different opening"], ["Shorter", "shorter"], ["Slower", "slower"], ["Brighter", "brighter"], ["Bigger text", "bigger text"], ["No music", "no music"]];
+const QUICK: [string, string][] = [["Other words", "other words"], ["Other photo", "another photo"], ["Other opening", "different opening"], ["Shorter", "shorter"], ["Slower", "slower"], ["Brighter", "brighter"], ["Bigger text", "bigger text"]];
 
 /** Which posts go out by themselves after the OK and which the owner posts. */
 function WhereItGoes({ day, ways, connected, autopilot }: { day: ContentDay; ways: Record<string, "auto" | "could" | "hand">; connected: Connected; autopilot: boolean }) {

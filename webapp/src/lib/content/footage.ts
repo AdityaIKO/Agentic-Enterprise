@@ -80,7 +80,7 @@ export function pickSummary(s: Store, d: ContentDay, refused: PickResult["refuse
   const fit = footageFit(s, d), short = fit.filter((f) => !f.ok);
   return [
     `Using ${vis.length} file(s): ${label(lib, vis, fp.first)}${fp.mode === "plus" ? ", then the library fills the gaps" : ""}.`,
-    music ? `Music: #${nums.get(music.id)} ${music.original}.` : fp.mode === "only" ? "Music: none picked, so the clips keep their own sound (send /footage music to pick a track)." : "Music: from the library.",
+    music ? `Music: #${nums.get(music.id)} ${music.original}.` : "Sound: none, the video is silent.",
     ...refused.map((r) => `Not used: #${r.no ?? "?"}, ${r.why}.`),
     ...fit.map((f) => `${f.name}: about ${f.seconds} s (${f.min} to ${f.max} s)${f.ok ? "" : " - too little footage"}`),
     short.length ? "There is too little footage for the platforms marked above. Send or pick more, or let the library fill the gaps." : "",

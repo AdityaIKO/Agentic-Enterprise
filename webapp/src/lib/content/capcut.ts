@@ -61,9 +61,8 @@ async function shotFile(plan: EditPlan, s: EditSlot, a: ContentAsset, out: strin
   const input = a.kind === "image" ? ["-loop", "1", "-framerate", String(fps), "-t", d, "-i", mediaPath(a.file)]
     : still ? ["-ss", s.start.toFixed(3), "-i", mediaPath(a.file)] : ["-ss", s.start.toFixed(3), "-t", d, "-i", mediaPath(a.file)];
   const vf = a.kind !== "image" && still ? `trim=end_frame=1,loop=${Math.round(s.dur * fps)}:1:0,${fit},setsar=1,fps=${fps},format=yuv420p,${grade}` : `${fit},setsar=1,fps=${fps},trim=duration=${d},setpts=PTS-STARTPTS,format=yuv420p,${grade}`;
-  const audio = !still && a.hasAudio ? ["-c:a", "aac", "-b:a", "160k"] : ["-an"];
   const melt = s.melt && L.shade ? `${out}.png` : ""; if (melt) fs.writeFileSync(melt, png(L.shade!));
-  await ffmpeg([...input, ...(melt ? ["-i", melt] : []), "-filter_complex", melt ? `[0:v]${vf}[c];[c][1:v]overlay=0:0,format=yuv420p[v]` : `[0:v]${vf}[v]`, "-map", "[v]", ...(audio[0] === "-an" ? [] : ["-map", "0:a?"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(fps), ...audio, "-t", d, "-movflags", "+faststart", "-y", out]);
+  await ffmpeg([...input, ...(melt ? ["-i", melt] : []), "-filter_complex", melt ? `[0:v]${vf}[c];[c][1:v]overlay=0:0,format=yuv420p[v]` : `[0:v]${vf}[v]`, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", String(fps), "-t", d, "-movflags", "+faststart", "-y", out]);
 }
 
 function readme(d: ContentDay, r: Render, files: { name: string; dur?: number; text?: string[] }[], nums: Map<string, number>): string {
@@ -75,7 +74,7 @@ function readme(d: ContentDay, r: Render, files: { name: string; dur?: number; t
     ...files.map((f) => `- ${f.name}${f.dur ? `  ${f.dur.toFixed(2)} s` : ""}${f.text?.length ? `  text: "${f.text.join(" / ")}"` : ""}`), "",
     "In CapCut Desktop",
     `1. New project, ratio ${pl.ratio}. Import the files in shots/ and put them on the timeline in name order (01, 02, ...). endcard.png goes last, ${r.plan.slots.at(-1)?.dur.toFixed(1)} s.`,
-    "2. Music: put music.* on the audio track (if it is in the pack). The shots keep their own sound; mute it if you use the music.",
+    "2. Music: put music.* on the audio track (if it is in the pack). The shots are silent.",
     `3. Captions: import captions_${plan.lang}.srt (Captions / Text panel, import local captions), then style them. The timing already matches the shots.`,
     "4. Logo (optional): logo.png in a top corner, small.",
     "5. Polish: transitions, effects, caption style, colour. reference.mp4 is the agents' cut, for timing and order.",
@@ -95,7 +94,7 @@ export function computerUsePrompt(d: ContentDay, r: Render, zipName: string): st
     `2. In CapCut: new project, ratio ${pl.ratio}. Import everything in shots/ plus endcard.png and music.* (if present).`,
     "3. Put the shots on the timeline in file-name order, then endcard.png at the end with the length given in README.txt.",
     `4. Import captions_${r.plan.lang}.srt as captions. Style: bold white text, no outline, no box, on the calm lower part of the picture (or the dark area below the footage), kept out of the top and bottom areas named in README.txt.`,
-    "5. Put the music on the audio track at a comfortable level, fade it out over the last second, and mute the shots' own sound.",
+    "5. Put the music on the audio track at a comfortable level, and fade it out over the last second. The shots are silent.",
     "6. Add simple cut transitions only where they help; no stickers or extra text unless I ask.",
     `7. Export MP4, ${r.plan.w}x${r.plan.h}, 30 fps, to Downloads as KrakaCoal_${d.date}_${r.platform}_final.mp4. Stop and tell me when done; do not post anything.`,
   ].join("\n") + "\n";

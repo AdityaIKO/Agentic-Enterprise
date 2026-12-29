@@ -53,16 +53,16 @@ test("editor: 'only these' cuts nothing else, in the owner's order, the opening 
     const plan = planEdit(day, p, "ig-reel", v, s.contentAssets!);
     assert.ok(ids(plan).every((id) => ["l3", "p1", "k2"].includes(id)), `${v}: only picks (${ids(plan)})`);
     assert.equal(plan.slots[0].assetId, "p1", `${v}: owner's opening shot`);
-    assert.equal(plan.musicId, undefined, "no music picked in 'only' mode: the clips keep their own sound");
+    assert.equal(plan.musicId, undefined, "silent: no music unless the owner ticks a track");
   }
   const first = planEdit(day, p, "ig-reel", "A", s.contentAssets!); assert.deepEqual([...new Set(ids(first))], ["p1", "l3", "k2"], "owner's order after the opening");
   day.footage = { ...day.footage, ids: [...day.footage.ids, "m5"] };
-  assert.equal(planEdit(day, p, "ig-reel", "A", s.contentAssets!).musicId, "m5", "a picked track is the music");
+  assert.equal(planEdit(day, p, "ig-reel", "A", s.contentAssets!).musicId, "m5", "a track ticked for this post is the music"); assert.equal(planEdit({ ...day, params: { ...day.params, music: false } }, p, "ig-reel", "A", s.contentAssets!).musicId, undefined);
   assert.equal(planEdit(day, p, "ig-feed", "A", s.contentAssets!).slots[0].assetId, "k2", "pictures use a picked photo");
   // "plus": picks first, then the library fills in
   day.footage = { ids: ["l3"], mode: "plus", by: "owner", at: "" };
   const plus = planEdit(day, p, "ig-reel", "A", s.contentAssets!); assert.equal(plus.slots[0].assetId, "l3"); assert.ok(ids(plus).some((id) => id !== "l3"), "library fills the gaps");
-  assert.ok(plus.musicId, "library music in 'plus' mode");
+  assert.equal(plus.musicId, undefined, "no library music by itself");
   // board fixes never swap the owner's picks
   day.footage = { ids: ["l3", "p1"], mode: "only", by: "owner", at: "" };
   assert.deepEqual([...new Set(ids(planEdit(day, p, "ig-reel", "A", s.contentAssets!, { ...day.params, avoid: ["l3"] })))].sort(), ["l3", "p1"], "avoid does not remove a pick");

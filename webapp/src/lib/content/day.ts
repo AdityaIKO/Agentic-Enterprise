@@ -22,6 +22,7 @@ import { canAuto, NET, TWIN } from "./channels";
 import { metaConfig } from "../meta/graph";
 import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine, dayCaption, postCaption, holds } from "./review";
 import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
+import { hushTick, ownSound } from "./hush";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
 import { tidy } from "./tidy";
@@ -198,6 +199,7 @@ export function applyAutopilot(s: Store, date = localDate()) { for (const d of d
 /** The owner lets a held post go after all. */
 export function release(s: Store, id: string, platform: PlatformId, actor = "owner") {
   const d = (s.contentDays ?? []).find((x) => x.id === id); if (!d?.held?.[platform]) throw new Error("This post is not held back");
+  for (const r of d.versions.find((v) => v.id === d.chosen)?.renders ?? []) if (r.platform === platform && r.sound === "kept") r.sound = "ok";
   delete d.held[platform]; if (!Object.keys(d.held).length) delete d.held; if (d.status === "done") d.status = "approved"; d.auto = false;
   log(d, actor === "owner" ? "Owner" : actor, `${platformById(platform).name}: post it anyway`); audit(s, actor, "content.released", `${d.id} ${platform}`);
 }
@@ -342,6 +344,7 @@ async function readDue() {
 
 /** One scheduler pass. Makes the brief, starts editing, follows decisions, sends packages when their time comes. */
 export async function contentTick(now = new Date()) {
+  void hushTick(writePackage).catch(() => { /* next pass tries again */ });
   if (Date.now() - (g.__binAt ?? 0) > 3600000) { g.__binAt = Date.now(); if (binDue(load()).length) transact((s) => eraseAssets(s, binDue(s), "Asset manager")); const mb = Math.round(tidy(load(), localDate(now)) / 1048576); if (mb > 0) transact((s) => audit(s, "Asset manager", "content.tidied", `${mb} MB of old drafts and copies removed`)); }   // the bin empties itself after 30 days, old drafts go too
   const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [], posts: { dayId: string; platform: PlatformId; file: string; caption: string; long?: string }[] = [], looks: Parameters<typeof lookOne>[0][] = [], ready = outlet.connections(), ms = now.getTime();
   update((s) => {
@@ -373,7 +376,8 @@ export async function contentTick(now = new Date()) {
         const r0 = render(p.platform), was = x.published?.[p.platform], name = platformById(p.platform).name;
         // from before KCMAS looked by itself: Instagram's "limit reached" may have come although the post is there
         if (ready.meta && was?.error && !was.retry && was.looks === undefined && !x.handed?.[p.platform] && p.platform.startsWith("ig-") && /request limit reached/i.test(was.error)) x.published![p.platform] = { ...was, t: new Date(Date.parse(was.t)).toISOString(), retry: true, look: "?", looks: 0 };
-        const o = x.published?.[p.platform];
+        const o = x.published?.[p.platform]; if (ownSound(r0) && !(o && !o.error)) continue;               // its sound is taken out first; the next pass goes on
+        if (r0?.sound === "kept" && !o && !x.held?.[p.platform] && !x.packaged[p.platform]) { (x.held ??= {})[p.platform] = "sound is still in it and could not be taken out"; log(x, "Asset manager", `${name}: held back, sound is still in it`); }
         if (o?.look) { if (ready.meta && ms - Date.parse(o.t) >= LOOK_MIN * 60000) looks.push({ dayId: x.id, platform: p.platform, container: o.look === "?" ? undefined : o.look, caption: caps(s, x, p.platform)[0]?.text ?? "", since: Date.parse(o.t) - 60 * 60000 }); continue; }
         if (was?.retry && r0?.file && ready[NET[p.platform]!] && ms - Date.parse(was.t) >= (was.wait ?? WAIT_MIN) * 60000 * (was.tries ?? 1) && !crowded(p.platform, x)) { go(x, p.platform, r0.file); continue; }
         if (x.status !== "approved" || x.packaged[p.platform] || x.held?.[p.platform] || (x.date === date && hhmm < p.time)) continue;

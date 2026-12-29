@@ -66,7 +66,7 @@ export function tasteText(style: StyleMemory | undefined): string[] {
   if (p.textScale && p.textScale !== 1) out.push(`text ${p.textScale > 1 ? "bigger" : "smaller"} (x${p.textScale})`);
   if (p.pace && p.pace !== 1) out.push(`${p.pace > 1 ? "faster" : "slower"} cuts (x${p.pace})`);
   if (p.brightness) out.push(p.brightness > 0 ? "brighter footage" : "darker footage");
-  if (p.music === false) out.push("no music, natural sound");
+  if (p.music === false) out.push("no music, silent");
   return out;
 }
 

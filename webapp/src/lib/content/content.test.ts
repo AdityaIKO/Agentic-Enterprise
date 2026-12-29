@@ -95,7 +95,7 @@ test("editor: lengths within each platform's limits, 2-second hook, end card, no
     const end = e.slots.at(-1)!; assert.equal(end.role, "end"); assert.ok(end.dur >= STYLE.endSec && !!end.assetId, "ends on the product with the website"); assert.equal(end.text[1], "krakacoal.com");
     shots.forEach((x, i) => { if (i) assert.notEqual(x.assetId, shots[i - 1].assetId, `${pl.id} ${v} repeats ${x.assetId}`); });
     assert.ok(shots.slice(1).every((x) => !x.text.length || x.panel), "words after the opening stand beside the footage, not on it"); assert.ok(shots.every((x) => x.role !== ("card" as string)), "no text slides");
-    assert.equal(e.musicId, "m1");
+    assert.equal(e.musicId, undefined, "videos are silent");
   }
   const a = planEdit(day, p, "ig-reel", "A", s.contentAssets!), b = planEdit(day, p, "ig-reel", "B", s.contentAssets!);
   assert.notEqual(a.slots[0].assetId, b.slots[0].assetId, "version B opens on another shot");
@@ -137,12 +137,12 @@ test("pictures of one day: another photo per platform, and another layout the ne
 
 test("owner feedback becomes edit settings where possible (English and Indonesian); anything else is reported as not understood", () => {
   const base = { pace: 1, brightness: 0, textScale: 1, music: true };
-  const a = applyFeedback(base, "Make it shorter and brighter, no music"); assert.deepEqual(a.understood, ["faster cuts", "brighter", "no music, natural sound"]); assert.equal(a.params.pace, 1.2); assert.equal(a.params.brightness, 0.05); assert.equal(a.params.music, false);
+  const a = applyFeedback(base, "Make it shorter and brighter, no music"); assert.deepEqual(a.understood, ["faster cuts", "brighter", "no music, silent"]); assert.equal(a.params.pace, 1.2); assert.equal(a.params.brightness, 0.05); assert.equal(a.params.music, false);
   const b = applyFeedback(base, "lebih terang, ganti pembuka"); assert.deepEqual(b.understood, ["brighter", "different opening shot"]);
   const c = applyFeedback(base, "make the logo purple"); assert.ok(c.notUnderstood); assert.deepEqual(c.params, base);
 });
 
-const R = (platform: PlatformId, plan: ReturnType<typeof planEdit>, m: Partial<Render["measured"]> = {}): Render => ({ platform, file: `renders/${platform}.mp4`, kind: plan.kind, plan, measured: { duration: plan.seconds, loudness: -14, blackSec: 0, bytes: 1, w: plan.w, h: plan.h, ...m } as Render["measured"] });
+const R = (platform: PlatformId, plan: ReturnType<typeof planEdit>, m: Partial<Render["measured"]> = {}): Render => ({ platform, file: `renders/${platform}.mp4`, kind: plan.kind, plan, measured: { duration: plan.seconds, loudness: plan.musicId ? -14 : -70, blackSec: 0, bytes: 1, w: plan.w, h: plan.h, ...m } as Render["measured"] });
 test("review team: checklists catch real problems; the supervisor picks a passing version and asks for one revision of weak footage", () => {
   const s = store(), p = lineProduct("coconut", s.products), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" }) as ContentDay;
   const ok = [R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!)), R("ig-feed", planEdit(day, p, "ig-feed", "A", s.contentAssets!))];
@@ -151,7 +151,7 @@ test("review team: checklists catch real problems; the supervisor picks a passin
   assert.ok(!editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { w: 720, h: 1280 })], "A", s.contentAssets!).pass, "wrong size");
   assert.ok(!editorReview([R("ig-feed", planEdit(day, p, "ig-feed", "A", s.contentAssets!), { contrast: 2.1 })], "A", s.contentAssets!).pass, "words that cannot be read on the photo"); assert.ok(editorReview([R("ig-feed", planEdit(day, p, "ig-feed", "A", s.contentAssets!), { enlarged: 2.4 })], "A", s.contentAssets!).notes.some((n) => /enlarged 2.4 times/.test(n)));
   const pushy = planEdit(day, p, "ig-feed", "A", s.contentAssets!); pushy.slots[0].text = ["Unlock premium quality!"]; assert.ok(!editorReview([R("ig-feed", pushy)], "A", s.contentAssets!).pass, "advertising phrases do not pass");
-  assert.ok(editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { loudness: -25 })], "A", s.contentAssets!).notes.some((n) => /LUFS/.test(n)), "too quiet is noted");
+  assert.ok(editorReview([R("ig-reel", { ...planEdit(day, p, "ig-reel", "A", s.contentAssets!), musicId: "m1" }, { loudness: -25 })], "A", s.contentAssets!).notes.some((n) => /LUFS/.test(n)), "a ticked track that is too quiet is noted"); const heard = editorReview([R("ig-reel", planEdit(day, p, "ig-reel", "A", s.contentAssets!), { loudness: -14 })], "A", s.contentAssets!); assert.ok(!heard.pass && heard.notes.some((n) => /there is sound in it/.test(n)), "a video with sound does not pass");
   const noRights = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, rights: false } : a)); assert.ok(!assetReview(ok, "A", noRights, day.date).pass, "rights not confirmed fails");
   const recent = s.contentAssets!.map((a) => (a.id === "e1" ? { ...a, used: [{ date: "2027-01-10", platform: "ig-reel" as PlatformId }] } : a)); assert.ok(assetReview(ok, "A", recent, day.date).notes.some((n) => /last 14 days/.test(n)));
   assert.ok(complianceReview(ok, "A", day, p, s.settings).pass);
@@ -194,7 +194,7 @@ test("content day end to end with real rendering: brief, two versions, review, p
   const final = d.versions.find((v) => v.id === d.chosen)!; assert.deepEqual(final.renders.map((r) => r.platform).sort(), ["fb-reel", "ig-feed", "ig-reel"]); assert.equal(final.renders.find((r) => r.platform === "fb-reel")!.file, final.renders.find((r) => r.platform === "ig-reel")!.file, "the Facebook reel is the Instagram reel, made once");
   assert.ok(d.versions.some((v) => v.variant === "A") && d.versions.some((v) => v.variant === "B"), "two versions compared");
   const reel = final.renders.find((r) => r.platform === "ig-reel")!; assert.ok(!reel.error, reel.error);
-  assert.equal(reel.measured!.w, 1080); assert.equal(reel.measured!.h, 1920); assert.ok(reel.measured!.duration! >= 8 && reel.measured!.duration! <= 30); assert.ok(Math.abs(reel.measured!.loudness! - STYLE.lufs) <= 1.5, `loudness ${reel.measured!.loudness}`);
+  assert.equal(reel.measured!.w, 1080); assert.equal(reel.measured!.h, 1920); assert.ok(reel.measured!.duration! >= 8 && reel.measured!.duration! <= 30); assert.ok(reel.measured!.loudness! <= -60, `silent, although there is music in the library (${reel.measured!.loudness})`); assert.equal(reel.sound, "none");
   assert.ok(final.reviews.some((r) => r.role === "Supervisor")); assert.ok(final.reviews.find((r) => r.role === "Compliance")!.pass);
   for (const role of ["Linguist", "Brand", "Visual check"] as const) assert.ok(final.reviews.some((r) => r.role === role), `${role} on the board`);
   assert.ok(final.reviews.find((r) => r.role === "Visual check")!.notes.some((n) => /skipped/.test(n)), "no image model in tests: the visual check says it was skipped");

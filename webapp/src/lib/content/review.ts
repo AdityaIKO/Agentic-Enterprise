@@ -44,8 +44,8 @@ export function editorReview(rs: Render[], variant: "A" | "B", library: ContentA
     out.push(c(`${r.platform}:short`, shots.every((s) => s.dur >= STYLE.minShot - 0.01), "warn", `${tag}: a shot is shorter than ${STYLE.minShot} s`));
     out.push(c(`${r.platform}:repeat`, shots.every((s, i) => i === 0 || s.assetId !== shots[i - 1].assetId), "warn", `${tag}: the same clip appears twice in a row (more footage would fix it)`));
     out.push(c(`${r.platform}:hold`, r.plan.slots.every((s) => !s.text.length || s.dur >= STYLE.minTextHold), "warn", `${tag}: text shown for less than ${STYLE.minTextHold} s`));
-    if (!r.plan.musicId) out.push(c(`${r.platform}:loud`, false, "warn", `${tag}: silent, no music track in the library yet (send an MP3 or M4A to the bot)`));
-    else out.push(c(`${r.platform}:loud`, m?.loudness === undefined || (m.loudness >= -16 && m.loudness <= -12), "warn", `${tag}: loudness ${m?.loudness} LUFS, target ${STYLE.lufs}`));
+    if (r.plan.musicId) out.push(c(`${r.platform}:loud`, m?.loudness === undefined || (m.loudness >= -16 && m.loudness <= -12), "warn", `${tag}: loudness ${m?.loudness} LUFS, target ${STYLE.lufs}`));
+    else if (!r.polished) out.push(c(`${r.platform}:silent`, (m?.loudness ?? -99) < -60, "fail", `${tag}: there is sound in it, and videos are silent`));
     out.push(c(`${r.platform}:black`, (m?.blackSec ?? 0) <= 0.4, "warn", `${tag}: ${m?.blackSec} s of black picture`));
   }
   // one photo on every platform is what makes a feed look automatic

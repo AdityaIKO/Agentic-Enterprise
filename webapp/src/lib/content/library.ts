@@ -6,6 +6,7 @@ import { uid, audit } from "../store";
 import { kindOf, refusedType, quality, duplicateOf, LIMITS } from "./assets";
 import { analyse, dirs, ensureDirs, rel, sha256, mediaPath } from "./media";
 import { isLine, type LineId } from "./lines";
+import { dropSound } from "./hush";
 import { numbers } from "./pick";
 import { isShot, type ContentAsset, type ShotType } from "./types";
 
@@ -25,8 +26,9 @@ export async function prepare(library: ContentAsset[], u: Upload): Promise<Inges
   let facts: Awaited<ReturnType<typeof analyse>>;
   try { facts = await analyse(abs, kind, id); } catch (e) { fs.rmSync(abs, { force: true }); return { ok: false, error: `Could not read this file: ${(e as Error).message}` }; }
   const f = facts as Partial<{ w: number; h: number; duration: number; hasAudio: boolean; sharpness: number; brightness: number; dhash: string; thumb: string }>;
+  let bytes = u.data.length; if (kind === "video" && f.hasAudio) await dropSound(abs).then((r) => { bytes = r.bytes; f.hasAudio = false; if (r.duration) f.duration = +r.duration.toFixed(2); }, () => undefined);   // a clip's own sound is not kept; if that fails now, it is tried again later and no video uses it
   const asset: ContentAsset = {
-    id, kind, file: rel(abs), thumb: f.thumb, original: path.basename(u.name).slice(0, 120), bytes: u.data.length, sha256: hash, dhash: f.dhash,
+    id, kind, file: rel(abs), thumb: f.thumb, original: path.basename(u.name).slice(0, 120), bytes, sha256: hash, dhash: f.dhash,
     w: f.w, h: f.h, duration: f.duration, hasAudio: f.hasAudio, line: kind === "music" ? "all" : u.line, shot: kind === "music" ? "other" : u.shot, note: (u.note ?? "").slice(0, 300), rights: !!u.rights,
     uploadedAt: new Date().toISOString(), source: u.source ?? "upload", quality: quality({ kind, w: f.w, h: f.h, duration: f.duration, sharpness: f.sharpness, brightness: f.brightness, hasAudio: f.hasAudio, rights: !!u.rights }), used: [],
   };

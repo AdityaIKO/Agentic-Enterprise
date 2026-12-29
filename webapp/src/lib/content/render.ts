@@ -88,7 +88,7 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
       const s = plan.slots[0], out = path.join(outDir, `${name}.jpg`), r = await renderImage(plan, s, byId(s.assetId), look); fs.writeFileSync(out, r.data);
       return { platform: plan.platform, file: rel(out), thumb: rel(out), kind: "image", plan, measured: { bytes: r.data.length, w: plan.w, h: plan.h, contrast: r.contrast, enlarged: r.enlarged } };
     }
-    const W = even(plan.w), H = even(plan.h), fps = 30, args: string[] = [], filters: string[] = [], useMusic = !!byId(plan.musicId), n = plan.slots.length, contrasts: number[] = [], big: number[] = [];
+    const W = even(plan.w), H = even(plan.h), fps = 30, args: string[] = [], filters: string[] = [], n = plan.slots.length, contrasts: number[] = [], big: number[] = [];
     // stills, colour tables and layouts first, all at once; ffmpeg then only cuts and stacks
     const shots = await Promise.all(plan.slots.map(async (s, i) => {
       const a = byId(s.assetId), l0 = layout(plan, s, look), area = { x: l0.photo.x, y: l0.photo.y, w: even(l0.photo.w), h: even(l0.photo.h) }, still = !a || a.kind === "image" || !!s.still, whole = plan.params.frame === "framed";
@@ -106,9 +106,9 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
     }));
     // the timeline in frames: where each shot starts, and for how many frames it runs on under the start of the next one (soft look; the box look cuts hard)
     const soft = plan.look === "soft", over = soft ? STYLE.meltFrames : 0, at = [0]; for (const s of plan.slots) at.push(at[at.length - 1] + Math.max(1, Math.round(s.dur * fps)));
-    let k = 0; const heard = shots.some((x) => x.a?.hasAudio && !x.still), aLabels: string[] = [], held = (png: string, frames: number) => { args.push("-i", png); return `[${k++}:v]format=rgba,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,trim=end_frame=${frames}`; };
+    let k = 0; const held = (png: string, frames: number) => { args.push("-i", png); return `[${k++}:v]format=rgba,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,trim=end_frame=${frames}`; };
     plan.slots.forEach((s, i) => {
-      const x = shots[i], d = s.dur.toFixed(3), frames = at[i + 1] - at[i] + (i < n - 1 ? over : 0), long = (frames / fps + 0.1).toFixed(3), { area } = x, pad = area.w === W && area.h === H ? "" : `,pad=${W}:${H}:${area.x}:${area.y}:color=${x.ground}`, end = `fps=${fps},settb=1/${fps},setpts=N,setsar=1,format=yuv420p[c${i}]`;
+      const x = shots[i], frames = at[i + 1] - at[i] + (i < n - 1 ? over : 0), long = (frames / fps + 0.1).toFixed(3), { area } = x, pad = area.w === W && area.h === H ? "" : `,pad=${W}:${H}:${area.x}:${area.y}:color=${x.ground}`, end = `fps=${fps},settb=1/${fps},setpts=N,setsar=1,format=yuv420p[c${i}]`;
       if (!x.a) { args.push("-f", "lavfi", "-t", long, "-i", `color=c=${x.ground}:s=${W}x${H}:r=${fps}`); filters.push(`[${k}:v]trim=end_frame=${frames},${end}`); }
       else if (x.still) {                                                                // a photo moves slowly: towards the viewer, in the soft look every other one away from the viewer
         const by = soft ? 0.07 : 0.03, z = soft && i % 2 ? `1+${by}*(1-on/${frames})` : `1+${by}*on/${frames}`;
@@ -117,10 +117,8 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
         args.push("-ss", s.start.toFixed(3), "-t", long, "-i", mediaPath(x.a.file));
         const fit = x.whole ? `scale=${area.w}:${area.h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${area.w}:${area.h}:(ow-iw)/2:(oh-ih)/2:color=${x.ground}` : `scale=${area.w}:${area.h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${area.w}:${area.h}:'min(iw-ow,iw*${x.crop.x.toFixed(4)})':'min(ih-oh,ih*${x.crop.y.toFixed(4)})'`;
         filters.push(`[${k}:v]${fit}${x.lut ? `,format=gbrp,lut3d=file='${x.lut.replace(/\\/g, "/").replace(/:/g, "\\:")}'` : ""},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${frames}${pad},${end}`);
-        if (!useMusic && x.a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,${SOUND},apad,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
       }
       k++; filters.push(`${held(x.back, frames)}[b${i}]`, `[c${i}][b${i}]overlay=0:0:shortest=1,format=yuv420p,settb=1/${fps},setpts=N,fps=${fps}[v${i}]`);
-      if (!useMusic && heard && !aLabels[i]) { filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${d},${SOUND}[a${i}]`); aLabels[i] = `[a${i}]`; }
     });
     const total = (at[n] / fps).toFixed(3), music = byId(plan.musicId);
     // the pictures: hard cuts, or each one melting into the next while the brand stands still
@@ -138,12 +136,11 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
     });
     filters.push(`${last}format=yuv420p[vout]`);
     if (music) { args.push("-i", mediaPath(music.file)); filters.push(`[${k}:a]atrim=0:${total},asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, +total - 1.2).toFixed(2)}:d=1.2,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000,${SOUND}[aout]`); k++; }
-    else if (!heard) filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${total},${SOUND}[aout]`);       // nothing to hear: an empty track (some apps refuse a video without one), and no loudness to measure
-    else filters.push(`${aLabels.join("")}concat=n=${n}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000,${SOUND}[aout]`);
+    else filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${total},${SOUND}[aout]`);       // no music: silent, with an empty track (some apps refuse a video without one). A clip's own sound is never used: voices, a radio or wind do not belong in a post
     const out = path.join(outDir, `${name}.mp4`);
     await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-aq-mode", "3", "-maxrate", W > H ? "12M" : "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", total, "-y", out]);
     const thumb = path.join(outDir, `${name}.jpg`); fs.writeFileSync(thumb, await frameAt(out, 0.5, 540));
-    return { platform: plan.platform, file: rel(out), thumb: rel(thumb), kind: "video", plan, measured: { ...(await measureVideo(out, plan)), contrast: contrasts.length ? Math.min(...contrasts) : undefined, enlarged: big.length ? +Math.max(...big).toFixed(2) : undefined } };
+    return { platform: plan.platform, file: rel(out), thumb: rel(thumb), kind: "video", sound: music ? "ok" : "none", plan, measured: { ...(await measureVideo(out, plan)), contrast: contrasts.length ? Math.min(...contrasts) : undefined, enlarged: big.length ? +Math.max(...big).toFixed(2) : undefined } };
   } catch (e) { return { platform: plan.platform, file: "", kind: plan.kind, plan, error: (e as Error).message.slice(0, 400) }; }
   finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
