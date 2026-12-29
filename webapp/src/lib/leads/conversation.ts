@@ -14,7 +14,7 @@ export interface Signal { t: string; id: string; pts: number; why: string }
 export type DealStage = "asking" | "quoted" | "negotiating" | "sample" | "ready" | "paused" | "lost" | "won";
 export interface Deal { stage: DealStage; why: string; t: string; until?: string }
 
-export const THREAD_MAX = 40, TEXT_MAX = 2000, SIGNAL_DAYS = 45, PAUSE_DAYS = 30;
+export const THREAD_MAX = 300, TEXT_MAX = 2000, SIGNAL_DAYS = 45, PAUSE_DAYS = 30;
 const W = (words: string[]) => new RegExp(`(?:^|[^\\p{L}])(?:${words.join("|")})(?=$|[^\\p{L}])`, "iu");   // whole words, any script
 const ANY = (words: string[]) => new RegExp(words.join("|"), "iu");                                         // scripts without spaces between word parts
 
@@ -105,11 +105,13 @@ export function addBuyerMessage(s: Store, b: BuyerProfile, text: string, o: { re
 }
 
 const QUOTE_WORDS = W(["usd", "us\\$", "per (?:ton|mt|tonne)", "/ ?mt", "/ ?ton", "fob", "cif", "cfr", "price", "harga", "prix", "fiyat", "preis"]);
+/** A message with a price or terms moves an "asking" conversation to "quoted". */
+export function ownerMoves(b: BuyerProfile, text: string, t: string) { const d = dealOf(b); if (d.stage === "asking" && QUOTE_WORDS.test(text) && /\d/.test(text)) b.deal = { stage: "quoted", why: "you sent a price or terms", t }; }
 /** A message the owner sent. A message with a price or terms moves an "asking" conversation to "quoted". */
 export function addOwnerMessage(s: Store, b: BuyerProfile, text: string, o: { channel?: string; t?: string } = {}) {
   const t = o.t ?? new Date().toISOString(); push(b, { t, from: "owner", text, channel: o.channel });
   b.timeline.push({ t, type: "sent", note: `you sent: ${text.replace(/\s+/g, " ").slice(0, 160)}${text.length > 160 ? "..." : ""}` }); if (b.timeline.length > 100) b.timeline.shift();
-  const d = dealOf(b); if (d.stage === "asking" && QUOTE_WORDS.test(text) && /\d/.test(text)) b.deal = { stage: "quoted", why: "you sent a price or terms", t };
+  ownerMoves(b, text, t);
   audit(s, "owner", "buyer.sent", `${b.code ?? b.id}: message logged (${text.length} characters)`);
   syncLeads(s);
 }

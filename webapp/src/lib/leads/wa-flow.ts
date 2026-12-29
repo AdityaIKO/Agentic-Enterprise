@@ -17,36 +17,42 @@ import type { AiConfig, Transport } from "../ai/gateway";
 import { openPhone, phoneHash, phoneBuyerId, normalisePhone } from "../contacts";
 import { extractInbound, sendText, windowLeftH, isoOf, notifyOwner, downloadMedia, type SendResult, type InboundText, type CallEvent } from "../whatsapp";
 import { recordSent } from "../feedback";
+import { buyerOfNumber, hold, joinHeld, mustWait, notBuyer } from "./chats";
+import type { YEvent } from "../ycloud";
 
 const KEEP = 500;
 const remember = (list: string[], id: string) => { list.push(id); if (list.length > KEEP) list.splice(0, list.length - KEEP); };
 const wa = (s: Store) => (s.wa ??= { seen: [], sent: [] });
 
 export interface Deps {
+  sort?: boolean; name?: string;                                                  // sort: new Indonesian numbers and chats we started wait for the owner's word; name: what they call themselves on WhatsApp
   send?: (to: string, body: string) => Promise<SendResult>;
   push?: (r: Exclude<LeadResult, { kind: "duplicate" | "error" }>, note?: string) => Promise<unknown> | void;
   alert?: (text: string) => Promise<unknown> | void;                               // a plain message to the owner (a call attempt)
   download?: typeof downloadMedia; transcribe?: typeof transcribe; describe?: typeof describeImage;
   ai?: { cfg?: AiConfig | null; transport?: Transport };                          // for translating the first reply into a new language
 }
-export interface WebhookOutcome { buyers: number; greeted: number; echoes: number; calls: number; skipped: number; errors: string[] }
+export interface WebhookOutcome { held: number; buyers: number; greeted: number; echoes: number; calls: number; skipped: number; errors: string[] }
 
 /** Handles one verified webhook payload. */
 export async function handleWebhook(payload: unknown, deps: Deps = {}): Promise<WebhookOutcome> {
-  const send = deps.send ?? sendText, out: WebhookOutcome = { buyers: 0, greeted: 0, echoes: 0, calls: 0, skipped: 0, errors: [] };
+  const send = deps.send ?? sendText, out: WebhookOutcome = { held: 0, buyers: 0, greeted: 0, echoes: 0, calls: 0, skipped: 0, errors: [] };
   const { texts, echoes, calls, ignored } = extractInbound(payload); out.skipped += ignored;
   for (const m of texts) {
     const fresh = transact((s) => { const w = wa(s); if (w.seen.includes(m.id)) return false; remember(w.seen, m.id); w.lastIn = new Date().toISOString(); return true; });
     if (!fresh) { out.skipped++; continue; }
-    try { await onBuyerMessage(m, send, deps, out); } catch (e) { out.errors.push((e as Error).message); transact((s) => { wa(s).lastError = `${new Date().toISOString().slice(0, 16)} ${(e as Error).message}`.slice(0, 200); audit(s, "WhatsApp", "wa.error", (e as Error).message.slice(0, 200)); }); }
+    const s = load(), known = !!buyerOfNumber(s, m.from); if (notBuyer(s, m.from)) { out.skipped++; continue; }                          // the owner said: a supplier, a friend
+    if (!known && deps.sort && mustWait(m.from)) { hold(m.from, [{ id: m.id, t: isoOf(m.timestamp) ?? new Date().toISOString(), from: "buyer", text: m.text }], deps.name); out.held++; continue; }   // most likely a supplier or family: the owner decides
+    try { await onBuyerMessage(m, send, deps, out); if (!known) joinHeld(m.from); if (deps.name) transact((x) => { const b = buyerOfNumber(x, m.from); if (b && !b.alias) b.alias = deps.name!.slice(0, 80); }); } catch (e) { out.errors.push((e as Error).message); transact((s) => { wa(s).lastError = `${new Date().toISOString().slice(0, 16)} ${(e as Error).message}`.slice(0, 200); audit(s, "WhatsApp", "wa.error", (e as Error).message.slice(0, 200)); }); }
   }
   for (const e of echoes) {
     const done = transact((s) => {
       const w = wa(s); if (w.sent.includes(e.id) || w.seen.includes(e.id)) return "skip"; remember(w.seen, e.id);
-      const ph = normalisePhone(e.to), b = ph.ok ? s.buyers?.[phoneBuyerId(phoneHash(ph.digits))] : undefined; if (!b) return "unknown";
+      const ph = normalisePhone(e.to), b = ph.ok ? s.buyers?.[phoneBuyerId(phoneHash(ph.digits))] : undefined; if (!b) return deps.sort && ph.ok && !notBuyer(s, ph.digits) ? "hold" : "unknown";
       addOwnerMessage(s, b, e.text, { channel: "whatsapp (sent from your phone)", t: isoOf(e.timestamp) }); recordSent(s, b.id, e.text); return "logged";
     });
-    if (done === "logged") out.echoes++; else out.skipped++;
+    if (done === "hold") { hold(e.to, [{ id: e.id, t: isoOf(e.timestamp) ?? new Date().toISOString(), from: "owner", text: e.text }]); out.held++; }   // the owner wrote first: kept until they answer
+    else if (done === "logged") out.echoes++; else out.skipped++;
   }
   for (const c of calls) {
     const fresh = transact((s) => { const w = wa(s), k = `call:${c.id}`; if (w.seen.includes(k)) return false; remember(w.seen, k); return true; });
@@ -54,6 +60,13 @@ export async function handleWebhook(payload: unknown, deps: Deps = {}): Promise<
     out.calls++; await onCall(c, send, deps);
   }
   return out;
+}
+
+/** One event of the YCloud connection: a new message, one the owner sent from the phone, or an old one from before the connection. */
+export async function takeEvent(e: YEvent, deps: Deps = {}): Promise<WebhookOutcome | null> {
+  const s = load(); if (e.own && s.wa?.own !== e.own) transact((x) => { wa(x).own = e.own; });
+  if (e.earlier) { const x = e.earlier; if (!notBuyer(s, x.digits)) { const b = buyerOfNumber(s, x.digits); if (!(b && b.thread?.some((m) => m.ref === x.msg.id))) hold(x.digits, [x.msg], x.name); } if (!s.wa?.historyAt || Date.now() - Date.parse(s.wa.historyAt) > 60000) transact((y) => { wa(y).historyAt = new Date().toISOString(); }); return null; }
+  return e.payload ? handleWebhook(e.payload, { ...deps, sort: true, name: e.name }) : null;
 }
 
 /** Voice notes are transcribed and pictures described, so the buyer's content is read like a typed message. Failures keep the plain note. */

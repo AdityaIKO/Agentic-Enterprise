@@ -57,9 +57,9 @@ export function healthChecks(s: Store, rt: Runtime): Finding[] {
     if (failed.length) out.push(f("7.1", "meta-post", "warn", `${failed.length} post(s) to Facebook or Instagram failed in the last 24 h`, failed.slice(-2).map((a) => a.detail).join(" | "), "The package went to you to post by hand. If Meta mentions permissions, generate the KCMAS token again with the Page and Instagram permissions ticked."));
   }
   if (rt.env.WHATSAPP_APP_SECRET || rt.env.WHATSAPP_TOKEN) {          // WhatsApp: the automatic first reply and sending
-    const tok = !!rt.env.WHATSAPP_TOKEN, pid = !!rt.env.WHATSAPP_PHONE_NUMBER_ID;
+    const tok = !!rt.env.WHATSAPP_TOKEN, pid = !!rt.env.WHATSAPP_PHONE_NUMBER_ID, yc = !!rt.env.YCLOUD_API_KEY;
     if (tok !== pid) out.push(f("7.1", "wa-config", "warn", "WhatsApp sending half set up", `${tok ? "WHATSAPP_PHONE_NUMBER_ID" : "WHATSAPP_TOKEN"} is missing, so nothing can be sent.`, "Add the missing value to webapp/.env and restart."));
-    if (s.settings.waGreet?.on && !(tok && pid)) out.push(f("7.1", "wa-greet-off", "info", "Automatic first reply is on but cannot send", "Sending is not set up, so new buyers get no automatic reply.", "Set WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID, or turn the reply off on Settings."));
+    if (s.settings.waGreet?.on && !(tok && pid) && !yc) out.push(f("7.1", "wa-greet-off", "info", "Automatic first reply is on but cannot send", "Sending is not set up, so new buyers get no automatic reply.", "Connect WhatsApp (npm run whatsapp:setup), or turn the reply off on Settings."));
     for (const b of Object.values(s.buyers ?? {}).filter((x) => x.greetError && !x.greetedAt && rt.now - Date.parse(x.lastSeen) < DAY && !(x.thread ?? []).some((m) => m.from === "owner")))
       out.push(f("7.1", `wa-greet-${b.id}`, "warn", `${b.code} got no first reply`, `The automatic reply failed: ${b.greetError}`, "Reply from your phone within 24 hours of the buyer's message (it also opens the free window for ad leads)."));
     if (s.wa?.lastError && rt.now - Date.parse(s.wa.lastError.slice(0, 16) + ":00Z") < DAY) out.push(f("7.1", "wa-error", "warn", "A WhatsApp message could not be processed", s.wa.lastError, "Check the audit log; the buyer may need to be logged by hand with /lead."));

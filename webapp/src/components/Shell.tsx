@@ -40,7 +40,7 @@ export function Shell({ children, badges, who }: { children: ReactNode; badges: 
   useEffect(() => { setOpen(false); }, [path]);
   useEffect(() => { if (open) side.current?.querySelector<HTMLElement>("a")?.focus(); }, [open]);
   const theme = () => { const d = document.documentElement, dark = d.dataset.theme ? d.dataset.theme === "dark" : matchMedia("(prefers-color-scheme:dark)").matches, next = dark ? "light" : "dark"; d.dataset.theme = next; try { localStorage.setItem("kcmas.theme", next); } catch { /* private window */ } };
-  const count = (b?: keyof Badges) => { const n = b ? badges[b] : 0; return n ? <span className={`count${b === "decide" || b === "waiting" ? "" : " calm"}`}>{n > 99 ? "99+" : n}</span> : null; };
+  const count = (b?: keyof Badges) => { const n = b ? badges[b] : 0; return n ? <span className={`count${b === "decide" || b === "waiting" || b === "chats" ? "" : " calm"}`}>{n > 99 ? "99+" : n}</span> : null; };
   return (
     <div className="shell">
       <a className="hide" href="#main">Skip the menu</a>

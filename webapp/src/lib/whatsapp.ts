@@ -3,15 +3,19 @@
  *   - buyer messages: text, button replies, captions, and a note for voice notes and files (not transcribed);
  *   - "echoes" of what the owner sent from the WhatsApp Business app, so the conversation stays complete without pasting.
  *   Every request is checked against Meta's HMAC signature, so nobody else can post fake "buyer messages".
- *  Sending (only when WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are set), two cases and no others:
+ *  Meta connects a number that lives in the WhatsApp Business app only through a partner. With YCloud (ycloud.ts) the same messages come in and go out
+ *  another way; everything after the first step is this file and leads/wa-flow.ts.
+ *  Sending (only when YCloud is set up, or WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are set), three cases and no others:
  *   - the automatic first reply to a new buyer, from wording the owner approved once (leads/greet.ts);
- *   - a reply the owner approved in the Leads bot with "Send on WhatsApp".
+ *   - a reply the owner approved in the Leads bot with "Send on WhatsApp";
+ *   - a reply the owner sends from the WhatsApp page.
  *   Free-form text only, and only inside the 24-hour window after the buyer's last message (Meta's rule; outside it the API refuses
  *   free-form text). Templates are not used, so nothing here starts a paid conversation.
  *  Cost (Meta, from 1 October 2026): received messages are free; replies to a buyer who came from a Click-to-WhatsApp ad are free while the
  *  free entry window is open; other replies sent through the API come out of 1,000 free per month, then a small fee per message.
  *  Messages the owner sends from the phone app are free and not counted. The token is never logged or shown. */
 import crypto from "node:crypto";
+import { ycloudKey, ycloudReady, ycloudText } from "./ycloud";
 
 export function verifySignature(rawBody: string, header: string | null, appSecret: string): boolean {
   if (!header || !appSecret || !header.startsWith("sha256=")) return false;
@@ -71,7 +75,7 @@ export function extractInbound(payload: any): { texts: InboundText[]; echoes: Ec
 
 export const WINDOW_H = 24;
 export const GRAPH_VERSION = () => (process.env.WHATSAPP_GRAPH_VERSION ?? "").trim() || "v23.0";
-export const canSend = () => !!(process.env.WHATSAPP_TOKEN ?? "").trim() && !!(process.env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
+export const canSend = () => ycloudReady() || !!(process.env.WHATSAPP_TOKEN ?? "").trim() && !!(process.env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
 /** Hours left in the 24-hour window after the buyer's last message, or 0 when it is closed. */
 export function windowLeftH(lastBuyerAt: string | undefined, now = Date.now()): number {
   if (!lastBuyerAt) return 0; const left = WINDOW_H - (now - Date.parse(lastBuyerAt)) / 3600000; return left > 0 ? Math.round(left * 10) / 10 : 0;
@@ -82,9 +86,10 @@ export type Fetch = (url: string, init: RequestInit) => Promise<{ ok: boolean; s
 /** Sends one free-form text message. The caller checks the window first; Meta refuses free-form text outside it anyway. */
 export async function sendText(toDigits: string, body: string, f: Fetch = fetch as unknown as Fetch): Promise<SendResult> {
   const token = (process.env.WHATSAPP_TOKEN ?? "").trim(), pid = (process.env.WHATSAPP_PHONE_NUMBER_ID ?? "").trim();
-  if (!token || !pid) return { ok: false, error: "Sending is off: WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are not set." };
+  if (!ycloudReady() && (!token || !pid)) return { ok: false, error: "Sending is off: WhatsApp is not connected (npm run whatsapp:setup)." };
   if (!/^\d{7,15}$/.test(toDigits)) return { ok: false, error: "No valid number for this buyer." };
   const text = body.trim().slice(0, 4096); if (!text) return { ok: false, error: "Empty message." };
+  if (ycloudReady()) return ycloudText(toDigits, text, f);
   try {
     const r = await f(`https://graph.facebook.com/${GRAPH_VERSION()}/${encodeURIComponent(pid)}/messages`, {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -100,6 +105,9 @@ export async function sendText(toDigits: string, body: string, f: Fetch = fetch 
 /** Downloads a file a buyer sent (voice note, picture). Two steps, both with the token: the media id gives a short-lived URL, the URL gives the bytes. */
 export type MediaFetch = (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number; json: () => Promise<any>; arrayBuffer?: () => Promise<ArrayBuffer> }>;
 export async function downloadMedia(id: string, f: MediaFetch = fetch as unknown as MediaFetch, maxBytes = 16 * 1024 * 1024): Promise<{ ok: true; data: Buffer; mime: string } | { ok: false; error: string }> {
+  if (/^https:\/\/([\w-]+\.)*ycloud\.com\//.test(id)) {                                                    // YCloud gives the link itself; its key only goes to YCloud
+    try { const b = await f(id, { headers: { "x-api-key": ycloudKey() }, signal: AbortSignal.timeout(30000) }); if (!b.ok || !b.arrayBuffer) return { ok: false, error: `download failed (HTTP ${b.status})` }; const data = Buffer.from(await b.arrayBuffer()); return data.length > maxBytes ? { ok: false, error: "file too large to read automatically" } : { ok: true, data, mime: "" }; } catch (e) { return { ok: false, error: `download failed: ${(e as Error).message}`.split(ycloudKey() || "\n").join("[key]").slice(0, 200) }; }
+  }
   const token = (process.env.WHATSAPP_TOKEN ?? "").trim(); if (!token) return { ok: false, error: "WHATSAPP_TOKEN is not set, so the file cannot be fetched." };
   const hide = (t: string) => t.split(token).join("[token]").slice(0, 200);
   try {

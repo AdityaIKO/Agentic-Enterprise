@@ -1,9 +1,9 @@
 /** The menu, in the order of a working day. Shared by the side menu, the phone bar and the quick search. */
-export interface NavItem { href: string; name: string; icon: string; words: string; badge?: "decide" | "leads" | "waiting" | "due" | "content" }
+export interface NavItem { href: string; name: string; icon: string; words: string; badge?: "decide" | "leads" | "chats" | "waiting" | "due" | "content" }
 export const NAV: { group: string; items: NavItem[] }[] = [
   { group: "", items: [{ href: "/", name: "Today", icon: "today", words: "home inbox approve decisions briefing", badge: "decide" }] },
   { group: "Sell", items: [
-    { href: "/inquiries", name: "Inquiries", icon: "chat", words: "rfq quote price buyer message", badge: "waiting" }, { href: "/customers", name: "Customers", icon: "people", words: "buyers whatsapp conversation profile" },
+    { href: "/inquiries", name: "Inquiries", icon: "chat", words: "rfq quote price buyer message", badge: "waiting" }, { href: "/chats", name: "WhatsApp", icon: "talk", words: "chat conversation reply message inbox buyer", badge: "chats" }, { href: "/customers", name: "Customers", icon: "people", words: "buyers whatsapp conversation profile" },
     { href: "/followups", name: "Follow-ups", icon: "clock", words: "nudge quiet remind" }, { href: "/orders", name: "Orders", icon: "box", words: "purchase documents bl vessel shipment tracking" },
     { href: "/leads", name: "Lead finder", icon: "radar", words: "prospect outreach importers search companies" }, { href: "/registry", name: "Lead registry", icon: "list", words: "pipeline stages board crm" }] },
   { group: "Promote", items: [{ href: "/content", name: "Content studio", icon: "image", words: "post instagram tiktok video reel picture caption", badge: "content" }, { href: "/marketing", name: "Marketing", icon: "megaphone", words: "ads budget campaigns meta google" }] },
