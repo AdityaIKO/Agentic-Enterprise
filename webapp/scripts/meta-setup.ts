@@ -33,8 +33,9 @@ async function main() {
   for (const h of c.helpful) note.push(`Without ${h}, ${HELPFUL[h]}.`);
   if (c.endsAt) note.push(`This token ends on ${c.endsAt.toISOString().slice(0, 10)}. Generate a new one before that day and run this again.`); else if (c.missing) console.log("ok     the token has no end date");
 
-  console.log(); const base = (read(t, "PUBLIC_BASE_URL") || (await ask(`Address of KCMAS (Enter for ${HOME}): `)) || HOME).replace(/\/+$/, "");
-  if (!/^https:\/\/[^/\s]+$/.test(base)) throw new Stop(`"${base}" is not an address like ${HOME}.`);
+  console.log(); const good = /^https:\/\/[^/\s]+$/, saved = read(t, "PUBLIC_BASE_URL").replace(/\/+$/, "");
+  const base = good.test(saved) ? saved : ((await ask(`Address of KCMAS (Enter for ${HOME}): `)) || HOME).replace(/\/+$/, "");
+  if (!good.test(base)) throw new Stop(`"${base}" is not an address like ${HOME}.`);
   const up = await fetch(`${base}/api/share`, { signal: AbortSignal.timeout(15_000), redirect: "manual" }).then(async (r) => r.status === 404 && (await r.text()) === "Not found", () => false);
   if (up) console.log(`ok     Instagram and Facebook can fetch files from ${base}`); else note.push(`${base} did not answer as KCMAS just now. Meta fetches each file from there, so KCMAS and the tunnel must run when a post is due. Start them and run this again to be sure.`);
 
