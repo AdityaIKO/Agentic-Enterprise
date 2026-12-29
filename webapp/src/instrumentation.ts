@@ -4,6 +4,7 @@ export async function register() {
     process.env.TZ = process.env.APP_TZ || "Asia/Jakarta";   // routine times and "today" follow Jakarta time unless APP_TZ says otherwise            // keep this exact form: it lets the bundler leave the Node-only code out of the edge build
     // The content bot's token may be set under its clearer name; the older name still works.
     if (!process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CONTENT_BOT_TOKEN) process.env.TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_CONTENT_BOT_TOKEN;
+    (await import("./lib/reach")).patient();
     const { startScheduler } = await import("./lib/scheduler");
     if (process.env.ROUTINES !== "off") startScheduler();
     if (process.env.TELEGRAM_BOT_TOKEN) { const { startTelegram } = await import("./lib/content/telegram"); startTelegram(); }

@@ -9,6 +9,7 @@ import path from "node:path";
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), "kcmas-meta-")), TOKEN = "EAA" + "x".repeat(120), SECRET = "0123456789abcdef".repeat(2);
 const fake = path.join(DIR, "pretend.mjs"); fs.writeFileSync(fake, `const J = (o, status = 200) => new Response(typeof o === "string" ? o : JSON.stringify(o), { status });
 globalThis.fetch = async (u) => { const { pathname: p, host } = new URL(String(u));
+  if (process.env.CLOSED) { if (host === "github.com") return J("", 301); throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ETIMEDOUT" } }); }
   if (host === "ops.example.com") return J("Not found", 404);
   if (p.endsWith("/me/accounts")) return J({ data: [{ id: "77", name: "Test Page", tasks: process.env.NO_POST ? ["ANALYZE"] : ["CREATE_CONTENT"], instagram_business_account: { id: "88", username: "testpage" } }] });
   if (p.endsWith("/debug_token")) return J({ data: { scopes: ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "instagram_basic", "instagram_content_publish", "instagram_manage_insights", "ads_read"], expires_at: 0 } });
@@ -30,4 +31,7 @@ test("meta:setup: with n, or without an answer, it is connected but nothing is s
   const r = run("poor", `${TOKEN}\n${SECRET}\nhttps://ops.example.com\n\n`, { NO_POST: "1" }); assert.equal(r.code, 1); assert.match(r.out, /FIX .*not post on it/); assert.ok(!/by itself\?/.test(r.out)); assert.equal(r.cfg, undefined);
   const w = run("wrong", `${TOKEN}\n${SECRET}\nhttps://ops.example.com\n\n`, {}, "PUBLIC_BASE_URL=http://localhost:3000\n"); assert.equal(w.code, 0, w.out); assert.ok(w.env.includes("PUBLIC_BASE_URL=https://ops.example.com"), "a saved address Meta cannot reach is asked for again");
   const k = run("saved", `${TOKEN}\n${SECRET}\n\n`, {}, "PUBLIC_BASE_URL=https://ops.example.com/\n"); assert.equal(k.code, 0, k.out); assert.ok(!/Address of KCMAS/.test(k.out)); assert.ok(k.cfg.autoPost.length > 3);
+});
+test("meta:setup: on a network that blocks Facebook it says so, and changes nothing", () => {
+  const r = run("closed", `${TOKEN}\n${SECRET}\n`, { CLOSED: "1" }); assert.equal(r.code, 1); assert.match(r.out, /FIX .*internet works, but this network does not let your Mac reach Facebook \(ETIMEDOUT\).*hotspot/); assert.match(r.out, /Nothing was changed/); assert.ok(r.env.endsWith("META_TOKEN=\n"));
 });

@@ -6,6 +6,7 @@
 //   npm run update                fetch the newest version, build it and switch over; the old one keeps running until the new one is ready
 // It uses macOS's own way (a launch agent in ~/Library/LaunchAgents). No password or key is written into that file; KCMAS reads webapp/.env as before.
 import { spawnSync } from "node:child_process";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,6 +41,9 @@ async function loadAgent(label, o) {
   fs.writeFileSync(plistOf(label), plist({ label, env, log: LOG, cwd: APP, ...o }), { mode: 0o644 });
   for (let i = 0; i < 3; i++) { const r = run(LAUNCHCTL, ["bootstrap", ME, plistOf(label)]); if (r.ok || loaded(label)) return; await sleep(1500); if (i === 2) throw new Stop(`macOS did not accept the automatic start: ${r.out.slice(0, 200)}`); }
 }
+net.setDefaultAutoSelectFamilyAttemptTimeout?.(5000);   // a slow network is not a dead one
+/** Can this network reach a port? Used only when the web address does not work, to tell the Wi-Fi from the tunnel program. */
+export const port = (host, p, ms = 6000) => new Promise((ok) => { const s = net.connect({ host, port: p, timeout: ms }), end = (v) => { s.destroy(); ok(v); }; s.once("connect", () => end(true)); s.once("error", () => end(false)); s.once("timeout", () => end(false)); });
 const health = async (base = LOCAL, ms = 5000) => { try { const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(ms), cache: "no-store" }); const j = await r.json(); return typeof j.pendingProposals === "number" ? j : null; } catch { return null; } };
 async function answers(seconds) { for (let i = 0; i < seconds * 2; i++) { if (await health()) return true; await sleep(500); } return false; }
 const logTail = () => { try { return fs.readFileSync(LOG, "utf8").trim().split("\n").slice(-8).map((l) => `       ${l.slice(0, 160)}`).join("\n"); } catch { return ""; } };
@@ -59,9 +63,17 @@ async function switchTo(next) {
   if (await answers(60)) return; const why = logTail(); if (old) { writeLive(old); run(LAUNCHCTL, ["kickstart", "-k", `${ME}/${LABEL}`]); await answers(60); }
   throw new Stop(`The new version did not start${old ? ", so the old one runs again" : ""}. The last lines of the log:\n${why}`);
 }
+/** The web address does not work: is it the tunnel program, the Wi-Fi, or the internet? */
+async function noTunnel(url) {
+  const runs = run("pgrep", ["-x", "cloudflared"]).ok, [edge, web, meta] = await Promise.all([port("region1.v2.argotunnel.com", 7844), port("github.com", 443), port("graph.facebook.com", 443)]);
+  if (!web) return say("FIX", "this Mac has no internet connection now. Check the Wi-Fi.");
+  if (!edge) say("FIX", `${url} does not work, most likely because this network blocks the Cloudflare tunnel (port 7844). Connect the Mac to your phone's hotspot or another Wi-Fi. On this Mac itself KCMAS works at ${LOCAL}.`);
+  else say("FIX", runs ? `${url} does not reach KCMAS yet. The Cloudflare tunnel is running and the network is fine. Wait a minute; if it stays like this: sudo launchctl kickstart -k system/com.cloudflare.cloudflared` : `${url} does not work because the Cloudflare tunnel is not running on this Mac. Start it: sudo launchctl kickstart -k system/com.cloudflare.cloudflared`);
+  if (!meta) say("FIX", "this network does not let the Mac reach Facebook either, so KCMAS cannot post there from this Wi-Fi.");
+}
 /** Is the web address connected to this computer, and will it still be after a restart? */
 async function tunnel() {
-  const url = site(); for (let i = 0; i < 4; i++) { if (await health(url, 8000)) { say("ok", `${url} works`); break; } if (i === 3) { say("FIX", `${url} does not reach KCMAS yet. The Cloudflare tunnel is ${run("pgrep", ["-x", "cloudflared"]).ok ? "running, so wait a minute and open the page" : "not running on this Mac"}.`); } else await sleep(2500); }
+  const url = site(); for (let i = 0; i < 4; i++) { if (await health(url, 8000)) { say("ok", `${url} works`); break; } if (i === 3) await noTunnel(url); else await sleep(2500); }
   const service = ["/Library/LaunchDaemons/com.cloudflare.cloudflared.plist", path.join(AGENTS, "com.cloudflare.cloudflared.plist")].some((f) => fs.existsSync(f));
   if (service) say("ok", "the Cloudflare tunnel starts by itself too"); else if (run("pgrep", ["-x", "cloudflared"]).ok) say("note", "the Cloudflare tunnel runs now, but I found no automatic start for it. After the next restart of the Mac, check that the web address still works.");
 }

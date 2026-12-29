@@ -7,6 +7,7 @@ import path from "node:path";
 import { checkMeta, plain, HELPFUL } from "../src/lib/meta/setup";
 import { adAccounts, adsProblem } from "../src/lib/ads/meta";
 import { ask, secret, Stop } from "./ask";
+import { netCode, whyClosed } from "../src/lib/reach";
 import { offerAuto } from "./auto";
 
 const FILE = process.env.ENV_FILE || path.join(process.cwd(), ".env"), EXAMPLE = path.join(process.cwd(), ".env.example"), HOME = "https://ops.krakacoal.com";
@@ -20,7 +21,7 @@ async function main() {
   if (/\s/.test(token) || token.length < 50) throw new Stop("That does not look like a token. It is one long word of about 200 characters, without spaces.");
   const app = (await secret(`App secret${oldSecret ? keep : ""}: `)) || oldSecret; if (!/^[0-9a-f]{32}$/i.test(app)) throw new Stop("That does not look like an app secret. It has 32 letters and numbers.");
   console.log("\nAsking Meta ...");
-  const version = read(t, "META_GRAPH_VERSION") || "v25.0", c = await checkMeta({ token, secret: app, version }).catch((e) => { throw new Stop(plain(e)); });
+  const version = read(t, "META_GRAPH_VERSION") || "v25.0", c = await checkMeta({ token, secret: app, version }).catch(async (e) => { const code = netCode(e); throw new Stop(code ? await whyClosed("Facebook", code) : plain(e)); });
   if (!c.pages.length) throw new Stop("The token works, but it cannot see a Facebook Page. In Business settings, System users: open the KCMAS user, press Assign assets, choose your Page and turn on content. Then generate the token again, with pages_show_list ticked.");
   let page = c.pages[0];
   if (c.pages.length > 1) { console.log("\nYour Pages:"); c.pages.forEach((p, i) => console.log(`  ${i + 1}. ${p.name}${p.instagram?.username ? ` (Instagram @${p.instagram.username})` : ""}`)); const n = +(await ask("Which one is for KrakaCoal? Type its number: ")); if (!c.pages[n - 1]) throw new Stop("That number is not in the list."); page = c.pages[n - 1]; }
