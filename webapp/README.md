@@ -211,6 +211,7 @@ npm run autostart -- off       # turn it off
 * **Updates are safe.** The new version is built in a second folder while the old one runs. When the build fails nothing changes; when the new version does not start, the old one comes back by itself.
 * On the charger the Mac stays awake while KCMAS runs, so posts go out on time (`KCMAS_AWAKE=off` turns that off). On battery, and with the lid closed, it sleeps as usual and catches up when it wakes.
 * The web address needs the Cloudflare tunnel, which has its own automatic start; the command checks both.
+* When the web address does not work, `status` says why: no internet, a network that blocks the tunnel (port 7844) or Facebook, or a tunnel program that is not running. On slow networks every address gets five seconds (`lib/reach.ts`); Node alone gives up after a quarter of a second.
 * The folder may not be in Desktop, Documents or Downloads: macOS does not let programs that start by themselves read those. The log is `~/Library/Logs/KCMAS.log`.
 * While it is on, `npm run dev` stops with a hint, because two copies would answer the same bots and write the same data.
 
