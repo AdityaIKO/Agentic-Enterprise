@@ -1,11 +1,13 @@
 /** npm run meta:setup: connects KCMAS to your Facebook Page and Instagram. You paste the token and the app secret (they stay hidden); it finds the Page,
  *  the Instagram account and the ad account, checks the permissions and fills in the META lines and PUBLIC_BASE_URL in webapp/.env. Other lines are left alone.
  *  It only reads at Meta: nothing is posted. Run it again when the token has ended. */
+import "./env";
 import fs from "node:fs";
 import path from "node:path";
 import { checkMeta, plain, HELPFUL } from "../src/lib/meta/setup";
 import { adAccounts, adsProblem } from "../src/lib/ads/meta";
 import { ask, secret, Stop } from "./ask";
+import { offerAuto } from "./auto";
 
 const FILE = process.env.ENV_FILE || path.join(process.cwd(), ".env"), EXAMPLE = path.join(process.cwd(), ".env.example"), HOME = "https://ops.krakacoal.com";
 const read = (t: string, k: string) => t.match(new RegExp(`^${k}=(.*)$`, "m"))?.[1].trim().replace(/^(["'])(.*)\1$/, "$2") ?? "";
@@ -39,7 +41,7 @@ async function main() {
   for (const [k, v] of [["META_TOKEN", token], ["META_APP_SECRET", app], ["META_PAGE_ID", page.id], ["PUBLIC_BASE_URL", base]] as const) t = put(t, k, v);
   const tmp = `${FILE}.new`; fs.writeFileSync(tmp, t, { mode: 0o600 }); fs.renameSync(tmp, FILE);
   for (const n of note) console.log(`note   ${n}`); for (const f of fix) console.log(`FIX    ${f}`);
-  console.log(fix.length ? "\nSaved in webapp/.env, but posting will not work fully yet. Fix the points above and run this again." : "\nSaved in webapp/.env. Start KCMAS again (npm run autostart -- restart, or in its Terminal window), then open Content, Schedule, and tick \"posts by itself\" next to each place you want.");
-  if (fix.length) process.exitCode = 1;
+  console.log(fix.length ? "\nSaved in webapp/.env, but posting will not work fully yet. Fix the points above and run this again." : "\nSaved in webapp/.env.");
+  if (fix.length) process.exitCode = 1; else await offerAuto("meta", "Facebook and Instagram", true);
 }
 main().catch((e) => { console.error(`FIX    ${e instanceof Stop ? e.message : plain(e)}\n       Nothing was changed.`); process.exitCode = 1; }).finally(() => process.stdin.isTTY || process.stdin.destroy());
