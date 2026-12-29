@@ -2,15 +2,16 @@
  *  password come from webapp/.env (npm run mail:setup); they are never logged or shown. Only plain text goes out: no pictures, no links that count opens. */
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
+import { tlsFor, withLinks } from "./chain";
 
-export interface Box { user: string; password: string; name: string; place: string; postal: boolean /* the owner gave a full postal address */; smtp: { host: string; port: number }; imap: { host: string; port: number } }
+export interface Box { user: string; password: string; name: string; place: string /* last line of a letter; empty = the letter ends with the company and its website */; postal: boolean /* the owner gave a full postal address */; smtp: { host: string; port: number }; imap: { host: string; port: number } }
 /** The password is kept as b64:…, because .env cuts or changes signs such as # and $. A plain one works too. */
 export const packSecret = (v: string) => `b64:${Buffer.from(v, "utf8").toString("base64")}`;
 const openSecret = (v: string) => (v.startsWith("b64:") ? Buffer.from(v.slice(4), "base64").toString("utf8") : v);
 const server = (v: string | undefined, port: number) => { const m = v?.trim().match(/^([a-z0-9.-]+)(?::(\d{2,5}))?$/i); return m ? { host: m[1], port: m[2] ? +m[2] : port } : undefined; };
 export function boxConfig(env: Record<string, string | undefined> = process.env): Box | null {
   const smtp = server(env.MAIL_SMTP, 465), imap = server(env.MAIL_IMAP, 993), user = env.MAIL_USER?.trim().toLowerCase(); if (!smtp || !imap || !user || !env.MAIL_PASSWORD || !isAddress(user)) return null;
-  return { user, password: openSecret(env.MAIL_PASSWORD), name: env.MAIL_NAME?.trim() || "Iko, KrakaCoal", place: env.MAIL_PLACE?.trim() || "Central Java, Indonesia", postal: !!env.MAIL_PLACE?.trim(), smtp, imap };
+  return { user, password: openSecret(env.MAIL_PASSWORD), name: env.MAIL_NAME?.trim() || "KrakaCoal", place: env.MAIL_PLACE?.trim() ?? "", postal: !!env.MAIL_PLACE?.trim(), smtp, imap };
 }
 export const isAddress = (a: string) => /^[a-z0-9._%+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(a) && a.length < 200 && !a.includes("..");
 export const domainOfMail = (a: string) => a.split("@")[1]?.toLowerCase() ?? "";
@@ -23,7 +24,9 @@ export interface OutLetter { to: string; subject: string; text: string; ref?: st
 const clean = (t: string) => t.replace(/[\r\n]+/g, " ").trim();
 export const newId = (from: string) => `<${crypto.randomUUID()}@${domainOfMail(from)}>`;
 
-const transport = async (b: Box) => (await import("nodemailer")).createTransport({ host: b.smtp.host, port: b.smtp.port, secure: ![587, 25, 2525].includes(b.smtp.port), requireTLS: true /* never without encryption */, auth: { user: b.user, pass: b.password }, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 60_000 });
+const transport = async (b: Box) => (await import("nodemailer")).createTransport({ host: b.smtp.host, port: b.smtp.port, secure: ![587, 25, 2525].includes(b.smtp.port), requireTLS: true /* never without encryption */, auth: { user: b.user, pass: b.password }, tls: tlsFor(b.smtp), connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 60_000 });
+/** A connection that is checked and signed in. Nothing of a letter is sent here. */
+const signedIn = (b: Box) => withLinks(b.smtp, async () => { const t = await transport(b); try { await t.verify(); return t; } catch (e) { t.close(); throw e; } });
 /** The finished mail as bytes, so what is kept in "Sent" is exactly what went out. */
 export async function build(b: Box, l: OutLetter, id: string, at = new Date()): Promise<Buffer> {
   const t = (await import("nodemailer")).createTransport({ streamTransport: true, buffer: true, newline: "windows" });
@@ -31,13 +34,13 @@ export async function build(b: Box, l: OutLetter, id: string, at = new Date()): 
   return (i as unknown as { message: Buffer }).message;
 }
 /** Does the login work, without sending anything? */
-export async function checkSmtp(b: Box): Promise<void> { const t = await transport(b); try { await t.verify(); } finally { t.close(); } }
+export async function checkSmtp(b: Box): Promise<void> { (await signedIn(b)).close(); }
 
 /** Sends one letter, once. The error says whether it can have gone out: only a clear no of the server, or a line that never came up, counts as not sent. */
 export async function sendLetter(b: Box, l: OutLetter, id: string): Promise<void> {
-  if (!isAddress(l.to)) throw new MailError(`${l.to} is not an e-mail address`, "refused"); const raw = await build(b, l, id), t = await transport(b);
+  if (!isAddress(l.to)) throw new MailError(`${l.to} is not an e-mail address`, "refused"); const raw = await build(b, l, id);
+  const t = await signedIn(b).catch((e) => { const x = e as { code?: string; message: string }; throw new MailError(x.code === "EAUTH" ? "The mailbox does not accept the password. Run npm run mail:setup again." : `The mail server cannot be reached (${x.message.slice(0, 120)})`, "later"); });
   try {
-    try { await t.verify(); } catch (e) { const x = e as { code?: string; message: string }; throw new MailError(x.code === "EAUTH" ? "The mailbox does not accept the password. Run npm run mail:setup again." : `The mail server cannot be reached (${x.message.slice(0, 120)})`, "later"); }
     const i = await t.sendMail({ envelope: { from: b.user, to: [l.to] }, raw }); if (i.rejected?.length) throw new MailError(`The mail server refused ${l.to}`, "refused");
   } catch (e) {
     if (e instanceof MailError) throw e; const x = e as { responseCode?: number; code?: string; message: string }, m = clean(x.message).slice(0, 200);
@@ -60,8 +63,8 @@ export async function takesMail(address: string, look: Pick<typeof dns, "resolve
 export interface InMail { id: string; from: string; subject: string; at: string; refs: string[]; auto: boolean; bounce: boolean; text: () => Promise<string> }
 type Flow = import("imapflow").ImapFlow;
 async function withImap<T>(b: Box, fn: (c: Flow) => Promise<T>): Promise<T> {
-  const { ImapFlow } = await import("imapflow"), c = new ImapFlow({ host: b.imap.host, port: b.imap.port, secure: b.imap.port !== 143, doSTARTTLS: b.imap.port === 143 ? true : undefined /* never without encryption */, auth: { user: b.user, pass: b.password }, logger: false, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 90_000 }); c.on("error", () => { /* the call that runs reports it */ });
-  await c.connect(); try { return await fn(c); } finally { await c.logout().catch(() => c.close()); }
+  const { ImapFlow } = await import("imapflow"), c = await withLinks(b.imap, async () => { const x = new ImapFlow({ host: b.imap.host, port: b.imap.port, secure: b.imap.port !== 143, doSTARTTLS: b.imap.port === 143 ? true : undefined /* never without encryption */, auth: { user: b.user, pass: b.password }, tls: tlsFor(b.imap), logger: false, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 90_000 }); x.on("error", () => { /* the call that runs reports it */ }); await x.connect(); return x; });
+  try { return await fn(c); } finally { await c.logout().catch(() => c.close()); }
 }
 export const checkImap = (b: Box) => withImap(b, async () => undefined);
 /** Puts the copy into the folder "Sent" of the mailbox. */

@@ -20,7 +20,7 @@ const g = globalThis as unknown as { __mailing?: boolean; __mailSending?: Set<st
 export const outbox = (s: Pick<Store, "sales">): OutMail[] => s.sales?.outbox ?? [];
 const firm = (a: string) => { const d = domainOfMail(a); return FREE.test(d) ? a.toLowerCase() : d; };
 /** The letter as it leaves: the text the owner saw, and who writes from where (several countries ask for that in business mail). */
-export const asSent = (body: string, b: Pick<Box, "place">) => `${body.trim()}\n${b.place}`;
+export const asSent = (body: string, b: Pick<Box, "place">) => [body.trim(), b.place].filter(Boolean).join("\n");
 
 export interface SendAsk { agreed?: boolean; seen?: boolean }
 export interface SendCheck { no?: string; need: { agreed?: string; seen?: string } }
