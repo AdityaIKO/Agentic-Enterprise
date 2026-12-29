@@ -7,6 +7,8 @@ import { LINES } from "@/lib/content/lines";
 import { ANGLES } from "@/lib/content/plan";
 import { SHOT_TYPES, type ContentDay, type Render, type Review } from "@/lib/content/types";
 import { NET, NET_NAME, NOBODY, type Connected } from "@/lib/content/channels";
+import type { AutoHelp } from "@/lib/content/autohelp";
+import { AutoBox } from "./AutoBox";
 import { send } from "./Actions";
 import { toast } from "./Shell";
 import { Steps } from "./ui";
@@ -44,7 +46,6 @@ export function Caption({ list }: { list: { lang: string; text: string }[] }) {
 const WAY = ["Idea", "Editing", "Your OK", "Going out", "Done"], WAY_AUTO = ["Idea", "Editing", "Checked", "Going out", "Done"], AT: Record<string, number> = { brief: 0, failed: 0, skipped: 0, editing: 1, changes: 1, "in-review": 1, "awaiting-owner": 2, approved: 3, done: 5 };
 const QUICK: [string, string][] = [["Other words", "other words"], ["Other photo", "another photo"], ["Other opening", "different opening"], ["Shorter", "shorter"], ["Slower", "slower"], ["Brighter", "brighter"], ["Bigger text", "bigger text"], ["No music", "no music"]];
 
-const HOW = { auto: "posted by KCMAS", could: "by hand for now", hand: "by hand" } as const;
 /** Which posts go out by themselves after the OK and which the owner posts. */
 function WhereItGoes({ day, ways, connected, autopilot }: { day: ContentDay; ways: Record<string, "auto" | "could" | "hand">; connected: Connected; autopilot: boolean }) {
   const off = [...new Set(day.platforms.filter((p) => ways[p.platform] === "could").map((p) => NET[p.platform]!))], missing = off.filter((n) => !connected[n]);
@@ -59,13 +60,14 @@ export function Autopilot({ on, connected, busy, set }: { on: boolean; connected
     <p className="mute small" style={{ margin: "10px 0 0" }}>{yes.length ? `Uploaded by KCMAS: ${yes.join(", ")}. ` : "Nothing is connected yet. "}You post by hand: {[...no, "TikTok", "WhatsApp status"].join(", ")}. The finished files and captions are under <a href="/content?tab=post">For you to post</a>.</p></div>;
 }
 
-export function ContentDayView({ day, slot = 1, posts = [], autopilot = false, stock, linkedinDays, ways, connected = NOBODY, failed, captions, job, footage }: { day: ContentDay | null; slot?: number; posts?: { slot: number; title?: string; status?: string }[]; autopilot?: boolean; stock?: { all: number; fresh: number }; linkedinDays?: number | null; ways: Record<string, "auto" | "could" | "hand">; connected?: Connected; failed?: string; captions: Record<string, { lang: string; text: string }[]>; job: boolean; footage?: string }) {
+export function ContentDayView({ day, slot = 1, posts = [], autopilot = false, stock, linkedinDays, ways, who = {}, help = [], connected = NOBODY, failed, captions, job, footage }: { day: ContentDay | null; slot?: number; posts?: { slot: number; title?: string; status?: string }[]; autopilot?: boolean; stock?: { all: number; fresh: number }; linkedinDays?: number | null; ways: Record<string, "auto" | "could" | "hand">; who?: Record<string, { text: string; fix?: boolean }>; help?: AutoHelp[]; connected?: Connected; failed?: string; captions: Record<string, { lang: string; text: string }[]>; job: boolean; footage?: string }) {
   const r = useRouter(), [busy, setBusy] = useState(false), [text, setText] = useState(""), [line, setLine] = useState(day?.line ?? ""), [angle, setAngle] = useState(""), live = day?.status === "editing" || day?.status === "changes" || job, sending = Object.values(day?.published ?? {}).some((o) => o?.sending);
   useEffect(() => { if (!live && !sending) return; const t = setInterval(() => r.refresh(), 5000); return () => clearInterval(t); }, [live, sending, r]);
   const post = async (body: Record<string, unknown>) => { setBusy(true); const j = await send("/api/content/day", { slot, ...body }); setBusy(false); if (j) { if (j.ok === false) toast(j.error, "bad"); else if (j.message) toast(j.message); r.refresh(); } return !!j; };
   const change = async (t: string) => { if (await post({ action: "changes", text: t })) setText(""); };
   const pilot = async (on: boolean) => { setBusy(true); const j = await send("/api/content/settings", { standingOk: on }, "PATCH"); setBusy(false); if (j) { toast(on ? "Autopilot is on" : "Autopilot is off: every post waits for your OK"); r.refresh(); } };
   const head = <><Autopilot on={autopilot} connected={connected} busy={busy} set={(on) => void pilot(on)} />
+    {help.some((h) => h.net === "meta" && h.state !== "on") && <AutoBox list={help.filter((h) => h.net === "meta")} />}
     {stock && autopilot && stock.fresh < 6 && <p className="warn">{stock.fresh === 0 ? "All your photos and clips were posted in the last two weeks" : `Only ${stock.fresh} of your ${stock.all} photos and clips were not posted in the last two weeks`}, so posts start to repeat. <a href="/content?tab=library">Add new ones</a>: about ten a week keep two posts a day fresh.</p>}
     {typeof linkedinDays === "number" && linkedinDays <= 7 && <p className="warn">The LinkedIn permission {linkedinDays < 0 ? "has ended" : `ends in ${linkedinDays} day${linkedinDays === 1 ? "" : "s"}`}. Run <code>npm run linkedin:setup</code> in the webapp folder.</p>}
     {posts.length > 1 && <nav className="chips" aria-label="Posts of today" style={{ margin: "0 0 14px" }}>{posts.map((p) => <a key={p.slot} className="chip" href={`/content?post=${p.slot}`} aria-current={p.slot === slot ? "page" : undefined}>Post {p.slot}{p.status ? `: ${(STATUS[p.status] ?? p.status).toLowerCase()}` : ""}</a>)}</nav>}</>;
@@ -102,7 +104,7 @@ export function ContentDayView({ day, slot = 1, posts = [], autopilot = false, s
         <div className="media-grid" style={{ marginTop: 18 }}>{final.renders.map((x) => (
           <article className="media-card" key={x.platform} id={x.platform} style={{ scrollMarginTop: 90 }}><Media r={x} />
             <div className="in"><div className="row" style={{ margin: 0, justifyContent: "space-between" }}><b>{pname(x.platform)}</b><span className="mute small">{day.platforms.find((p) => p.platform === x.platform)?.time}{x.measured?.duration ? `, ${Math.round(x.measured.duration)} s` : ""}</span></div>
-              <p className="mute small" style={{ margin: "2px 0 0" }}>{HOW[ways[x.platform] ?? "hand"]}</p>
+              <p className="mute small" style={{ margin: "2px 0 0" }}>{who[x.platform]?.fix ? <a href="/content?tab=post">{who[x.platform].text}</a> : who[x.platform]?.text ?? "you post this one"}</p>
               {day.held?.[x.platform] && <div className="small" style={{ margin: "6px 0 0" }}><span className="warn">Held back: {day.held[x.platform]}</span><div className="row" style={{ marginTop: 6 }}><button className="btn sm alt" disabled={busy} onClick={() => post({ action: "release", platform: x.platform })}>Post it anyway</button></div></div>}
               {day.published?.[x.platform]?.sending ? <p className="small" style={{ margin: "4px 0 0" }}>On its way now.</p> : day.published?.[x.platform as never] && <p className="small" style={{ margin: "4px 0 0" }}>{(day.published as Record<string, { url?: string; error?: string }>)[x.platform].error ? <span className="warn">{day.published?.[x.platform]?.retry ? "Not out yet, KCMAS tries again: " : "Could not be posted by itself: "}{(day.published as Record<string, { error?: string }>)[x.platform].error}</span> : <span className="ok">Posted. {(day.published as Record<string, { url?: string }>)[x.platform].url && <a href={(day.published as Record<string, { url?: string }>)[x.platform].url} target="_blank" rel="noreferrer">See it</a>}</span>}</p>}
               {x.polished && <p className="mute small" style={{ margin: "4px 0 0" }}>Finished in CapCut by {x.polished.by}.</p>}

@@ -5,7 +5,8 @@ import { validTime } from "@/lib/routines";
 import { PLATFORMS, LANGS, type LangId, type PlatformId } from "@/lib/agents/content";
 import { LINE_IDS, isLine, type LineId } from "@/lib/content/lines";
 import type { ContentSettings } from "@/lib/content/types";
-import { canAuto, NET } from "@/lib/content/channels";
+import { canAuto } from "@/lib/content/channels";
+import { switchOn } from "@/lib/content/autohelp";
 import { applyAutopilot } from "@/lib/content/day";
 import crypto from "node:crypto";
 
@@ -24,7 +25,7 @@ export async function PATCH(req: Request) {
     if (lang(b.screenLang)) c.screenLang = b.screenLang;
     if (Array.isArray(b.platforms)) c.platforms = b.platforms.filter(plat);
     if (Array.isArray(b.autoPost)) c.autoPost = b.autoPost.filter((p): p is PlatformId => plat(p) && canAuto(p as PlatformId));
-    if (typeof b.autoOn === "string") { const ps = c.platforms.filter((p) => canAuto(p) && NET[p] === b.autoOn); if (ps.length) { c.autoPost = [...new Set([...(c.autoPost ?? []), ...ps])]; audit(s, "owner", "content.auto.on", `KCMAS uploads to ${ps.join(", ")} by itself. Switched on by the owner.`); } }   // one network, from "For you to post"
+    if (typeof b.autoOn === "string" && switchOn(s, b.autoOn).length) c.autoPost = contentSettings(s).autoPost;   // one network, from "For you to post"
     if (b.perDay === 1 || b.perDay === 2) c.perDay = b.perDay;
     if (b.postTimes && typeof b.postTimes === "object") for (const [k, v] of Object.entries(b.postTimes)) if (plat(k) && validTime(v)) c.postTimes[k] = v;
     if (b.secondTimes && typeof b.secondTimes === "object") for (const [k, v] of Object.entries(b.secondTimes)) if (plat(k) && validTime(v)) c.secondTimes[k] = v;
