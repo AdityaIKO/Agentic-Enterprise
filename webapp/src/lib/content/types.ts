@@ -61,7 +61,7 @@ export interface Review { role: Role; variant: "A" | "B"; score: number; pass: b
 export interface Version { id: string; variant: "A" | "B"; round: number; renders: Render[]; reviews: Review[]; score: number; createdAt: string }
 
 /** One upload. sending: on its way now. tries and retry: it failed before anything was published, so KCMAS tries again by itself. */
-export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean }
+export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean; wait?: number; look?: string /* an error came back while publishing: KCMAS looks whether it is there before anything is sent again */; looks?: number }
 export interface ContentDay {
   id: string; date: string; slot?: number;             // slot: 2 for the second post of a day; the first has none
   line: LineId; angle: AngleId; title: string; why: string[];

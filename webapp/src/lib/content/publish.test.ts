@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { graph, proof, metaConfig, clearMetaCache, MetaError, type Transport } from "../meta/graph";
 import { checkMeta, plain, NEEDED } from "../meta/setup";
-import { publishTo } from "./publish";
+import { lookFor, publishTo } from "./publish";
 import { shareUrl, checkShare } from "./share";
 import { dirs, ensureDirs, rel } from "./media";
 
@@ -66,6 +66,14 @@ test("Facebook story picture: unpublished photo, then photo_stories; missing Ins
   clearMetaCache();
   const g = fake({ "GET PAGE1": { access_token: "PT", instagram_business_account: { id: "IG1" } }, "POST IG1/media": { id: "C3" }, "GET C3": { status_code: "ERROR", status: "video too long" } });
   await assert.rejects(publishTo(cfg, "ig-reel", "https://ops/x.mp4", "", { transport: g.t, wait: async () => undefined }), /could not process the file: video too long/);
+});
+
+test("Instagram publishes and still answers with an error: found by its caption, by the state of the container, or left open", async () => {
+  const base = { "GET PAGE1": { access_token: "PT", instagram_business_account: { id: "IG1" } }, "POST IG1/media": { id: "C7" }, "GET C7": { status_code: "FINISHED" } }, now = () => new Date().toISOString(), go = (more: Parameters<typeof fake>[0], platform: "ig-feed" | "ig-story-video" = "ig-feed") => { clearMetaCache(); return publishTo(cfg, platform, "https://ops/x.jpg", "How long  does it burn?\nMore", { transport: fake({ ...base, ...more }).t, wait: async () => undefined }); };
+  assert.deepEqual(await go({ "GET IG1/media": () => ({ data: [{ id: "R", caption: "How long does it burn? More", media_type: "VIDEO", timestamp: now() }, { id: "M7", caption: "How long does it burn? More", media_type: "IMAGE", permalink: "https://i/p/7", timestamp: now() }] }) }), { id: "M7", url: "https://i/p/7" }, "the reel with the same words is not it");
+  let polls = 0; assert.deepEqual(await go({ "GET C7": () => ({ status_code: ++polls > 1 ? "PUBLISHED" : "FINISHED" }), "GET IG1/stories": { data: [] } }, "ig-story-video"), { id: "C7" });
+  await assert.rejects(go({ "GET IG1/media": { data: [{ id: "OLD", caption: "How long does it burn? More", media_type: "IMAGE", timestamp: "2026-01-01T00:00:00+0000" }] } }), (e: Error & { look?: string }) => e.look === "C7", "an old post with the same words is not it");
+  clearMetaCache(); assert.equal(await lookFor(cfg, "ig-feed", { caption: "x", since: 0 }, fake({ "GET PAGE1": base["GET PAGE1"], "GET IG1/media": { data: [] } }).t), "not"); assert.equal(await lookFor(cfg, "ig-feed", { caption: "x", since: 0 }, fake({ "GET PAGE1": base["GET PAGE1"] }).t), "unknown");
 });
 
 test("share links: only renders, signed, and they expire", () => {

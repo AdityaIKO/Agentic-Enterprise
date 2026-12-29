@@ -15,7 +15,7 @@ import { planEdit, applyFeedback } from "./edit";
 import { footageChange, flaggedPicks } from "./footage";
 import { learnTaste, insightsDue } from "./learn";
 import { renderPlan, logoFile } from "./render";
-import { readInsights, sendOut, wayOut } from "./publish";
+import { lookOut, readInsights, sendOut, wayOut, type Posted } from "./publish";
 import { handPosts, type HandPost } from "./byhand";
 import { connections } from "./social";
 import { canAuto, NET, TWIN } from "./channels";
@@ -34,9 +34,9 @@ export const localHHMM = (d = new Date()) => `${String(d.getHours()).padStart(2,
 
 // ---------------------------------------------------------------- notifications (the Telegram bot subscribes; the app works without it)
 type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes" | "published" | "publish_failed" | "auto"; url?: string; error?: string; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
-const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number; remake?: boolean } | null; __remade?: Set<string>; __insightsAt?: number; __binAt?: number; __sending?: Set<string> };
+const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number; remake?: boolean } | null; __remade?: Set<string>; __insightsAt?: number; __binAt?: number; __sending?: Set<string>; __looking?: Set<string> };
 /** The way out, in one place so a test can stand in for the networks. */
-export const outlet = { connections: () => connections(), send: sendOut, now: () => Date.now() };
+export const outlet = { connections: () => connections(), send: sendOut, look: lookOut, now: () => Date.now() };
 export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= []).push(fn); };
 const notify = (n: Note) => { for (const fn of g.__contentListeners ?? []) { try { fn(n); } catch { /* a listener must never break the pipeline */ } } };
 export const jobRunning = () => g.__contentJob ?? null;
@@ -275,23 +275,49 @@ export function autoText(s: Store, d: ContentDay): string {
 /** Uploads one approved render. While nothing can have been published it tries again by itself, up to three times; after that the owner gets the
  *  ready-to-post package with the reason. */
 async function postOne(p: { dayId: string; platform: PlatformId; file: string; caption: string; long?: string }) {
-  const name = platformById(p.platform).name, key = `${p.dayId}:${p.platform}`; (g.__sending ??= new Set()).add(key);
-  try {
-    const posted = await outlet.send(p);
-    const day = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!; (d.published ??= {})[p.platform] = { t: new Date(outlet.now()).toISOString(), id: posted.id, url: posted.url };
-      log(d, "Asset manager", `${name}: posted${posted.url ? ` ${posted.url}` : ""}`); audit(s, "Content studio agent", "content.published", `${name} ${d.date}${posted.url ? ` ${posted.url}` : ""}`); emit(s, "content.packaged", "Content studio agent", { date: d.date, platform: p.platform, posted: true }); return structuredClone(d); });
-    notify({ kind: "published", day, platform: p.platform, url: posted.url });
-  } catch (e) {
-    const error = (e as Error).message.slice(0, 300);
-    const r = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!, tries = (d.published?.[p.platform]?.tries ?? 0) + 1, again = !!(e as { retry?: boolean }).retry && tries < TRIES; (d.published ??= {})[p.platform] = { t: new Date(outlet.now()).toISOString(), error, tries, ...(again ? { retry: true } : {}) };
-      if (again) { log(d, "Asset manager", `${name}: did not go out yet (${error}); KCMAS tries again in ${WAIT_MIN * tries} minutes`); return null; }
-      log(d, "Asset manager", `${name}: could not post (${error}); package sent to post by hand`); audit(s, "Content studio agent", "content.publish_failed", `${name} ${d.date}: ${error}`);
-      return { day: structuredClone(d), files: writePackage(s, d, p.platform), captions: caps(s, d, p.platform) }; });
-    if (r) { notify({ kind: "publish_failed", day: r.day, platform: p.platform, error }); notify({ kind: "package", day: r.day, platform: p.platform, files: r.files, captions: r.captions }); }
-  } finally { g.__sending?.delete(key); }
+  const key = `${p.dayId}:${p.platform}`; (g.__sending ??= new Set()).add(key);
+  try { isOut(p, await outlet.send(p)); }
+  catch (e) { const x = e as { message: string; retry?: boolean; wait?: number; look?: string }; notOut(p, x.message.slice(0, 300), { again: !!x.retry, wait: x.wait, look: x.look }); }
+  finally { g.__sending?.delete(key); }
 }
-/** How often an upload is tried, the minutes between tries, and the minutes between two posts in one place (two at once look like spam). */
-const TRIES = 3, WAIT_MIN = 10, APART_MIN = 90;
+/** It is there: written down with its link. */
+function isOut(p: { dayId: string; platform: PlatformId }, posted: Posted) {
+  const name = platformById(p.platform).name;
+  const day = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!; (d.published ??= {})[p.platform] = { t: new Date(outlet.now()).toISOString(), id: posted.id, url: posted.url };
+    log(d, "Asset manager", `${name}: posted${posted.url ? ` ${posted.url}` : ""}`); audit(s, "Content studio agent", "content.published", `${name} ${d.date}${posted.url ? ` ${posted.url}` : ""}`); emit(s, "content.packaged", "Content studio agent", { date: d.date, platform: p.platform, posted: true }); return structuredClone(d); });
+  notify({ kind: "published", day, platform: p.platform, url: posted.url });
+}
+/** It is not there (or not known yet): tried again later, looked for first, or given to the owner. */
+function notOut(p: { dayId: string; platform: PlatformId }, error: string, o: { again: boolean; wait?: number; look?: string }) {
+  const name = platformById(p.platform).name;
+  const r = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!, tries = (d.published?.[p.platform]?.tries ?? 0) + 1, base = { t: new Date(outlet.now()).toISOString(), error, tries }; d.published ??= {};
+    if (o.look) { d.published[p.platform] = { ...base, retry: true, look: o.look }; log(d, "Asset manager", `${name}: an error came back (${error}); KCMAS looks in ${LOOK_MIN} minutes whether it is there`); return null; }
+    if (o.again && tries < TRIES) { d.published[p.platform] = { ...base, retry: true, ...(o.wait ? { wait: o.wait } : {}) }; log(d, "Asset manager", `${name}: did not go out yet (${error}); KCMAS tries again in ${(o.wait ?? WAIT_MIN) * tries} minutes`); return null; }
+    d.published[p.platform] = { ...base, looks: d.published[p.platform]?.looks ?? 0 }; return giveUp(s, d, p.platform, error); });
+  if (r) handedOver(r, p.platform, error);
+}
+function giveUp(s: Store, d: ContentDay, platform: PlatformId, error: string) {
+  const name = platformById(platform).name; log(d, "Asset manager", `${name}: could not post (${error}); package sent to post by hand`); audit(s, "Content studio agent", "content.publish_failed", `${name} ${d.date}: ${error}`);
+  return { day: structuredClone(d), files: writePackage(s, d, platform), captions: caps(s, d, platform) };
+}
+function handedOver(r: ReturnType<typeof giveUp>, platform: PlatformId, error: string) { notify({ kind: "publish_failed", day: r.day, platform, error }); notify({ kind: "package", day: r.day, platform, files: r.files, captions: r.captions }); }
+
+/** An error came back although the post may be there: look before anything is sent a second time. Found: done. Not there: sent again today, or given to
+ *  the owner. No answer three times: the owner is asked to look himself. */
+async function lookOne(p: { dayId: string; platform: PlatformId; container?: string; caption: string; since: number }) {
+  const key = `${p.dayId}:${p.platform}`; if (g.__looking?.has(key)) return; (g.__looking ??= new Set()).add(key);
+  try {
+    const seen = await outlet.look(p); if (typeof seen === "object") return isOut(p, seen);
+    const r = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!, o = d.published?.[p.platform]; if (!o?.look) return null; const name = platformById(p.platform).name, looks = (o.looks ?? 0) + 1, t = new Date(outlet.now()).toISOString();
+      if (seen === "not" && d.date === localDate(new Date(outlet.now())) && (o.tries ?? 1) < TRIES) { d.published![p.platform] = { t: o.t, error: o.error, tries: o.tries, retry: true, wait: 1, looks }; log(d, "Asset manager", `${name}: it is not there; KCMAS sends it again`); return null; }
+      if (seen === "unknown" && looks < 3) { d.published![p.platform] = { ...o, t, looks }; return null; }
+      const error = seen === "not" ? o.error! : `${o.error} It is not known whether it arrived: look there before you post it by hand.`; d.published![p.platform] = { t: o.t, error, tries: o.tries, looks }; return { ...giveUp(s, d, p.platform, error), error }; });
+    if (r) handedOver(r, p.platform, r.error);
+  } finally { g.__looking?.delete(key); }
+}
+/** How often an upload is tried, the minutes between tries, and the minutes between two posts in one place (two at once look like spam). On one
+ *  Instagram or Facebook account anything needs 15 minutes after the last thing, also a story after a reel: three in the same minute made Instagram stop one. */
+const TRIES = 3, WAIT_MIN = 10, APART_MIN = 90, ACCOUNT_MIN = 15, LOOK_MIN = 15;
 
 /** Reads back reach and interactions of recent Instagram posts, a few at a time, for the topic analysis. Failures are kept so they are not retried for 3 days. */
 async function readDue() {
@@ -307,7 +333,7 @@ async function readDue() {
 /** One scheduler pass. Makes the brief, starts editing, follows decisions, sends packages when their time comes. */
 export async function contentTick(now = new Date()) {
   if (Date.now() - (g.__binAt ?? 0) > 3600000) { g.__binAt = Date.now(); if (binDue(load()).length) transact((s) => eraseAssets(s, binDue(s), "Asset manager")); const mb = Math.round(tidy(load(), localDate(now)) / 1048576); if (mb > 0) transact((s) => audit(s, "Asset manager", "content.tidied", `${mb} MB of old drafts and copies removed`)); }   // the bin empties itself after 30 days, old drafts go too
-  const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [], posts: { dayId: string; platform: PlatformId; file: string; caption: string; long?: string }[] = [], ready = outlet.connections(), ms = now.getTime();
+  const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [], posts: { dayId: string; platform: PlatformId; file: string; caption: string; long?: string }[] = [], looks: Parameters<typeof lookOne>[0][] = [], ready = outlet.connections(), ms = now.getTime();
   update((s) => {
     const before = JSON.stringify([s.contentDays, s.contentAssets?.map((a) => a.used.length)]);
     const cfg = contentSettings(s); if (!cfg.on) return { result: null, changed: false };
@@ -328,16 +354,22 @@ export async function contentTick(now = new Date()) {
     }
     // the last time something went out by itself, per place
     const lastOut = (p: PlatformId) => Math.max(0, ...(s.contentDays ?? []).slice(0, 12).map((x) => { const o = x.published?.[p]; return o && !o.error ? Date.parse(o.t) : 0; }));
+    // the last time anything was sent to the same account
+    const lastTry = (p: PlatformId, but: ContentDay) => (NET[p] !== "meta" ? 0 : Math.max(0, ...(s.contentDays ?? []).slice(0, 12).flatMap((x) => Object.entries(x.published ?? {}).filter(([q, o]) => o && q.slice(0, 3) === p.slice(0, 3) && !(x === but && q === p)).map(([, o]) => Date.parse(o!.t))))), crowded = (p: PlatformId, x: ContentDay) => ms - lastTry(p, x) < ACCOUNT_MIN * 60000;
     const go = (x: ContentDay, p: PlatformId, file: string) => { (x.published ??= {})[p] = { t: now.toISOString(), sending: true, tries: x.published?.[p]?.tries }; posts.push({ dayId: x.id, platform: p, file, caption: caps(s, x, p)[0]?.text ?? "", long: NET[p] === "youtube" ? caps(s, x, "ig-reel")[0]?.text : undefined }); };
     for (const x of (s.contentDays ?? []).filter((y) => y.status === "approved" || (y.status === "done" && y.date >= localDate(new Date(ms - 86400000))))) {
       const render = (p: PlatformId) => x.versions.find((v) => v.id === x.chosen)?.renders.find((v) => v.platform === p), used = (p: PlatformId) => { for (const id of new Set(render(p)?.plan.slots.map((sl) => sl.assetId).filter(Boolean) as string[])) s.contentAssets?.find((a) => a.id === id)?.used.push({ date: x.date, platform: p }); };
       for (const p of x.platforms) {
         const r0 = render(p.platform), was = x.published?.[p.platform], name = platformById(p.platform).name;
-        if (was?.retry && r0?.file && ready[NET[p.platform]!] && ms - Date.parse(was.t) >= WAIT_MIN * 60000 * (was.tries ?? 1)) { go(x, p.platform, r0.file); continue; }
+        // from before KCMAS looked by itself: Instagram's "limit reached" may have come although the post is there
+        if (ready.meta && was?.error && !was.retry && was.looks === undefined && !x.handed?.[p.platform] && p.platform.startsWith("ig-") && /request limit reached/i.test(was.error)) x.published![p.platform] = { ...was, t: new Date(Date.parse(was.t)).toISOString(), retry: true, look: "?", looks: 0 };
+        const o = x.published?.[p.platform];
+        if (o?.look) { if (ready.meta && ms - Date.parse(o.t) >= LOOK_MIN * 60000) looks.push({ dayId: x.id, platform: p.platform, container: o.look === "?" ? undefined : o.look, caption: caps(s, x, p.platform)[0]?.text ?? "", since: Date.parse(o.t) - 60 * 60000 }); continue; }
+        if (was?.retry && r0?.file && ready[NET[p.platform]!] && ms - Date.parse(was.t) >= (was.wait ?? WAIT_MIN) * 60000 * (was.tries ?? 1) && !crowded(p.platform, x)) { go(x, p.platform, r0.file); continue; }
         if (x.status !== "approved" || x.packaged[p.platform] || x.held?.[p.platform] || (x.date === date && hhmm < p.time)) continue;
         const auto = !!NET[p.platform] && !!cfg.autoPost?.includes(p.platform) && ready[NET[p.platform]!] && !!r0?.file && !x.test;
         if (x.auto && x.date < date) { (x.held ??= {})[p.platform] = "KCMAS was not running at the posting time"; log(x, "Asset manager", `${name}: missed, KCMAS was not running at the posting time`); continue; }      // yesterday's posts do not pour out this morning
-        if (auto && ms - lastOut(p.platform) < APART_MIN * 60000) continue;               // two posts in one place at the same time look like spam: the second waits
+        if (auto && (ms - lastOut(p.platform) < APART_MIN * 60000 || crowded(p.platform, x))) continue;               // two posts in one place at the same time look like spam: the second waits
         x.packaged[p.platform] = new Date().toISOString(); used(p.platform);
         if (auto) { log(x, "Asset manager", `${name}: posting it now`); go(x, p.platform, r0!.file); continue; }
         const files = writePackage(s, x, p.platform);
@@ -350,6 +382,7 @@ export async function contentTick(now = new Date()) {
   });
   out.forEach(notify);
   for (const p of posts) void postOne(p);
+  for (const p of looks) void lookOne(p);
   if (metaConfig() && Date.now() - (g.__insightsAt ?? 0) > 6 * 3600000) { g.__insightsAt = Date.now(); void readDue(); }
   if (start && !g.__contentJob) void runEdit(start);
   // files that could not be made are tried once more by each start of KCMAS (an update may have repaired the cause)

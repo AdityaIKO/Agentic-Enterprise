@@ -17,7 +17,7 @@ export const fetchTransport: Transport = async (url, init) => {
   return { status: r.status, json };
 };
 
-export class MetaError extends Error { constructor(message: string, public code?: number, public status?: number) { super(message); } }
+export class MetaError extends Error { constructor(message: string, public code?: number, public status?: number, public subcode?: number) { super(message); } }
 
 /** One Graph call. Parameters go in the query for GET and in a form body otherwise. The token used decides the proof. */
 export async function graph<T = Record<string, unknown>>(cfg: MetaConfig, method: "GET" | "POST", pathOrUrl: string, params: Record<string, string | number | boolean | undefined> = {}, o: { token?: string; transport?: Transport } = {}): Promise<T> {
@@ -26,8 +26,8 @@ export async function graph<T = Record<string, unknown>>(cfg: MetaConfig, method
   q.set("access_token", token); if (cfg.secret) q.set("appsecret_proof", proof(token, cfg.secret));
   const base = pathOrUrl.startsWith("https://") ? pathOrUrl : `https://graph.facebook.com/${cfg.version}/${pathOrUrl.replace(/^\//, "")}`;
   const r = await (o.transport ?? fetchTransport)(method === "GET" ? `${base}?${q}` : base, method === "GET" ? { method } : { method, headers: { "content-type": "application/x-www-form-urlencoded" }, body: q.toString() });
-  const j = (r.json ?? {}) as { error?: { message?: string; code?: number } } & T;
-  if (r.status >= 400 || j.error) throw new MetaError(j.error?.message ?? `Meta returned HTTP ${r.status}`, j.error?.code, r.status);
+  const j = (r.json ?? {}) as { error?: { message?: string; code?: number; error_subcode?: number } } & T;
+  if (r.status >= 400 || j.error) throw new MetaError(j.error?.message ?? `Meta returned HTTP ${r.status}`, j.error?.code, r.status, j.error?.error_subcode);
   return j;
 }
 

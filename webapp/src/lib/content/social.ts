@@ -21,7 +21,7 @@ export function connections(env: Record<string, string | undefined> = process.en
 export function linkedinDaysLeft(now = Date.now()): number | null { const l = readSocial().linkedin; return !l || l.refreshToken ? null : Math.floor((Date.parse(l.endsAt) - now) / 86400000); }
 
 /** A post that did not go out. retry: nothing can have been published yet, so trying again cannot post it twice. */
-export class PostError extends Error { constructor(message: string, public retry = false) { super(message); } }
+export class PostError extends Error { constructor(message: string, public retry = false, public wait?: number /* minutes before the next try */, public look?: string /* it may be out although an error came back: look for it there first */) { super(message); } }
 export type Http = (url: string, init: { method: string; headers?: Record<string, string>; body?: string | Uint8Array }) => Promise<{ status: number; headers: { get(n: string): string | null }; text(): Promise<string> }>;
 const net: Http = (url, init) => fetch(url, { ...init, body: init.body as BodyInit | undefined, signal: AbortSignal.timeout(10 * 60000) });
 const parse = (t: string): any => { try { return JSON.parse(t); } catch { return {}; } };
