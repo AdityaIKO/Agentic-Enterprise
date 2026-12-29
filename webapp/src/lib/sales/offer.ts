@@ -6,6 +6,8 @@ export const RANGE: Record<Category, { name: string; short: string }> = {
   coconut: { name: "coconut shisha charcoal", short: "coconut shisha charcoal" }, "bbq-coconut": { name: "coconut shell BBQ briquettes", short: "coconut shell BBQ briquettes" },
   hardwood: { name: "hardwood lump charcoal (Halaban, Tamarind and mixed)", short: "hardwood lump charcoal" }, sawdust: { name: "sawdust briquettes", short: "sawdust briquettes" },
 };
+/** Under every letter to a new company: the company, no person. */
+export const SIGN = "PT Kraka Coal Indonesia\nkrakacoal.com";
 const ALL: Category[] = ["coconut", "bbq-coconut", "hardwood", "sawdust"];
 const SHISHA = /shisha|sheesha|hookah|hooka\b|nargil|narghil|argile|water ?pipe|wasserpfeife|waterpijp|chicha|cachimba|narguil|fajka wodna|\bfajki wodn|شيش|أراكيل|اركيل|معسل|물담배|シーシャ|水タバコ/i;
 const GRILL = /\bbbq\b|barbe[cq]|\bgrill|\bbraai|gastro|horeca|restaurant|steak|lump ?wood|lump charcoal|holzkohle|houtskool|briquet|briket|charbon de bois|carb[oó]n vegetal|carv[aã]o vegetal|churrasc|mangal\b|ocakba|węgiel drzewny|firewood|brennholz|bush[- ]?wood|barbacoa|شواء|مشاوي|مطاعم|숯불|고깃집|성형탄|참숯|비장탄|オガ炭|備長炭|木炭|焼肉|焼鳥/i;

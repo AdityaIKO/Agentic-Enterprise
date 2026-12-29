@@ -17,7 +17,7 @@ import { detectInjection } from "../ai/guard";
 import { planOn } from "../ai/plan";
 import { nextArms, refuse, sales, settingsOf, toLead, publicUrl, type Candidate } from "./prospect";
 import { checkCandidate, type FetchFn } from "./verify";
-import { writeOutreach, type Outreach } from "./outreach";
+import { aboutCompany, namesPerson, writeOutreach, type Outreach } from "./outreach";
 import { offerFor, offerNote, offTopic } from "./offer";
 import { mailNote, marketOf, searchHints } from "./markets";
 import type { Arm, ProspectRun } from "./types";
@@ -45,14 +45,17 @@ function aboutLetter(s: Store, l: Lead, m: Outreach): string {
   return [`Send to: ${l.email ? `${l.email}${p && !p.emailSeen ? " (not seen on their site: check it)" : ""}` : l.website ? `the contact form on ${l.website}` : l.linkedinUrl ?? "(add a contact)"}. ${mailNote(l.country)}`,
       p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", offerNote(offerFor(l)), m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", routeNote(s, l.country) ? `Market watch: ${routeNote(s, l.country)!.title}. The letter promises no delivery.` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n");
 }
-/** Once after an update of the rules: letters that still wait and speak about the wrong charcoal, or come from the older plain text that named one
- *  product only, are written again. What the owner had changed or already answered is left alone. */
-export const LETTER_RULES = 2;
+/** Once after an update of the rules: letters that still wait and speak about the wrong charcoal, come from the older plain text that named one
+ *  product only, or carry a person's name are written again. What the owner had changed or already answered is left alone; there only the name goes. */
+export const LETTER_RULES = 3;
+const OLD_SIGN = /^Iko, (?=PT\.? Kraka)/m;
 export const outdated = (s: Store): { id: string; lead: Lead; step: 1 | 2 | 3; detail: string }[] => s.proposals.flatMap((p) => {
   const d = p.action.data as { leadId?: string; step?: 1 | 2 | 3 }; if (p.status !== "pending" || p.action.type !== "send_outreach" || !p.detail) return []; const lead = s.leads.find((x) => x.id === d.leadId), step = d.step ?? 1; if (!lead) return [];
-  return offTopic(p.detail, offerFor(lead)) || (step === 1 && !p.redraftOf && /^I am writing from PT/m.test(p.detail) && !/We also have /.test(p.detail)) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
+  return offTopic(p.detail, offerFor(lead)) || (!p.redraftOf && namesPerson(p.detail, aboutCompany(lead))) || (step === 1 && !p.redraftOf && /^I am writing from PT/m.test(p.detail) && !/We also have /.test(p.detail)) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
 });
 export async function lettersTick(write: typeof writeOutreach = writeOutreach): Promise<number> {
+  const signed = (s: Store) => s.proposals.filter((p) => p.status === "pending" && p.action.type === "send_outreach" && p.redraftOf && OLD_SIGN.test(p.detail ?? ""));
+  if (!g.__letters && signed(load()).length) transact((s) => { for (const p of signed(s)) { p.detail = p.detail!.replace(OLD_SIGN, ""); audit(s, "Lead finder", "letter.signature", p.id); } });
   if (g.__letters || (load().sales?.letters === LETTER_RULES && !outdated(load()).length)) return 0; g.__letters = true; let n = 0;
   const put = (id: string, was: string, leadId: string, m: Outreach) => transact((s) => { const p = s.proposals.find((y) => y.id === id), l = s.leads.find((y) => y.id === leadId); if (!p || !l || p.status !== "pending" || p.detail !== was) return false; p.detail = joinLetter(m.subject, m.body); p.summary = aboutLetter(s, l, m); audit(s, "Lead finder", "letter.rewritten", `${p.id} ${l.companyName}: ${offerNote(offerFor(l))}`); return true; });
   try {
