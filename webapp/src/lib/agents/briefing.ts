@@ -59,6 +59,10 @@ export function briefing(s: Store): BriefItem[] {
   for (const i of s.inquiries) if (i.status === "new") touch(i.parsed.country, i.id, `/inquiries/${i.id}`);
   for (const { note, what, href } of touched.values()) out.push({ agent: "Logistics", priority: note.effect === "hold" ? 1 : 2, text: `${note.title}. It touches ${what.slice(0, 3).join(", ")}${what.length > 3 ? ` and ${what.length - 3} more` : ""}.`, href: what.length > 1 ? "/market" : href });
   const news = watchNotes(s).filter((n) => n.found && !n.off).length; if (news) out.push({ agent: "Logistics", priority: 2, text: `${news} note${news === 1 ? " has" : "s have"} news in Market watch.`, href: "/market" });
+  for (const m of (s.sales?.outbox ?? []).slice(-60)) { const l = s.leads.find((x) => x.id === m.leadId); if (!l) continue;
+    if (m.answer?.kind === "reply" && l.status === "replied") out.push({ agent: "Lead finder", priority: 1, text: `${l.companyName} answered your letter. Answer them from your mailbox.`, href: `/leads/${l.id}` });
+    if (m.status === "unsure" && !m.answer) out.push({ agent: "Lead finder", priority: 1, text: `The letter to ${l.companyName}: the connection broke while sending. KCMAS does not send it twice.`, href: "/leads" }); }
+  if (s.sales?.inbox?.error) out.push({ agent: "Lead finder", priority: 2, text: "KCMAS cannot read the mailbox now, so it does not see who answered.", href: "/leads" });
   const hot = s.leads.filter((l) => l.tier === "A" && ["new", "verified"].includes(l.status)).length;
   if (hot) out.push({ agent: "Lead finder", priority: 2, text: `${hot} tier-A lead(s) not contacted yet.`, href: "/leads" });
   const due = s.leads.filter((l) => l.nextAction && l.nextAction <= s.today && ["contacted"].includes(l.status)).length;

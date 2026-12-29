@@ -3,7 +3,7 @@
 import type { Lead, Proposal, Store } from "../types";
 import { mailNote, marketOf } from "./markets";
 
-export interface Letter { way: "gmail" | "form" | "linkedin" | "none"; to: string; note?: string; ask?: string /* the rule of the country when a call has to come first */; subject: string; body: string; href?: string }
+export interface Letter { way: "gmail" | "form" | "linkedin" | "none"; to: string; note?: string; ask?: string /* the rule of the country when a call has to come first */; subject: string; body: string; href?: string; place?: string /* the last line KCMAS adds */; wrong?: string; send?: { from: string; no?: string; need: { agreed?: string; seen?: string }; here?: string; there?: string } /* only with a mailbox */ }
 /** The company as one would write to it: without what the researcher noted in brackets, such as "(imprint: ...)" or "(SAMPLE)". */
 export const plainCompany = (name: string): string => name.replace(/\s*\((?:[^()]*:[^()]*|(?:imprint|impressum|legal(?:ly)?|brand|formerly|former|aka|a\.k\.a\.?|trading as|t\/a|operated by|owned by|part of|sample|by|now)\b[^()]*)\)/gi, "").replace(/\s{2,}/g, " ").trim() || name;
 export const splitLetter = (detail: string): { subject: string; body: string } | null => { const m = detail.match(/^Subject:[ \t]*(.*)\r?\n+([\s\S]*)$/); return m ? { subject: m[1].trim(), body: m[2].trim() } : null; };

@@ -41,15 +41,17 @@ export function ProposalCard({ p }: { p: CardP }) {
   const editable = editableText(p as Proposal);
   const [text, setText] = useState(editable ?? "");
   const [code, setCode] = useState<RejectCode | "">("");
-  const [why, setWhy] = useState(""), [mail, setMail] = useState({ subject: p.letter?.subject ?? "", body: p.letter?.body ?? "" }), l = p.letter;
+  const [why, setWhy] = useState(""), [mail, setMail] = useState({ subject: p.letter?.subject ?? "", body: p.letter?.body ?? "" }), l = p.letter, [yes, setYes] = useState<{ agreed?: boolean; seen?: boolean }>({});
+  const mailer = l?.send && !l.send.no && !l.wrong ? l.send : undefined, ready = !!mailer && (!mailer.need.agreed || !!yes.agreed) && (!mailer.need.seen || !!yes.seen);
   const approveBlocked = p.large && !ok;
   return (
     <article className="card pending decide" id={p.id}>
       <div className="meta"><span>{p.agent}</span>{p.large && <span className="tag high">Large order</span>}{p.redraftOf && <span className="tag">Second try of {p.redraftOf}</span>}<span style={{ marginInlineStart: "auto" }}>{p.id}</span></div>
       <h4>{p.title}</h4>
-      <p className="mute" style={{ whiteSpace: "pre-line" }}>{l ? p.summary.replace(/^Send to:.*\n?/, "") : p.summary}</p>
+      <p className="mute" style={{ whiteSpace: "pre-line" }}>{l ? p.summary.replace(/^Send to:.*\n?/m, "") : p.summary}</p>
       {!!p.pictures?.length && <a href="/content" className="thumbs" aria-label="Look at the posts">{p.pictures.map((x) => <span key={x.src} className="thumb" style={{ width: 104, height: 142 }}><img src={x.src} alt={x.name} /></span>)}</a>}
-      {l ? <>{l.ask && <p className="warn">{l.ask}</p>}{l.note && <p className="mute">{l.note}</p>}<LetterView l={l} edit={mode === "edit" ? { ...mail, set: setMail } : undefined} /><p className="mute small">{afterYes(l)}</p></> : mode === "edit" ? <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 200 }} aria-label="Edit the draft" /> : p.detail && <pre dir="auto">{p.detail}</pre>}
+      {l ? <>{l.wrong && <p className="warn"><b>Do not send this one.</b> {l.wrong}</p>}{l.ask && <p className="warn">{l.ask}</p>}{l.note && <p className="mute">{l.note}</p>}<LetterView l={l} edit={mode === "edit" ? { ...mail, set: setMail } : undefined} /><p className="mute small">{afterYes(l)}</p></> : mode === "edit" ? <textarea value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: 200 }} aria-label="Edit the draft" /> : p.detail && <pre dir="auto">{p.detail}</pre>}
+      {mailer && mode !== "reject" && (["agreed", "seen"] as const).map((k) => mailer.need[k] && <label className="confirm" key={k}><input type="checkbox" checked={!!yes[k]} onChange={(e) => setYes({ ...yes, [k]: e.target.checked })} /> <span>{mailer.need[k]}.</span></label>)}
       {p.large && <label className="confirm"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> <span>I checked the buyer&apos;s credit, the supplier&apos;s capacity and the down payment.</span></label>}
       {mode === "reject" && (
         <div style={{ margin: "8px 0" }}>
@@ -60,12 +62,13 @@ export function ProposalCard({ p }: { p: CardP }) {
       )}
       <div className="row">
         {mode === "" && <>
-          {approveBlocked ? <button className="btn go" disabled title="Tick the check above first">Approve</button> : <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok }} label={p.pictures?.length ? "OK to post" : goLabel(l)} kind="go" done={`Approved: ${p.title}`} then={go(l, l?.body)} />}{!!p.pictures?.length && <a className="btn alt" href="/content">Look or change</a>}
+          {l?.wrong ? <button className="btn go" disabled title="It is written again">Approve</button> : mailer ? <>{ready ? <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", send: yes }} label="Approve and send" kind="go" done={`Planned: ${p.title}`} /> : <button className="btn go" disabled title="Tick the line above first">Approve and send</button>}<ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved" }} label="Approve, I send it myself" alt done={`Approved: ${p.title}`} then={go(l, l?.body)} /></> : approveBlocked ? <button className="btn go" disabled title="Tick the check above first">Approve</button> : <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok }} label={p.pictures?.length ? "OK to post" : goLabel(l)} kind="go" done={`Approved: ${p.title}`} then={go(l, l?.body)} />}{!!p.pictures?.length && <a className="btn alt" href="/content">Look or change</a>}
           {editable !== undefined && <button className="btn alt" onClick={() => setMode("edit")}>Edit first</button>}
           <button className="btn no" onClick={() => setMode("reject")}>Reject</button>
         </>}
         {mode === "edit" && <>
-          <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok, editedText: l ? `Subject: ${mail.subject.replace(/\s+/g, " ").trim()}\n\n${mail.body.trim()}` : text }} label={l ? goLabel(l) : "Approve my version"} kind="go" done="Approved with your changes" then={go(l, mail.body, mail.subject)} />
+          {mailer && (ready ? <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", send: yes, editedText: `Subject: ${mail.subject.replace(/\s+/g, " ").trim()}\n\n${mail.body.trim()}` }} label="Approve my version and send" kind="go" done="Planned with your changes" /> : <button className="btn go" disabled title="Tick the line above first">Approve my version and send</button>)}
+          <ActionButton url={`/api/proposals/${p.id}`} body={{ decision: "approved", confirmLarge: ok, editedText: l ? `Subject: ${mail.subject.replace(/\s+/g, " ").trim()}\n\n${mail.body.trim()}` : text }} label={mailer ? "Approve, I send it myself" : l ? goLabel(l) : "Approve my version"} kind={mailer ? "" : "go"} alt={!!mailer} done="Approved with your changes" then={go(l, mail.body, mail.subject)} />
           <button className="btn alt" onClick={() => { setMode(""); setText(editable ?? ""); setMail({ subject: l?.subject ?? "", body: l?.body ?? "" }); }}>Cancel</button>
         </>}
         {mode === "reject" && <>

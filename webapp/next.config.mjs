@@ -6,7 +6,7 @@ const nextConfig = {
   ...(LIVE ? { typescript: { ignoreBuildErrors: true, tsconfigPath: "tsconfig.live.json" } } : {}),
   distDir: process.env.NEXT_DIST_DIR || ".next",   // npm run guard builds into .next-guard, so a running dev server is not disturbed
   // native tools used by the content studio: keep them out of the bundle so their binaries are found at run time
-  serverExternalPackages: ["ffmpeg-static", "@resvg/resvg-js", "sharp"],
+  serverExternalPackages: ["ffmpeg-static", "@resvg/resvg-js", "sharp", "nodemailer", "imapflow"],
   // uploads of clips go through the middleware that checks the login; its default body limit is 10 MB (the library takes up to 300 MB per file)
   experimental: { middlewareClientMaxBodySize: "310mb" },
   // no other site may show KCMAS inside its own page, and links from here do not tell where they came from

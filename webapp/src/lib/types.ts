@@ -193,7 +193,7 @@ export interface Lead {
   flags: string[];
   verification?: { checkedAt: string; found: boolean; error?: boolean; lei?: string; legalName?: string; country?: string; entityStatus?: string; matchPct?: number; note?: string };
   scan?: { checkedAt: string; ok: boolean; title?: string; description?: string; emails: string[]; terms: string[]; note?: string };
-  outreach: { step: number; at: string }[];
+  outreach: { step: number; at: string; mail?: string /* sent by KCMAS itself */ }[];
   nextAction?: string;                // ISO date
   prospect?: import("./sales/types").Prospect;   // found by the buyer researcher: the claim, its source and whether the page confirms it
   createdAt: string;

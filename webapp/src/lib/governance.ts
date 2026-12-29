@@ -5,9 +5,11 @@ import { emit } from "./agents/bus";
 import { applyFix } from "./ops/fixes";
 import { syncLeads, getLead, setStage, mergeLeads, leadOfBuyer } from "./agents/registry";
 import { buyerKey, buyerOf } from "./agents/customer";
+import { missingYes, queue, sendCheck, type SendAsk } from "./mail/outbox";
+import { offerFor, offTopic } from "./sales/offer";
 import { editableText, recordFeedback, similarity, codeLabel, type RejectCode } from "./feedback";
 
-export interface DecideOpts { confirmLarge?: boolean; reason?: { code: RejectCode; text?: string }; editedText?: string; system?: boolean }
+export interface DecideOpts { confirmLarge?: boolean; reason?: { code: RejectCode; text?: string }; editedText?: string; system?: boolean; send?: SendAsk /* KCMAS sends the letter itself */ }
 
 /** An approved message counts as sent, so the conversation knows it is the buyer's turn and a follow-up comes when he stays silent. Logged once, also when
  *  the owner logs the same text himself. Only for buyers whose conversation is kept. */
@@ -24,6 +26,10 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     if (before === undefined) throw new Error("This proposal cannot be edited here.");
     if (!edited) throw new Error("The edited text is empty.");
   }
+  // a letter: everything is checked before anything changes, so a refusal leaves the proposal as it was
+  const letter = p.action.type === "send_outreach" && decision === "approved" ? s.leads.find((x) => x.id === (p.action.data as { leadId?: string }).leadId) : undefined, step = ((p.action.data as { step?: number })?.step ?? 1) as 1 | 2 | 3;
+  if (letter && edited === undefined && p.detail && offTopic(p.detail, offerFor(letter))) throw new Error("This letter is about another charcoal than this company sells. KCMAS writes it again; look again in a few minutes, or change it yourself with Edit first.");
+  if (opts.send && decision === "approved") { if (!letter) throw new Error("KCMAS cannot send this one itself."); const why = missingYes(sendCheck(s, letter, edited ?? p.detail ?? "", step), opts.send); if (why) throw new Error(why); }
   p.status = decision; p.decidedAt = new Date().toISOString();
   if (decision === "rejected") p.reason = opts.reason ?? { code: "other" };
   const changed = edited !== undefined && edited !== before!.trim();
@@ -61,6 +67,7 @@ export function decide(s: Store, id: string, decision: "approved" | "rejected", 
     }
     case "send_outreach": {
       const l = s.leads.find((x) => x.id === d.leadId);
+      if (l && opts.send) { queue(s, p, l, step, opts.send); break; }
       if (l) {
         l.outreach.push({ step: d.step, at: new Date().toISOString() });
         if (["new", "verified"].includes(l.status)) l.status = "contacted";

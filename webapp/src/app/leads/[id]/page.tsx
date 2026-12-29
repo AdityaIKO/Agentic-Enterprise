@@ -3,7 +3,9 @@ import { notFound } from "next/navigation";
 import { load } from "@/lib/store";
 import { ActionButton, ProposalCard, LeadStatusForm } from "@/components/Actions";
 import { SendLetter } from "@/components/Letter";
-import { letterFor, letterOf } from "@/lib/sales/letter";
+import { letterFor } from "@/lib/sales/letter";
+import { clocks, letterToSend, outbox } from "@/lib/mail/outbox";
+import { MailRow } from "@/components/Outbox";
 import { Bar, Head, Sec } from "@/components/ui";
 import { mailNote } from "@/lib/sales/markets";
 import { dayOf } from "@/lib/format";
@@ -17,12 +19,13 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
   const { id } = await params, s = load(), l = s.leads.find((x) => x.id === id);
   if (!l) notFound();
   const props = s.proposals.filter((p) => p.status === "pending" && (p.action.data as any)?.leadId === id), next = (l.outreach.length + 1) as 1 | 2 | 3;
-  const last = s.proposals.filter((p) => p.status === "approved" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === id && p.detail).sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""))[0], v = l.verification, sent = last && letterFor(l, last.detail!);
+  const last = s.proposals.filter((p) => p.status === "approved" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === id && p.detail).sort((a, b) => (b.decidedAt ?? "").localeCompare(a.decidedAt ?? ""))[0], mails = outbox(s).filter((m) => m.leadId === id && m.status !== "stopped").reverse(), v = l.verification, sent = last && letterFor(l, last.detail!);
   return (
     <div>
       <Head title={l.companyName}>{[l.country, l.type, l.source].filter(Boolean).join(", ")}</Head>
-      {props.map((p) => <ProposalCard key={p.id} p={{ ...p, letter: letterOf(s, p) }} />)}
-      {last && <div className="card pending"><b>Approved, for you to send</b> <span className="mute">{mailNote(l.country)}</span>{sent && <SendLetter l={sent} />}</div>}
+      {props.map((p) => <ProposalCard key={p.id} p={{ ...p, letter: letterToSend(s, p) }} />)}
+      {mails.map((m) => <MailRow key={m.id} m={{ ...m, name: l.companyName, country: l.country, ...clocks(m.sentAt ?? m.at, l.country) }} />)}
+      {last && !mails.some((m) => m.proposalId === last.id) && <div className="card pending"><b>Approved, for you to send</b> <span className="mute">{mailNote(l.country)}</span>{sent && <SendLetter l={sent} />}</div>}
       <div className="split">
         <div>
           <div className="card"><dl className="kv"><div><dt>Contact</dt><dd>{l.contactName ?? "-"} <span className="mute">{l.contactTitle}</span></dd></div><div><dt>E-mail</dt><dd>{l.email ? <a href={`mailto:${l.email}`}>{l.email}</a> : "-"}</dd></div><div><dt>Website</dt><dd><Web url={l.website} /></dd></div><div><dt>LinkedIn</dt><dd><Web url={l.linkedinUrl} /></dd></div>

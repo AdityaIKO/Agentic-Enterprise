@@ -14,7 +14,7 @@ export const ACTIONS_HARD_BLOCK = ["pay_supplier", "transfer_money", "change_ban
 export const RECORD_ONLY = ["send_reminder", "publish_content", "reply_to_buyer", "price_exception"];
 
 /** 3. Events: types that existed at the freeze. Names are domain.past_tense_verb, lower case. */
-export const EVENTS = ["market.news", "inquiry.received", "quote.proposed", "proposal.decided", "freight.rate_added", "supplier.changed", "shipment.decision_changed", "orders.at_risk", "routine.completed", "content.brief", "content.ready", "content.packaged", "prospects.found"];
+export const EVENTS = ["market.news", "outreach.answered", "inquiry.received", "quote.proposed", "proposal.decided", "freight.rate_added", "supplier.changed", "shipment.decision_changed", "orders.at_risk", "routine.completed", "content.brief", "content.ready", "content.packaged", "prospects.found"];
 export const EVENT_NAME = /^[a-z]+(\.[a-z_]+)+$/;
 
 /** 5. The store: required keys never change; every key added after the freeze is optional. */
