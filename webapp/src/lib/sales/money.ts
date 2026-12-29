@@ -11,7 +11,7 @@ import { dealOf, turn, hoursSince } from "../leads/conversation";
 import { urgencyOf } from "../leads/interest";
 import { isExamplePrice } from "../leads/fill";
 import { MOQ } from "../agents/rfq";
-import { seedStore } from "../seed";
+import { exampleLead, exampleOrder } from "../demo";
 
 /** Chance that a lead at this stage becomes an order, before the owner's own results count. Assumptions, from typical cold B2B trade. */
 export const PRIOR: Partial<Record<Stage, number>> = { new: 0.02, engaged: 0.05, specs_known: 0.1, quoted: 0.15, negotiating: 0.25, sample: 0.35 };
@@ -29,11 +29,8 @@ export function winRate(s: Store, stage: Stage, origin: LeadRecord["origin"] = "
   const prior = PRIOR[stage] ?? 0.02, weight = Math.max(WEIGHT, 1 / prior); return { p: (prior * weight + won) / (weight + n), n, won };
 }
 
-let shipped: { orders: Set<string>; leads: Set<string> } | null = null;
-const demo = () => { if (!shipped) { const d = seedStore(); shipped = { orders: new Set(d.orders.map((o) => `${o.id}|${o.buyer}`)), leads: new Set(d.leads.map((l) => l.id)) }; } return shipped; };
 /** The records the app ships with to show how it works. They never lead to an automatic step. */
-export const sampleOrder = (o?: { id: string; buyer: string }) => !!o && demo().orders.has(`${o.id}|${o.buyer}`);
-export const sampleLead = (l?: Lead) => !!l && l.source === "sample" && demo().leads.has(l.id);
+export const sampleOrder = exampleOrder, sampleLead = exampleLead;
 /** From the "Simulate an inquiry" button of the Office. */
 export const sampleInquiry = (i?: Inquiry) => i?.source?.from === "SAMPLE";
 function sample(s: Store, r: LeadRecord) { const iq = s.inquiries.filter((i) => i.leadId === r.id); if (iq.length && iq.every(sampleInquiry)) return true; const l = r.prospectId ? s.leads.find((x) => x.id === r.prospectId) : undefined; if (sampleLead(l)) return true; const o = s.orders.filter((x) => x.leadId === r.id); return o.length > 0 && o.every(sampleOrder); }

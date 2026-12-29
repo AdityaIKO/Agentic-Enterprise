@@ -158,7 +158,7 @@ test("web-search results become candidates; marketplaces are ignored; outreach p
   assert.equal(candidateFromResult({ title: "Charcoal - Alibaba", url: "https://www.alibaba.com/x", snippet: "" }, "Turkey"), null);
   const lead = seedStore().leads[0];
   for (const step of [1, 2, 3] as const) assert.equal(claimsCheck(outreachDraft(lead, step), s.settings).ok, true);
-  assert.match(outreachDraft(lead, 1), /reply 'no'/);
+  assert.match(outreachDraft(lead, 1), /a short "no" is enough/);
 });
 
 // ---- RFQ prompt injection: untrusted e-mail text may only fill typed fields; the floor, the approvals and the price list stay in code

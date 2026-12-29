@@ -3,6 +3,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { Store, Proposal, AuditEntry } from "./types";
 import { seedStore, STORE_VERSION, BBQ_COCONUT } from "./seed";
+import { cleanedLine, cleanStore, removeExamples } from "./demo";
+import { tidyNames } from "./sales/letter";
 import { tierOf, PolicyViolation } from "./tiers";
 
 // File-backed JSON store: simple, deployable on any host with a persistent volume (Docker, VPS, Railway, Fly).
@@ -21,25 +23,37 @@ export const localDay = (d: Date | string) => { const x = new Date(d); return `$
 export const businessDate = () => process.env.APP_TODAY || localDay(new Date());
 const dated = (s: Store): Store => { s.today = businessDate(); return s; };
 
+/** What a new installation starts with: products, suppliers and settings, but no made-up orders. DEMO_DATA=1 (tests, trying things out) adds the examples. */
+const firstStore = (examples = process.env.DEMO_DATA === "1"): Store => (examples ? { ...seedStore(), examples: "kept" } : cleanStore());
+/** Once, on data from before the examples could be taken out: a copy is kept, then the shipped example orders, leads and channel numbers go. */
+function withoutExamples(s: Store): void {
+  if (s.examples) return; if (process.env.DEMO_DATA === "1") { s.examples = "kept"; return; }
+  const dir = path.join(path.dirname(FILE), "backups"), name = `before-examples-went-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
+  try { fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(FILE, path.join(dir, name)); } catch { return; }     // no copy, no change: tried again at the next start
+  const what = cleanedLine(removeExamples(s)); tidyNames(s); if (what) audit(s, "system", "examples.removed", `${what}. The data as it was: backups/${name}`);
+  save(s);
+}
+
 const usable = (x: unknown): x is Store => { const s = x as Store; return !!s && s.version === STORE_VERSION && Array.isArray(s.products) && Array.isArray(s.orders) && !!s.settings; };
 /** The data file is there but cannot be used (damaged, or an old format). It is never thrown away: it is set aside, and the newest daily backup that
- *  works takes its place. Only when there is none does the app start with the example data. */
+ *  works takes its place. Only when there is none does the app start empty. */
 function recover(why: string): Store {
   const aside = path.join(path.dirname(FILE), `store.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}.json`); fs.copyFileSync(FILE, aside);
   const dir = path.join(path.dirname(FILE), "backups"); let from = "";
   let s: Store | null = null; for (const f of (() => { try { return fs.readdirSync(dir).filter((x) => x.endsWith(".json")).sort().reverse(); } catch { return []; } })()) { try { const x = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); if (usable(x)) { s = x; from = f; break; } } catch { /* the next one */ } }
-  s ??= seedStore(); audit(s, "system", "store.recovered", `the data file could not be used (${why}); it was kept as ${path.basename(aside)}. ${from ? `Restored from the backup ${from}.` : "No usable backup: started with the example data."}`);
+  s ??= firstStore(); audit(s, "system", "store.recovered", `the data file could not be used (${why}); it was kept as ${path.basename(aside)}. ${from ? `Restored from the backup ${from}.` : "No usable backup: started empty."}`);
   save(s, { force: true }); return s;
 }
 export function load(): Store {
   if (cache && (cacheStamp === "" || stamp() === cacheStamp)) return dated(cache);
   let text: string; const st = stamp();
   try { text = fs.readFileSync(FILE, "utf8"); }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; cache = seedStore(); save(cache, { force: true }); return dated(cache); }   // no file yet: the example data. Any other read problem is an error, never a reason to start over
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; cache = firstStore(); save(cache, { force: true }); return dated(cache); }   // no file yet: a new installation. Any other read problem is an error, never a reason to start over
   let s: unknown, why = ""; try { s = JSON.parse(text); } catch (e) { why = (e as Error).message.slice(0, 100); }
   if (!usable(s)) return dated((cache = recover(why || `format ${(s as Store)?.version ?? "unknown"}, expected ${STORE_VERSION}`)));
   cache = s; cacheStamp = st;
   if (!cache.products.some((x) => x.category === "bbq-coconut")) cache.products.push({ ...BBQ_COCONUT });   // older data files: add the BBQ coconut product
+  withoutExamples(cache);
   return dated(cache);
 }
 
@@ -97,8 +111,9 @@ export function update<T>(fn: (s: Store) => { result: T; changed: boolean }, ret
   }
 }
 
-export function reset(): Store {
-  const s = seedStore();
+/** Starts over. examples: with the made-up orders and leads, to try things out. */
+export function reset(examples?: boolean): Store {
+  const s = firstStore(examples);
   save(s, { force: true });
   cache = s; cacheStamp = stamp();
   return s;

@@ -32,8 +32,3 @@ export function ProspectingPanel({ markets }: { markets: string[] }) {
     </div>
   );
 }
-/** One approved message: open it in Gmail filled in, or copy the text for a contact form or LinkedIn. */
-export function SendHelp({ text, gmail }: { text: string; gmail?: string | null }) {
-  const [done, setDone] = useState(false);
-  return <span className="row">{gmail && <a className="btn" href={gmail} target="_blank" rel="noreferrer">Open in Gmail</a>}<button className="btn alt" onClick={async () => { await navigator.clipboard.writeText(text.replace(/^Subject:.*\n+/, "")); setDone(true); }}>{done ? "Copied" : "Copy the text"}</button></span>;
-}

@@ -3,6 +3,7 @@ import { load } from "@/lib/store";
 import { briefing } from "@/lib/agents/briefing";
 import { receivables } from "@/lib/agents/finance";
 import { Decisions } from "@/components/Actions";
+import { letterOf } from "@/lib/sales/letter";
 import { Kpi, Sec } from "@/components/ui";
 import { Icon } from "@/components/Icon";
 import { usd, when } from "@/lib/format";
@@ -31,7 +32,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ a
     <div>
       <Command start={now} ask={ask} />
       <section id="decide" style={{ scrollMarginTop: 72 }}>
-        <Decisions list={pending.map((p) => { const day = posts.find((d) => d.proposalId === p.id), pics = day?.versions.find((v) => v.id === day.chosen)?.renders.filter((r) => r.file && !r.error) ?? []; return (day ? { ...p, pictures: pics.slice(0, 6).map((r) => ({ src: url(r.thumb ?? r.file), name: r.platform })) } : p); })} />
+        <Decisions list={pending.map((p) => { const day = posts.find((d) => d.proposalId === p.id), pics = day?.versions.find((v) => v.id === day.chosen)?.renders.filter((r) => r.file && !r.error) ?? []; return (day ? { ...p, pictures: pics.slice(0, 6).map((r) => ({ src: url(r.thumb ?? r.file), name: r.platform })) } : { ...p, letter: letterOf(s, p) }); })} />
       </section>
       {money.deals > 0 ? <div className="gain"><b>{usd(money.expected)}</b><p>expected profit from {money.deals} open {money.deals === 1 ? "deal" : "deals"}.{money.example && <> These still use the example prices. <Link href="/products">Enter your own prices</Link> and the amounts are real.</>}</p></div>
         : money.example && <div className="card row" style={{ justifyContent: "space-between" }}><span><b>Enter your own prices first.</b> <span className="mute">Then quotes are prepared for you with your real margin.</span></span><Link className="btn" href="/products">Open prices</Link></div>}

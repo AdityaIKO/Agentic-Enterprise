@@ -4,6 +4,7 @@
  *   6. the best get a message written and reviewed (outreach.ts), which waits for the owner as a proposal. The second and third message
  *   are prepared by the autopilot when their day comes. All slow work happens outside the data transaction; nothing is sent from here. */
 import type { Lead, Store } from "../types";
+import { gmailLink, joinLetter, plainCompany, splitLetter } from "./letter";
 import { load, transact, uid, audit, propose, localDay } from "../store";
 import { aiResearch, obj, str, oneOf, arr } from "../ai/gateway";
 import { withBrief } from "../agents/briefs";
@@ -40,7 +41,7 @@ export function proposeOutreach(s: Store, l: Lead, step: 1 | 2 | 3, m: Outreach)
   return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`,
     summary: [`Send to: ${l.email ? `${l.email}${p && !p.emailSeen ? " (not seen on their site: check it)" : ""}` : l.website ? `the contact form on ${l.website}` : l.linkedinUrl ?? "(add a contact)"}. ${mailNote(l.country)}`,
       p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", routeNote(s, l.country) ? `Market watch: ${routeNote(s, l.country)!.title}. The letter promises no delivery.` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n"),
-    detail: `Subject: ${m.subject}\n\n${m.body}`, action: { type: "send_outreach", data: { leadId: l.id, step } } });
+    detail: joinLetter(m.subject, m.body), action: { type: "send_outreach", data: { leadId: l.id, step } } });
 }
 const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);
 
@@ -65,7 +66,7 @@ export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]
       for (const c of found.value?.companies ?? []) { const why = detectInjection(`${c.name} ${c.evidence}`).flagged ? "its page text tries to give instructions" : refuse(c, arm.market, load()) ?? (good.some((x) => publicUrl(x.website)?.hostname === publicUrl(c.website)?.hostname && c.website) ? "twice in the same result" : null); if (why) run.rejected.push({ name: c.name.slice(0, 90), why }); else good.push(c); }
       const ready = await Promise.all(good.map(async (c) => {
         const [k, legal] = await Promise.all([checkCandidate(c, f), (d.legal ?? gleifLookup)(c.name, arm.market, f).catch(() => undefined)]);
-        const l = toLead(c, arm.market, uid("LD")); l.prospect = { runId: run.id, arm: run.arm, evidence: c.evidence.slice(0, 700), evidenceUrl: c.evidenceUrl, fit: (["strong", "possible", "weak"] as const).find((x) => x === c.fit), seen: k.seen, emailSeen: k.emailSeen };
+        const l = toLead({ ...c, name: plainCompany(c.name) }, arm.market, uid("LD")); l.prospect = { runId: run.id, arm: run.arm, evidence: c.evidence.slice(0, 700), evidenceUrl: c.evidenceUrl, fit: (["strong", "possible", "weak"] as const).find((x) => x === c.fit), seen: k.seen, emailSeen: k.emailSeen };
         l.scan = k.scan; l.email = k.email ?? (k.seen === "not reachable" && /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(c.email.trim()) ? c.email.trim().toLowerCase() : undefined); if (legal && !legal.error) l.verification = legal;
         return l;
       }));
@@ -118,7 +119,4 @@ export async function salesTick(now = new Date(), d: Deps = {}): Promise<RunRepo
   return r;
 }
 /** Where the owner can send an approved message with one tap: his own Gmail with everything filled in. Only where e-mail is acceptable and the address is known. */
-export function mailLink(l: Lead, detail: string, max = 7500): string | null {
-  if (!l.email || marketOf(l.country)?.mail === "consent") return null; const m = detail.match(/^Subject:\s*(.*)\n+([\s\S]*)$/); if (!m) return null;
-  const head = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(l.email)}&su=${encodeURIComponent(m[1])}`, full = `${head}&body=${encodeURIComponent(m[2])}`; return full.length <= max ? full : head;   // too long for the caller: address and subject only, the text is pasted
-}
+export function mailLink(l: Lead, detail: string, max = 7500): string | null { const m = splitLetter(detail); return !l.email || !m || marketOf(l.country)?.mail === "consent" ? null : gmailLink(l.email, m.subject, m.body, max); }

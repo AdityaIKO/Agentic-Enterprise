@@ -16,6 +16,10 @@ export interface Supplier {
   reliability: number;         // 0..1 share of orders delivered on time and in spec
   paymentTerms: string;        // free text; unknown until you enter it
   active: boolean;
+  contact?: string;            // who to call or write to
+  phone?: string;
+  email?: string;
+  notes?: string;
   rest?: "in" | "add";         // the 14 days charcoal must rest before packing: already in the days above, or to be added. Unknown until you say so
 }
 
@@ -118,6 +122,7 @@ export interface Channel {
   id: string;
   name: string;
   spendUsd: number;
+  spendIdr?: number;           // as the owner typed it; spendUsd follows from it
   qualifiedRfqs: number;
 }
 
@@ -209,6 +214,7 @@ export interface BuyerProfile {
   suggestion?: { t: string; text: string };   // the last reply the Leads bot suggested, compared with what the owner actually sent
   doNotContact?: boolean;       // owner stopped follow-ups for this buyer
   greetedAt?: string; greetError?: string;   // the automatic first WhatsApp reply (leads/greet.ts): when it went out, or why it failed
+  alias?: string;               // the name they use on WhatsApp
   phone?: import("./contacts").SealedPhone;   // WhatsApp number: masked for display, hash for matching, sealed for the owner (see contacts.ts)
   country?: string;             // from the phone's country code (display and language hint only)
   thread?: import("./leads/conversation").ThreadMsg[];   // the conversation both ways (buyer messages and what the owner sent), newest last, capped
@@ -223,6 +229,7 @@ export interface Store {
   buyers?: Record<string, BuyerProfile>;        // customer memory (see agents/customer.ts)
   shipmentDecisions?: Record<string, string>;   // last recommended roll-over action per shipment
   rev?: number;                // revision for optimistic locking (see store.ts)
+  examples?: "kept" | "removed";              // the shipped example records: kept on purpose (tests, trying things out), or taken out (demo.ts)
   contentAssets?: import("./content/types").ContentAsset[];   // photo, video and music library for content (files under data/media)
   contentDays?: import("./content/types").ContentDay[];       // one content plan per day: brief, versions, reviews, decision
   reliability?: import("./agents/reliability").ReliabilityState;   // Division 7: last check, findings, what was already reported
@@ -231,7 +238,7 @@ export interface Store {
   feedback?: import("./feedback").Feedback[];   // owner's reasons, edits and changes to suggestions, per agent
   agentRules?: import("./feedback").AgentRule[]; // rules learned from that feedback; active only once the owner confirms
   routineRuns?: Record<string, string>;         // last local day (YYYY-MM-DD) each daily routine ran, so it runs once per day
-  wa?: { seen: string[]; sent: string[]; lastIn?: string; lastError?: string };   // WhatsApp ids already handled (Meta retries) and sent by the app (to skip their echoes)
+  wa?: { seen: string[]; sent: string[]; lastIn?: string; lastError?: string; no?: string[] /* numbers that are not buyers, as codes */; own?: string /* our own business number, digits */; historyAt?: string };   // WhatsApp ids already handled (Meta retries) and sent by the app (to skip their echoes)
   vessels?: Record<string, import("./agents/vessel").VesselTrack>;   // per shipment id: the vessel it sails on and its AIS positions (agents/vessel.ts)
   blChecks?: Record<string, import("./agents/blcheck").BlCheck>;      // per shipment id: the last B/L draft checked against the order
   sales?: import("./sales/types").SalesData;                         // workstream 2: prospecting runs, autopilot, the day's plan (lib/sales)

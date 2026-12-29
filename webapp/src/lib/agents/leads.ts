@@ -1,3 +1,4 @@
+import { plainCompany } from "../sales/letter";
 import type { Lead, Settings } from "../types";
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -195,12 +196,12 @@ export function candidateFromResult(res: { title: string; url: string; snippet: 
 // ASSUMPTION (edit freely): which product line to lead with per market.
 const LEAD_PRODUCT: Record<string, string> = { "Saudi Arabia": "coconut shisha charcoal", "United Arab Emirates": "coconut shisha charcoal", Turkey: "coconut shisha charcoal", Germany: "coconut shisha charcoal", Netherlands: "coconut shisha charcoal", "South Korea": "sawdust charcoal and hardwood charcoal for BBQ", Japan: "hardwood charcoal for BBQ" };
 
+/** The plain letter when no model wrote one. No fact that is not certain, and the company's name the way one writes to it. */
 export function outreachDraft(l: Lead, step: 1 | 2 | 3): string {
-  const prod = LEAD_PRODUCT[l.country] ?? "coconut shisha, sawdust and hardwood charcoal";
-  const who = l.contactName ? l.contactName.split(" ")[0] : "Sir/Madam";
-  const opt = "If this is not relevant for you, just reply 'no' and I will not contact you again.";
-  if (step === 1) return [`Subject: ${prod} from Indonesia: full-container supply for ${l.companyName}`, "", `Dear ${who},`, "", `I am writing from PT. Kraka Coal Indonesia. We export ${prod}, lab-verified per batch, in full containers (FOB Central Java, CIF/CFR on request).`, `I noticed ${l.companyName} works with charcoal${l.type === "importer" || l.type === "distributor" ? " as an importer/distributor" : ""}; if you are looking at new supply, I can send our grades, specifications and a price list.`, "", opt, "", "Best regards,", "PT. Kraka Coal Indonesia"].join("\n");
-  if (step === 2) return [`Subject: Re: ${prod} for ${l.companyName}`, "", `Dear ${who},`, "", "Following up on my earlier message. Would a specification sheet and a quote for one container (20ft or 40ft) be useful? Tell me your grade, quantity and destination port and I will reply promptly.", "", opt, "", "Best regards,", "PT. Kraka Coal Indonesia"].join("\n");
-  return [`Subject: Last note: charcoal supply for ${l.companyName}`, "", `Dear ${who},`, "", "I will not keep writing. If you source charcoal in the coming months, our grades and price list are available on request.", "", "Best regards,", "PT. Kraka Coal Indonesia"].join("\n");
+  const prod = LEAD_PRODUCT[l.country] ?? "coconut shisha, sawdust and hardwood charcoal", name = plainCompany(l.companyName), first = l.contactName?.trim().split(" ")[0] ?? "", who = first ? (/^.\.?$/.test(first) ? l.contactName!.trim() : first) : `${name} team`, sign = ["Kind regards,", "Iko, PT Kraka Coal Indonesia", "krakacoal.com"];
+  const opt = "If this is not relevant for you, a short \"no\" is enough and I will not write again.";
+  if (step === 1) return [`Subject: ${prod.charAt(0).toUpperCase()}${prod.slice(1)} from Indonesia`, "", `Dear ${who},`, "", `I am writing from PT Kraka Coal Indonesia in Central Java. We export ${prod} by the full container, FOB Central Java or delivered to your port, and every batch is checked in a laboratory.`, "", `${name} works with charcoal${l.type === "importer" || l.type === "distributor" ? " as an importer or distributor" : ""}. Shall I send you our grades and the specification, so that you can compare them with what you buy now?`, "", opt, "", ...sign].join("\n");
+  if (step === 2) return [`Subject: Re: ${prod} from Indonesia`, "", `Dear ${who},`, "", "I wrote to you some days ago. Would a specification sheet and an offer for one container (20 ft or 40 ft) help you? Tell me the grade, the quantity and your port.", "", opt, "", ...sign].join("\n");
+  return [`Subject: Charcoal for ${name}, my last note`, "", `Dear ${who},`, "", "I will not keep writing. If you look for charcoal in the coming months, our grades and prices are one message away.", "", ...sign].join("\n");
 }
 export const FOLLOWUP_DAYS = [0, 4, 10];
