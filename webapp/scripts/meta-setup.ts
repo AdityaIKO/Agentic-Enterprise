@@ -1,9 +1,10 @@
-/** npm run meta:setup: connects KCMAS to your Facebook Page and Instagram. You paste the token and the app secret (they stay hidden); it finds the Page and
- *  the Instagram account, checks the permissions and fills in the META lines and PUBLIC_BASE_URL in webapp/.env. Other lines are left alone.
+/** npm run meta:setup: connects KCMAS to your Facebook Page and Instagram. You paste the token and the app secret (they stay hidden); it finds the Page,
+ *  the Instagram account and the ad account, checks the permissions and fills in the META lines and PUBLIC_BASE_URL in webapp/.env. Other lines are left alone.
  *  It only reads at Meta: nothing is posted. Run it again when the token has ended. */
 import fs from "node:fs";
 import path from "node:path";
 import { checkMeta, plain, HELPFUL } from "../src/lib/meta/setup";
+import { adAccounts, adsProblem } from "../src/lib/ads/meta";
 import { ask, secret, Stop } from "./ask";
 
 const FILE = process.env.ENV_FILE || path.join(process.cwd(), ".env"), EXAMPLE = path.join(process.cwd(), ".env.example"), HOME = "https://ops.krakacoal.com";
@@ -26,6 +27,7 @@ async function main() {
   if (!page.canPost) fix.push("The KCMAS user may see the Page but not post on it. Assign the Page again with content turned on.");
   if (page.instagram) console.log(`ok     Instagram: ${page.instagram.username ? `@${page.instagram.username}` : page.instagram.id}`); else fix.push("No Instagram business account is linked to this Page. Link it in Meta Business Suite, Settings, and give the KCMAS user the Instagram account too.");
   if (c.missing?.length) fix.push(`The token has no permission for: ${c.missing.join(", ")}. Generate it again with these ticked.`); else if (c.missing) console.log("ok     permissions for posting"); else note.push("Meta did not say which permissions the token has. The first post will show it.");
+  await adAccounts({ token, secret: app, version }).then((l) => { if (l.length) console.log(`ok     ad account: ${l[0].name} (${l[0].currency})${l.length > 1 ? `, and ${l.length - 1} more: pick one on the Marketing page` : ""}`); else note.push("No ad account is assigned to the KCMAS user, so the Marketing page stays without Meta's numbers. In Business settings, System users, KCMAS: Assign assets, Ad accounts, View performance. Then run this again."); }, (e) => { if (!c.helpful.includes("ads_read")) note.push(`Ads: ${adsProblem(e)}`); });
   for (const h of c.helpful) note.push(`Without ${h}, ${HELPFUL[h]}.`);
   if (c.endsAt) note.push(`This token ends on ${c.endsAt.toISOString().slice(0, 10)}. Generate a new one before that day and run this again.`); else if (c.missing) console.log("ok     the token has no end date");
 

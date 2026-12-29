@@ -3,7 +3,7 @@
 import { graph, MetaError, type MetaConfig, type Transport } from "./graph";
 
 export const NEEDED = ["pages_show_list", "pages_read_engagement", "pages_manage_posts", "instagram_basic", "instagram_content_publish"];
-export const HELPFUL: Record<string, string> = { instagram_manage_insights: "the studio cannot read back how many people saw a post", ads_read: "Instagram can refuse a post when the Page is managed through a business portfolio" };
+export const HELPFUL: Record<string, string> = { instagram_manage_insights: "the studio cannot read back how many people saw a post", ads_read: "the Marketing page cannot show your ads, and Instagram can refuse a post when the Page is managed through a business portfolio" };
 
 export interface MetaPage { id: string; name: string; instagram?: { id: string; username?: string }; canPost: boolean }
 export interface MetaCheck { pages: MetaPage[]; missing: string[] | null; helpful: string[]; endsAt?: Date }

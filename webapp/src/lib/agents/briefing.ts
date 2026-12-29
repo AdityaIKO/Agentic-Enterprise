@@ -1,3 +1,4 @@
+import { lastsDays } from "../ads/live";
 import type { Store } from "../types";
 import { receivables, cashGap } from "./finance";
 import { shipmentRisk } from "./logistics";
@@ -66,7 +67,9 @@ export function briefing(s: Store): BriefItem[] {
   if (fu) out.push({ agent: "Follow-up agent", priority: 2, text: `${fu} buyer(s) went quiet and need a follow-up.`, href: "/followups" });
   const gap = cashGap(s);
   if (gap.totalGapUsd > 0) out.push({ agent: "Finance", priority: 2, text: `Producer payments for open orders exceed down payments received by about USD ${gap.totalGapUsd.toLocaleString("en-US")}.`, href: "/finance" });
-  const plan = budgetPlan(s.channels, 500);
+  const left = lastsDays(s, "meta"), ad = s.ads?.live?.meta; if (left !== null && left <= 3) out.push({ agent: "Marketing", priority: 1, text: `The money on the Meta ad account lasts about ${left} more ${left === 1 ? "day" : "days"}. Top up if the ads should go on.`, href: "/marketing" });
+  if (ad?.account?.problem) out.push({ agent: "Marketing", priority: 1, text: `${ad.account.problem} (Meta Ads).`, href: "/marketing" }); else if (ad?.error && ad.at) out.push({ agent: "Marketing", priority: 2, text: "Meta no longer gives KCMAS the ad results. Marketing says why.", href: "/marketing" });
+  const plan = budgetPlan(s.channels.filter((c) => c.spendUsd > 0), 500);
   const best = [...plan].sort((a, b) => b.probBestPct - a.probBestPct)[0];
   const mt = marginTable(s.products).sort((x, y) => y.marginPerContainer - x.marginPerContainer)[0];
   if (mt) out.push({ agent: "Pricing", priority: 3, text: `Highest margin per 40ft container: ${mt.product.name} (USD ${mt.marginPerContainer.toLocaleString("en-US")}, markup ${mt.markupPct}%).`, href: "/products" });

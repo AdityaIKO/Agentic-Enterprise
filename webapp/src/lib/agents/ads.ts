@@ -1,7 +1,7 @@
 /** Ad results: Meta Ads Manager and Google Ads report exports (CSV), joined to the Lead registry.
  *  Ads Manager counts conversations; the registry knows which of those buyers became real leads. Joining the two gives the cost per lead at
  *  each stage, so the budget can follow buyer quality, not just cheap conversations. Read-only: the agent reads results and suggests a
- *  budget split; the owner changes ads himself. A live API connection can feed the same rows later. */
+ *  budget split; the owner changes ads himself. The same rows are filled by themselves once Meta or Google Ads is connected (lib/ads). */
 import type { Store } from "../types";
 import { audit } from "../store";
 import { budgetPlan, type BudgetRow } from "./marketing";
@@ -9,12 +9,13 @@ import { liveRecords, STAGES } from "./registry";
 
 export type AdSource = "meta" | "google";
 export interface AdRow {
+  cid?: string;               // the platform's own campaign number, when the row came by itself (ads/live.ts)
   source: AdSource; day: string; campaign: string; adset: string; ad: string; age: string; gender: string;
   spend: number; currency: string; impressions: number; reach: number; clicks: number;
   results: number;            // Meta: messaging conversations started; Google: conversions
 }
 export interface AdImport { id: string; t: string; file: string; source: AdSource; rows: number; from: string; to: string; replaced: number }
-export interface AdData { imports: AdImport[]; rows: AdRow[]; countries?: Record<string, string[]> }
+export interface AdData { imports: AdImport[]; rows: AdRow[]; countries?: Record<string, string[]>; own?: string[] /* campaigns whose countries the owner typed */; account?: string /* the Meta ad account the owner picked */; live?: Partial<Record<AdSource, import("../ads/live").AdLive>> }
 
 /** RFC 4180 CSV: quotes, commas and line breaks inside quotes. */
 export function parseCsv(text: string): string[][] {
@@ -137,8 +138,9 @@ export function attribute(s: Store): Map<string, string> {
   return out;
 }
 
-export function campaignResults(s: Store): CampaignResult[] {
-  const rows = s.ads?.rows ?? [], att = attribute(s), recs = liveRecords(s);
+/** since: only the days from then on, and only the leads who first wrote from then on. */
+export function campaignResults(s: Store, since = ""): CampaignResult[] {
+  const rows = (s.ads?.rows ?? []).filter((r) => r.day >= since), att = attribute(s), recs = liveRecords(s).filter((r) => ((r.buyerId ? s.buyers?.[r.buyerId]?.firstSeen : undefined) ?? r.createdAt).slice(0, 10) >= since);
   const groups = new Map<string, AdRow[]>(); for (const r of rows) { const k = `${r.source}|${r.campaign}`; groups.set(k, [...(groups.get(k) ?? []), r]); }
   return [...groups.entries()].map(([k, rs]) => {
     const days = rs.map((r) => r.day).sort(), sum = (f: (r: AdRow) => number) => rs.reduce((a, r) => a + f(r), 0);
@@ -169,8 +171,8 @@ export function audienceCells(s: Store, minSpendShare = 0.03) {
 }
 
 /** Thompson sampling over campaigns, on qualified leads (specs known or further) when the registry has enough of them, else on conversations. */
-export function adBudget(s: Store, weeklyIdr: number): { basis: "qualified leads" | "conversations"; rows: BudgetRow[] } {
-  const c = campaignResults(s).filter((x) => x.spend > 0), rate = s.settings.idrPerUsd || 1;
+export function adBudget(s: Store, weeklyIdr: number, since = ""): { basis: "qualified leads" | "conversations"; rows: BudgetRow[] } {
+  const c = campaignResults(s, since).filter((x) => x.spend > 0), rate = s.settings.idrPerUsd || 1;
   const qualified = c.reduce((a, x) => a + x.specsKnown, 0), basis = qualified >= 5 ? "qualified leads" : "conversations";
   const toUsd = (v: number, cur: string) => (cur === "USD" ? v : v / rate);
   const plan = budgetPlan(c.map((x) => ({ id: x.campaign, name: x.campaign, spendUsd: toUsd(x.spend, x.currency), qualifiedRfqs: basis === "qualified leads" ? x.specsKnown : x.results })), toUsd(weeklyIdr, "IDR"));
