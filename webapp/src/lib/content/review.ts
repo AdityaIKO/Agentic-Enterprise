@@ -2,8 +2,8 @@
  *  the best version and asks for revisions when a problem can be fixed by re-editing. These are checklists, not opinions from a language model;
  *  the Linguist, Brand and Visual check experts are in board.ts. */
 import type { Settings } from "../types";
-import { platformById, captionCheck, type LangId, type Platform, type PlatformId } from "../agents/content";
-import { captionFor, slopIn } from "./copy";
+import { platformById, captionCheck, POSTED, type LangId, type Platform, type PlatformId } from "../agents/content";
+import { bilingual, captionFor, slopIn } from "./copy";
 import { daysSinceUse } from "./assets";
 import { STYLE, framed } from "./edit";
 import { layout, slotWords } from "./overlay";
@@ -17,6 +17,8 @@ const review = (role: Role, variant: "A" | "B", checks: Check[]): Review => ({ r
 const inside = (p: Platform, b: { y: number; h: number }) => b.y >= p.safeTop - 2 && b.y + b.h <= p.h - p.safeBottom + 2;
 const texts = (r: Render) => r.plan.slots.flatMap(slotWords);
 /** The caption of a day on one platform: the same opening line as the pictures. */
+/** What the post goes out with, English and Arabic together. */
+export const postCaption = (d: Pick<ContentDay, "angle" | "date"> & { params?: EditParams }, p: Product, pl: Platform) => bilingual(p, pl, { angle: d.angle, date: d.date, skip: d.params?.words });
 export const dayCaption = (d: Pick<ContentDay, "angle" | "date"> & { params?: EditParams }, p: Product, l: LangId, pl: Platform) => captionFor(p, l, pl, { angle: d.angle, date: d.date, skip: d.params?.words });
 
 export function editorReview(rs: Render[], variant: "A" | "B", library: ContentAsset[]): Review {
@@ -74,7 +76,8 @@ export function marketingReview(rs: Render[], variant: "A" | "B", day: ContentDa
   out.push(c("langs", lineLangs.every((l) => day.langs.includes(l)), "warn", `Captions do not cover all markets for this line (${lineLangs.join(", ")})`));
   for (const r of rs) {
     const p = platformById(r.platform), tag = p.name;
-    for (const l of day.langs) { const t = dayCaption(day, product, l, p); out.push(c(`${r.platform}:${l}:caption`, p.maxCaption === 0 || (t.length <= p.maxCaption && (t.match(/#/g) ?? []).length <= p.maxHashtags), "fail", `${tag} (${l}): caption too long or too many hashtags`)); }
+    const fit = (t: string) => p.maxCaption === 0 || (t.length <= p.maxCaption && (t.match(/#/g) ?? []).length <= p.maxHashtags); out.push(c(`${r.platform}:post:caption`, fit(postCaption(day, product, p)), "fail", `${tag}: caption too long or too many hashtags`));
+    for (const l of day.langs.filter((x) => !POSTED.includes(x))) out.push(c(`${r.platform}:${l}:caption`, fit(dayCaption(day, product, l, p)), "fail", `${tag} (${l}): caption too long or too many hashtags`));
     const cta = r.kind === "video" ? r.plan.slots.at(-1)?.role === "end" : p.maxCaption > 0 || !!r.plan.slots[0]?.cta;
     out.push(c(`${r.platform}:cta`, cta, "fail", `${tag}: no call to action`));
     out.push(c(`${r.platform}:hooktext`, !!r.plan.slots[0]?.text.length, "warn", `${tag}: opening has no words`));
@@ -84,7 +87,7 @@ export function marketingReview(rs: Render[], variant: "A" | "B", day: ContentDa
 }
 
 export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentDay, product: Product, s: Pick<Settings, "verifiedClaims" | "maxDiscountPct" | "minMarkupPct" | "bagKg" | "largeOrderContainers40ft" | "idrPerUsd" | "priorityMarkets">): Review {
-  const out: Check[] = [], all = [...new Set(rs.flatMap(texts))], caps = rs.flatMap((r) => day.langs.map((l) => dayCaption(day, product, l, platformById(r.platform)))).filter(Boolean);
+  const out: Check[] = [], all = [...new Set(rs.flatMap(texts))], caps = rs.flatMap((r) => [postCaption(day, product, platformById(r.platform)), ...day.langs.map((l) => dayCaption(day, product, l, platformById(r.platform)))]).filter(Boolean);
   const claims = [...all, ...caps].map((t) => captionCheck(t, s as Settings)).filter((x) => !x.ok);
   out.push(c("claims", !claims.length, "fail", `Claims check: ${[...new Set(claims.flatMap((x) => x.flags))].join(", ")}`));
   const pushy = caps.map(slopIn).filter(Boolean); out.push(c("plain", !pushy.length, "fail", `A caption uses an advertising phrase or symbol: "${pushy[0]}"`));
@@ -96,15 +99,15 @@ export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentD
 export const versionScore = (reviews: Review[]) => ({ score: +reviews.reduce((s, r) => s + r.score, 0).toFixed(1), pass: reviews.every((r) => r.pass) });
 
 /** Autopilot: what must not go out unseen, and why. A failed check on one platform holds that post only; one that touches everything holds the day.
- *  Only the first caption language counts here, because that is the one KCMAS posts. */
-export function holds(v: Pick<Version, "reviews" | "renders">, langs: LangId[]): { all?: string; held: Partial<Record<PlatformId, string>> } {
+ *  Only the languages KCMAS posts count here (English and Arabic, together in one caption); the others are for the owner to copy. */
+export function holds(v: Pick<Version, "reviews" | "renders">, langs: LangId[] = POSTED): { all?: string; held: Partial<Record<PlatformId, string>> } {
   const held: Partial<Record<PlatformId, string>> = {}, plats = v.renders.map((r) => r.platform), hold = (ps: PlatformId[], why: string) => { for (const p of ps) held[p] ??= why; }; let all: string | undefined;
   for (const r of v.renders) if (r.error || !r.file) hold([r.platform], `could not be made${r.error ? `: ${r.error.slice(0, 120)}` : ""}`);
   for (const r of v.reviews.filter((x) => x.role !== "Supervisor")) for (const x of r.checks.filter((y) => !y.ok && y.level === "fail")) {
     const [a, b] = x.id.split(":"), plat = plats.find((p) => p === a), words = plats.filter((p) => platformById(p).maxCaption > 0);
     if (x.platforms) hold(x.platforms, x.note);
-    else if (plat) { if (!x.id.endsWith(":caption") || b === langs[0]) hold([plat], x.note); }
-    else if (r.role === "Linguist") { if (a === langs[0]) hold(b === "hard" ? words : words.filter((p) => p === b), x.note); }
+    else if (plat) { if (!x.id.endsWith(":caption") || b === "post" || langs.includes(b as LangId)) hold([plat], x.note); }
+    else if (r.role === "Linguist") { if (langs.includes(a as LangId)) hold(b === "hard" ? words : words.filter((p) => p === b), x.note); }
     else if (r.role === "Brand" && a !== "logo") hold(v.renders.filter((y) => y.plan.slots.some((s) => s.assetId === a)).map((y) => y.platform), x.note);
     else all ??= x.note;
   }

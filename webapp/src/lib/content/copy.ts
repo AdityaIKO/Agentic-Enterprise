@@ -103,14 +103,26 @@ const SHOWS: Record<string, ShotType[]> = { ash: ["ember", "burn-test", "product
 export const showsFor = (id: string): ShotType[] => SHOWS[id.replace("Max", "")] ?? ["product"];
 
 // ---------------------------------------------------------------- captions
-const TAGS: Record<From, (l: LangId) => string[]> = { coconut: (l) => PACKS[l].tags.filter((t) => !/bbq|grillen|mangal|바베큐/i.test(t)), sawdust: (l) => PACKS[l].tags.filter((t) => !/shisha|hookah|شيشة|nargile|시샤|후카|シーシャ|水タバコ/i.test(t)), hardwood: (l) => TAGS.sawdust(l) };
+const TAGS: Record<From, (l: LangId) => string[]> = { coconut: (l) => PACKS[l].tags.filter((t) => !/bbq|grillen|mangal|바베큐|شواء/i.test(t)), sawdust: (l) => PACKS[l].tags.filter((t) => !/shisha|hookah|شيشة|nargile|시샤|후카|シーシャ|水タバコ/i.test(t)), hardwood: (l) => TAGS.sawdust(l) };
+interface CaptionOf { angle: AngleId; date: string; skip?: number }
+const tagsFor = (p: Product, lang: LangId) => TAGS[p.category === "bbq-coconut" ? "sawdust" : fromKey(p.category)](lang).map((x) => "#" + x.replace(/\s/g, ""));
+const ARABIC = /[\u0600-\u06ff]/;
+/** The caption a post goes out with: the English text, the Arabic text under it, then hashtags in both languages. Short places (YouTube titles, X) get
+ *  the opening line in both languages, or English alone when both do not fit. */
+export function bilingual(p: Product, plat: Platform, o: CaptionOf): string {
+  if (plat.maxCaption === 0) return ""; const en = captionFor(p, "en", { ...plat, maxHashtags: 0 }, o), ar = captionFor(p, "ar", { ...plat, maxHashtags: 0 }, o), n = plat.maxHashtags, arTags = tagsFor(p, "ar").filter((t) => ARABIC.test(t)).slice(0, Math.max(1, Math.floor(n / 2))), tags = n > 1 ? [...tagsFor(p, "en").slice(0, n - arTags.length), ...arTags].join(" ") : "";
+  const h = (l: LangId) => hookText(hookFor(o.angle, p, o.date, o.skip ?? 0), p, l), fits = (...l: string[]) => l.find((t) => t.length <= plat.maxCaption);
+  if (plat.id.startsWith("yt-")) return fits(`${en} | ${h("ar")}`) ?? en;
+  if (plat.maxCaption < 400) { const t = `${h("en")}\n${h("ar")}\n${SITE}`; return fits(`${t} ${tags}`, t) ?? en; }
+  return fits(`${en}\n\n${ar}${tags ? `\n\n${tags}` : ""}`, `${en}\n\n${ar}`) ?? en;
+}
 /** Caption for one platform and language: the same opening line as the picture, the numbers, the terms, and what to send for a quotation. */
-export function captionFor(p: Product, lang: LangId, plat: Platform, o: { angle: AngleId; date: string; skip?: number }): string {
+export function captionFor(p: Product, lang: LangId, plat: Platform, o: CaptionOf): string {
   if (plat.maxCaption === 0) return "";
   const w = WORDS[lang], h = hookFor(o.angle, p, o.date, o.skip ?? 0), hook = hookText(h, p, lang), type = typeName(p, lang), end = (t: string) => (/[?؟？.。]$/.test(t) ? t : `${t}.`);
   const spec = `${type}: ${factPairs(p, lang).map((x) => (/kcal|كالوري/.test(x.pair[1]) ? x.pair.join(" ") : `${x.pair[1]} ${x.pair[0]}`)).join(lang === "ar" ? "، " : lang === "ja" ? "、" : ", ")}${lang === "ja" ? "。" : "."}`;
   if (plat.id.startsWith("yt-")) { const t = `${hook} ${hook.endsWith("?") || hook.endsWith("؟") ? "" : "| "}${type}`.replace(/\s+/g, " "); return t.length > plat.maxCaption ? hook : t; }
-  const tags = TAGS[p.category === "bbq-coconut" ? "sawdust" : fromKey(p.category)](lang).slice(0, plat.maxHashtags).map((x) => "#" + x.replace(/\s/g, "")).join(" ");
+  const tags = tagsFor(p, lang).slice(0, plat.maxHashtags).join(" ");
   if (plat.maxCaption < 400) { const t = `${end(hook)} ${spec} ${SITE}`; const full = `${t} ${tags}`; return full.length <= plat.maxCaption ? full : t.length <= plat.maxCaption ? t : `${end(hook)} ${SITE}`; }
   const first = ["moq", "port", "one", "inside", "from"].includes(h) ? [w.c.terms, spec, w.c.lab] : ["tested", "report"].includes(h) ? [w.c.lab, spec, w.c.terms] : [spec, w.c.lab, w.c.terms];
   const text = [end(hook), "", first.join("\n"), "", `${w.c.send} ${SITE}`].join("\n"), out = tags ? `${text}\n\n${tags}` : text;

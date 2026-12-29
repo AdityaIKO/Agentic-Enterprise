@@ -18,7 +18,7 @@ export const PLATFORMS: Platform[] = [
   { id: "ig-story", name: "Instagram story", kind: "image", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, note: "Text stays clear of the name bar and the reply box; the call to action is a reply." },
   { id: "ig-reel", name: "Instagram reel", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 270, safeBottom: 480, safeRight: 130, maxCaption: 2200, maxHashtags: 5, secMin: 8, secMax: 30, note: "Vertical, the question in the first 2 seconds; the caption and the buttons lie on the dark foot of the picture." },
   { id: "ig-story-video", name: "Instagram story (video)", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, secMin: 5, secMax: 15, note: "Up to 15 seconds; text stays clear of the top and bottom bars." },
-  { id: "fb-feed", name: "Facebook feed post", kind: "image", w: 1080, h: 1350, ratio: "4:5", safeTop: 48, safeBottom: 48, maxCaption: 500, maxHashtags: 3, note: "Portrait 4:5 fills a phone screen; the old wide format shows at half the size." },
+  { id: "fb-feed", name: "Facebook feed post", kind: "image", w: 1080, h: 1350, ratio: "4:5", safeTop: 48, safeBottom: 48, maxCaption: 1200, maxHashtags: 4, note: "Portrait 4:5 fills a phone screen; the old wide format shows at half the size." },
   { id: "fb-reel", name: "Facebook reel", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 270, safeBottom: 480, safeRight: 130, maxCaption: 2200, maxHashtags: 5, secMin: 8, secMax: 30, note: "The same video as the Instagram reel." },
   { id: "fb-story", name: "Facebook story", kind: "image", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, note: "Same safe zones as Instagram stories." },
   { id: "fb-story-video", name: "Facebook story (video)", kind: "video", w: 1080, h: 1920, ratio: "9:16", safeTop: 250, safeBottom: 340, maxCaption: 0, maxHashtags: 0, secMin: 5, secMax: 15, note: "Up to 15 seconds; same safe zones as Instagram stories." },
@@ -40,11 +40,13 @@ export const LANGS: { id: LangId; name: string; rtl?: boolean; markets: string }
 ];
 
 interface Pack { type: Record<Category, string>; tags: string[] }
+/** Every post goes out with these two languages in one caption, English first (the owner's rule of 29 December 2026). */
+export const POSTED: LangId[] = ["en", "ar"];
 /** Approved product names and hashtags. The Linguist checks captions against these names. */
 const PACKS: Record<LangId, Pack> = {
   en: { type: { coconut: "Coconut shisha charcoal", "bbq-coconut": "Coconut shell BBQ charcoal", sawdust: "Sawdust charcoal", hardwood: "Hardwood lump charcoal" }, tags: ["charcoal", "shisha", "hookah", "bbq", "indonesia", "export"] },
   id: { type: { coconut: "Arang shisha batok kelapa", "bbq-coconut": "Arang BBQ batok kelapa", sawdust: "Arang serbuk gergaji", hardwood: "Arang kayu keras" }, tags: ["arang", "shisha", "hookah", "bbq", "indonesia", "ekspor"] },
-  ar: { type: { coconut: "فحم الشيشة من قشور جوز الهند", "bbq-coconut": "فحم الشواء من قشور جوز الهند", sawdust: "فحم نشارة الخشب", hardwood: "فحم الخشب الصلب" }, tags: ["فحم_شيشة", "shisha", "hookah", "فحم", "اندونيسيا", "تصدير"] },
+  ar: { type: { coconut: "فحم الشيشة من قشور جوز الهند", "bbq-coconut": "فحم الشواء من قشور جوز الهند", sawdust: "فحم نشارة الخشب", hardwood: "فحم الخشب الصلب" }, tags: ["فحم_شيشة", "فحم_شواء", "shisha", "hookah", "فحم", "اندونيسيا", "تصدير"] },
   tr: { type: { coconut: "Hindistan cevizi kabuğu nargile kömürü", "bbq-coconut": "Hindistan cevizi kabuğu mangal kömürü", sawdust: "Talaş kömürü", hardwood: "Sert odun kömürü" }, tags: ["kömür", "nargile", "shisha", "mangal", "endonezya", "ihracat"] },
   de: { type: { coconut: "Kokosnussschalen-Shisha-Kohle", "bbq-coconut": "Kokosnussschalen-Grillkohle", sawdust: "Sägemehl-Kohle", hardwood: "Hartholzkohle (Stücke)" }, tags: ["Holzkohle", "Shisha", "Hookah", "Grillen", "Indonesien", "Export"] },
   nl: { type: { coconut: "Kokosschaal-shishakool", "bbq-coconut": "Kokosschaal-barbecuekool", sawdust: "Zaagselkool", hardwood: "Hardhoutskool" }, tags: ["houtskool", "shisha", "hookah", "bbq", "indonesie", "export"] },

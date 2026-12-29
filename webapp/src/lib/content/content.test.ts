@@ -12,7 +12,7 @@ import { quality, refusedType, kindOf, dhash, hamming, duplicateOf, usable, LIMI
 import { analyseTopics, makeBrief, ANGLES, contentSettings } from "./plan";
 import { planEdit, applyFeedback, STYLE, videoSeconds } from "./edit";
 import { layout } from "./overlay";
-import { dayTexts, caption, captionFor, hooksFor, facts, slopIn } from "./copy";
+import { dayTexts, bilingual, caption, captionFor, hooksFor, facts, slopIn } from "./copy";
 import { editorReview, assetReview, complianceReview, marketingReview, supervise } from "./review";
 import { crc32, zip } from "./zip";
 import type { ContentAsset, ContentDay, Render, Version } from "./types";
@@ -205,7 +205,7 @@ test("content day end to end with real rendering: brief, two versions, review, p
   transact((st) => decideDay(st, d.id, "approved")); assert.equal(load().contentDays![0].status, "approved");
   await contentTick(new Date(`${date}T12:00:00`));
   d = load().contentDays![0]; assert.ok(d.packaged["ig-reel"], "reel time has passed: package written"); assert.ok(!d.packaged["ig-feed"], "feed time not yet");
-  const pkg = path.join(process.env.MEDIA_DIR!, "packages", date, "ig-reel"); assert.ok(fs.readdirSync(pkg).some((f) => f.endsWith(".mp4"))); assert.ok(fs.readFileSync(path.join(pkg, "caption_en.txt"), "utf8").includes("krakacoal.com"));
+  const pkg = path.join(process.env.MEDIA_DIR!, "packages", date, "ig-reel"); assert.ok(fs.readdirSync(pkg).some((f) => f.endsWith(".mp4"))); assert.ok(fs.readFileSync(path.join(pkg, "caption_en-ar.txt"), "utf8").includes("krakacoal.com"));
   assert.ok(load().contentAssets!.some((a) => a.used.some((u) => u.platform === "ig-reel")), "assets marked as used");
   await contentTick(new Date(`${date}T23:59:30`)); assert.equal(load().contentDays![0].status, "done");
   assert.ok(dayZip(load(), load().contentDays![0]).length > 10000);
@@ -230,4 +230,14 @@ test("editor: pictures use a real photo of a similar shape before a frame from a
   const lib = [A("vid", "ember", "video", { w: 1080, h: 1920 }), A("land", "product", "image", { w: 1920, h: 1080 }), A("port", "product", "image", { w: 1080, h: 1350 })];
   for (const pl of ["linkedin", "ig-feed", "fb-feed", "x-post"] as const) assert.notEqual(planEdit(day, p, pl, "A", lib).slots[0].assetId, "vid", pl);
   assert.equal(planEdit(day, p, "ig-feed", "A", [A("vid", "ember", "video")]).slots[0].assetId, "vid", "no photo: a frame from a clip");
+});
+
+test("every post: English and Arabic in one caption, hashtags in both, within the limits of every place", () => {
+  const s = seedStore(), ar = /[\u0600-\u06ff]/, o = { angle: "burn" as const, date: "2026-12-29" };
+  for (const l of LINES) for (const a of ANGLES) for (const p of PLATFORMS) {
+    const t = bilingual(lineProduct(l.id, s.products), p, { angle: a.id, date: "2026-12-29" }), tags = t.match(/#\S+/g) ?? [], at = `${l.id} ${a.id} ${p.id}`; if (!p.maxCaption) { assert.equal(t, ""); continue; }
+    assert.ok(t.length <= p.maxCaption && tags.length <= p.maxHashtags && new Set(tags).size === tags.length, at); assert.ok(ar.test(t) && /[a-z]{4}/.test(t) && t.search(/[A-Za-z]/) < t.search(ar), `${at}: English first, Arabic after it`); assert.equal(slopIn(t), null, at);
+    if (!p.id.startsWith("yt-")) assert.ok(tags.some((x) => ar.test(x)) && tags.some((x) => !ar.test(x)), `${at}: ${tags}`);
+  }
+  const t = bilingual(lineProduct("halaban", s.products), platformById("ig-feed"), o); assert.match(t, /^How long does it burn\?[\s\S]*krakacoal\.com\n\nكم يدوم[\s\S]*krakacoal\.com\n\n#charcoal #bbq #indonesia #فحم_شواء #فحم$/); assert.ok(!/شيشة|shisha/i.test(t), "no shisha tags on grill charcoal");
 });

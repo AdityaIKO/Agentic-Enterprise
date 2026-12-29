@@ -6,7 +6,7 @@
  *  Results of model calls are cached (per file, per caption) so a revision round does not pay twice. */
 import fs from "node:fs";
 import type { Settings, Product } from "../types";
-import { platformById, LANGS, type LangId, type PlatformId } from "../agents/content";
+import { platformById, LANGS, POSTED, type LangId, type PlatformId } from "../agents/content";
 import { dayCaption } from "./review";
 import { reviewCaption, ruleChecks, type Report } from "../agents/linguist";
 import { mediaEndpoint, askImages, type MediaEndpoint } from "../ai/media";
@@ -25,7 +25,7 @@ const assetsIn = (rs: Render[]) => [...new Set(rs.flatMap((r) => r.plan.slots.ma
 export type CaptionCache = Map<string, Report>;
 /** One model review per language (on the longest caption), rule checks on every platform's caption. */
 export async function linguistReview(rs: Render[], variant: "A" | "B", d: Pick<ContentDay, "langs" | "angle" | "date" | "params">, p: Product, s: Settings, cache: CaptionCache, o: { review?: typeof reviewCaption } = {}): Promise<Review> {
-  const out: Check[] = [], langs = d.langs.filter((l) => l !== "en"), plats = [...new Set(rs.map((r) => r.platform))].map(platformById).filter((x) => x.maxCaption > 0);
+  const out: Check[] = [], langs = [...new Set<LangId>([...POSTED, ...d.langs])].filter((l) => l !== "en"), plats = [...new Set(rs.map((r) => r.platform))].map(platformById).filter((x) => x.maxCaption > 0);
   if (!langs.length || !plats.length) return boardReview("Linguist", variant, [c("none", true, "warn", "English only")]);
   let modelRan = false; const text = (l: LangId, pl: (typeof plats)[number]) => dayCaption(d, p, l, pl);
   for (const l of langs) {
