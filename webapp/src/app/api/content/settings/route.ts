@@ -5,7 +5,7 @@ import { validTime } from "@/lib/routines";
 import { PLATFORMS, LANGS, type LangId, type PlatformId } from "@/lib/agents/content";
 import { LINE_IDS, isLine, type LineId } from "@/lib/content/lines";
 import type { ContentSettings } from "@/lib/content/types";
-import { canAuto } from "@/lib/content/channels";
+import { canAuto, NET } from "@/lib/content/channels";
 import { applyAutopilot } from "@/lib/content/day";
 import crypto from "node:crypto";
 
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 const plat = (x: unknown): x is PlatformId => PLATFORMS.some((p) => p.id === x), lang = (x: unknown): x is LangId => LANGS.some((l) => l.id === x);
 /** Content schedule and choices. Every field is checked; unknown values are ignored. "pair": a new Telegram pairing code. */
 export async function PATCH(req: Request) {
-  const b = (await req.json().catch(() => ({}))) as Partial<ContentSettings> & { pair?: boolean; unpair?: boolean; resetStyle?: boolean; standingOk?: boolean };
+  const b = (await req.json().catch(() => ({}))) as Partial<ContentSettings> & { pair?: boolean; unpair?: boolean; resetStyle?: boolean; standingOk?: boolean; autoOn?: string };
   const out = transact((s) => {
     const c = contentSettings(s);
     if (typeof b.on === "boolean") c.on = b.on;
@@ -24,6 +24,7 @@ export async function PATCH(req: Request) {
     if (lang(b.screenLang)) c.screenLang = b.screenLang;
     if (Array.isArray(b.platforms)) c.platforms = b.platforms.filter(plat);
     if (Array.isArray(b.autoPost)) c.autoPost = b.autoPost.filter((p): p is PlatformId => plat(p) && canAuto(p as PlatformId));
+    if (typeof b.autoOn === "string") { const ps = c.platforms.filter((p) => canAuto(p) && NET[p] === b.autoOn); if (ps.length) { c.autoPost = [...new Set([...(c.autoPost ?? []), ...ps])]; audit(s, "owner", "content.auto.on", `KCMAS uploads to ${ps.join(", ")} by itself. Switched on by the owner.`); } }   // one network, from "For you to post"
     if (b.perDay === 1 || b.perDay === 2) c.perDay = b.perDay;
     if (b.postTimes && typeof b.postTimes === "object") for (const [k, v] of Object.entries(b.postTimes)) if (plat(k) && validTime(v)) c.postTimes[k] = v;
     if (b.secondTimes && typeof b.secondTimes === "object") for (const [k, v] of Object.entries(b.secondTimes)) if (plat(k) && validTime(v)) c.secondTimes[k] = v;

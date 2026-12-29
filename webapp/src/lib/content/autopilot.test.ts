@@ -160,3 +160,13 @@ test("setup commands: the secret is never shown, the sign-in comes back to this 
   } finally { srv.close(); }
 });
 void localDate;
+
+test("why a post still comes by hand: said per network, without a look at any key", async () => {
+  const { autoHelp, envFile } = await import("./autohelp"), cfg = { platforms: ["ig-reel", "fb-reel", "yt-short", "linkedin", "tiktok"] as PlatformId[], autoPost: [] as PlatformId[] }, none = { meta: false, youtube: false, linkedin: false }, full = { META_TOKEN: "secret-token", META_PAGE_ID: "1", PUBLIC_BASE_URL: "https://x.example" };
+  const st = (l: ReturnType<typeof autoHelp>) => l.map((x) => `${x.net}:${x.state}`); assert.deepEqual(st(autoHelp(cfg, none, {}, {})), ["meta:connect", "youtube:connect"], "LinkedIn is posted by hand by choice, TikTok always");
+  assert.deepEqual(st(autoHelp(cfg, none, {}, full)), ["meta:restart", "youtube:connect"], "saved, but KCMAS was not started again"); assert.match(autoHelp(cfg, none, {}, { META_TOKEN: "x" })[0].missing!, /the Facebook Page and the web address/); assert.ok(!JSON.stringify(autoHelp(cfg, none, full, full)).includes("secret-token"));
+  const off = autoHelp(cfg, ALL, full, full); assert.deepEqual(st(off), ["meta:off", "youtube:off", "linkedin:off"]); assert.deepEqual(off[0].places, ["Instagram reel", "Facebook reel"]); assert.deepEqual(autoHelp({ ...cfg, autoPost: ["ig-reel"] }, ALL, full, full)[0].places, ["Facebook reel"]);
+  const f = path.join(TEST_DIR, "env.test"); fs.writeFileSync(f, "# META_TOKEN=no\nMETA_TOKEN=\"abc\"\nMETA_PAGE_ID=\nPUBLIC_BASE_URL=https://x.example\n"); assert.deepEqual([envFile(f).META_TOKEN, envFile(f).META_PAGE_ID], ["abc", ""]); assert.deepEqual(envFile(path.join(TEST_DIR, "nothing")), {});
+  const { PATCH } = await import("@/app/api/content/settings/route"), ask = (b: unknown) => PATCH(new Request("http://x/", { method: "PATCH", body: JSON.stringify(b) })); world({ autopilot: false }); transact((s) => { s.settings.content!.autoPost = []; });
+  await ask({ autoOn: "meta" }); const c = contentSettings(load()); assert.ok(c.autoPost!.length > 3 && c.autoPost!.every((p) => NET[p] === "meta")); assert.ok(!c.autopilot, "the OK for each post stays with the owner"); await ask({ autoOn: "nonsense" }); assert.deepEqual(contentSettings(load()).autoPost, c.autoPost);
+});
