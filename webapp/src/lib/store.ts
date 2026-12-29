@@ -53,7 +53,7 @@ export function load(): Store {
   if (!usable(s)) return dated((cache = recover(why || `format ${(s as Store)?.version ?? "unknown"}, expected ${STORE_VERSION}`)));
   cache = s; cacheStamp = st;
   if (!cache.products.some((x) => x.category === "bbq-coconut")) cache.products.push({ ...BBQ_COCONUT });   // older data files: add the BBQ coconut product
-  withoutExamples(cache);
+  try { withoutExamples(cache); } catch (e) { if (!(e instanceof ConflictError)) throw e; cache = null; cacheStamp = ""; return load(); }   // another process has just done it
   return dated(cache);
 }
 
