@@ -6,8 +6,10 @@ import type { ContentDay, Render } from "./types";
 import type { WayOut } from "./publish";
 
 export interface HandPost { dayId: string; date: string; slot: number; title: string; platform: PlatformId; name: string; time: string; due: boolean; file: string; thumb?: string; kind: "video" | "image"; w: number; h: number; done?: string; why?: string }
-/** KCMAS sends this one itself, or has sent it. */
-const own = (d: ContentDay, p: PlatformId, way: WayOut) => { const o = d.published?.[p]; return o ? !o.error || !!o.retry : way === "auto"; };
+/** KCMAS sends this one itself, or has sent it. A file that was given to the owner before the network was connected stays his. */
+const own = (d: ContentDay, p: PlatformId, way: WayOut) => { const o = d.published?.[p]; return o ? !o.error || !!o.retry : way === "auto" && !d.packaged[p]; };
+/** Is this file for the owner to post (or has he ticked it)? */
+export const forOwner = (d: ContentDay, p: PlatformId, way: WayOut) => { const r = d.versions.find((v) => v.id === d.chosen)?.renders.find((x) => x.platform === p); return ["approved", "done"].includes(d.status) && !!r?.file && !r.error && !own(d, p, way) && !(d.held?.[p] && !/not running/.test(d.held[p]!)); };
 /** The open and finished hand posts of a day and the day before, by time; what is still open from yesterday comes first. */
 export function handPosts(s: Pick<Store, "contentDays">, today: string, hhmm: string, way: (p: PlatformId, d: ContentDay) => WayOut): HandPost[] {
   const before = new Date(Date.parse(`${today}T12:00:00Z`) - 86400000).toISOString().slice(0, 10), out: HandPost[] = [];

@@ -8,9 +8,9 @@ import type { Store } from "../types";
 import { transact, update, load, propose, audit } from "../store";
 import { decide } from "../governance";
 import { emit } from "../agents/bus";
-import { PLATFORMS, platformById, LANGS, type PlatformId } from "../agents/content";
+import { PLATFORMS, platformById, LANGS, POSTED, type PlatformId } from "../agents/content";
 import { lineProduct, lineById } from "./lines";
-import { makeBrief, contentSettings, needsNow, dayFor, daysOn, dayNow } from "./plan";
+import { makeBrief, contentSettings, needsNow, dayFor, daysOn, dayNow, extraTimes, MAX_POSTS } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
 import { footageChange, flaggedPicks } from "./footage";
 import { learnTaste, insightsDue } from "./learn";
@@ -20,7 +20,7 @@ import { handPosts, type HandPost } from "./byhand";
 import { connections } from "./social";
 import { canAuto, NET, TWIN } from "./channels";
 import { metaConfig } from "../meta/graph";
-import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine, dayCaption, holds } from "./review";
+import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine, dayCaption, postCaption, holds } from "./review";
 import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
@@ -45,16 +45,25 @@ const log = (d: ContentDay, who: string, text: string) => d.log.push({ t: new Da
 export { dayFor, daysOn, dayNow };
 
 /** Today's brief, made once (or again on request, before editing starts). */
-export function ensureBrief(s: Store, date: string, o: { force?: boolean; line?: ContentDay["line"]; angle?: ContentDay["angle"]; slot?: number } = {}): ContentDay {
+export function ensureBrief(s: Store, date: string, o: { force?: boolean; line?: ContentDay["line"]; angle?: ContentDay["angle"]; slot?: number; extra?: string } = {}): ContentDay {
   const days = (s.contentDays ??= []), old = dayFor(s, date, o.slot);
   if (old && !o.force) return old;
   if (old && !["brief", "failed", "skipped"].includes(old.status)) throw new Error("Editing has started; ask for changes instead");
-  const d = makeBrief(s, date, new Date().toISOString(), { line: o.line, angle: o.angle, slot: o.slot });
+  const d = makeBrief(s, date, new Date().toISOString(), { line: o.line, angle: o.angle, slot: o.slot, extra: o.extra ?? (old?.extra ? localHHMM(new Date(outlet.now())) : undefined) });
   if (old?.footage) d.footage = old.footage;                                   // the owner's footage stays with the day when the idea changes
   if (old) days.splice(days.indexOf(old), 1, d); else days.unshift(d);
   if (days.length > 240) days.length = 240;
   audit(s, "Marketing", "content.brief", `${d.date}: ${d.title}`); emit(s, "content.brief", "Content studio agent", { date: d.date, line: d.line, angle: d.angle });
   return d;
+}
+
+/** One more post today, on top of the plan, because the owner asks for it. It gets its own idea and its own times. */
+export function extraPost(s: Store, o: { line?: ContentDay["line"]; angle?: ContentDay["angle"] } = {}, now = new Date(outlet.now())): ContentDay {
+  const date = localDate(now), slot = Math.max(contentSettings(s).perDay, ...daysOn(s, date).map((d) => d.slot ?? 1)) + 1, hhmm = localHHMM(now);
+  if (slot > MAX_POSTS) throw new Error(`${MAX_POSTS} posts a day are the most. More would crowd your accounts, and Instagram may stop them.`);
+  if (!(s.contentAssets ?? []).some((a) => a.kind !== "music" && !a.archived && a.rights && a.quality.level !== "bad" && (!o.line || a.line === o.line || a.line === "all"))) throw new Error("There are no photos or clips for this product yet. Add some in the Library first.");
+  if (!extraTimes(s, date, hhmm, slot).length) throw new Error("It is too late for one more post today. Tomorrow's posts are made in the morning.");
+  return ensureBrief(s, date, { ...o, slot, extra: hhmm });
 }
 
 const product = (s: Store, d: ContentDay) => lineProduct(d.line, s.products);
@@ -165,7 +174,7 @@ export async function remake(dayId: string): Promise<number> {
       d.versions[i] = { ...next, createdAt: v0.createdAt }; log(d, "Editor", `Made again: ${names(good)}${good.length < bad.length ? `. Still not made: ${names([...made.values()].filter((r) => r.error || !r.file))}` : ""}`);
       const p = st.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending" && p.detail) p.detail = p.detail.replace(/^\d+ file\(s\) ready/, `${renders.filter((r) => r.file).length} file(s) ready`);
       if (d.status === "awaiting-owner") { if (p?.status === "pending") standingOk(st, d, next); return; }
-      if (d.auto) { const h = holds(next, d.langs).held; for (const r of good) { if (h[r.platform]) (d.held ??= {})[r.platform] = h[r.platform]!; else if (d.held) delete d.held[r.platform]; } if (d.held && !Object.keys(d.held).length) delete d.held; }
+      if (d.auto) { const h = holds(next).held; for (const r of good) { if (h[r.platform]) (d.held ??= {})[r.platform] = h[r.platform]!; else if (d.held) delete d.held[r.platform]; } if (d.held && !Object.keys(d.held).length) delete d.held; }
       if (d.date === localDate(new Date(outlet.now()))) { for (const r of good) if (!d.published?.[r.platform] && !d.handed?.[r.platform]) delete d.packaged[r.platform]; if (d.status === "done" && d.platforms.some((x) => !d.packaged[x.platform] && !d.held?.[x.platform])) d.status = "approved"; }
     }); return good.length;
   } catch (e) { transact((s) => { const d = s.contentDays?.find((x) => x.id === dayId); if (d) log(d, "Editor", `Making it again did not work: ${(e as Error).message.slice(0, 200)}`); }); return 0; } finally { g.__contentJob = null; }
@@ -179,7 +188,7 @@ export function seenToday(s: Store, d: ContentDay): ContentAsset[] {
 /** Autopilot: the owner's standing OK. What passes every required check is approved here; a post that fails one is held back alone; when all fail, the owner is asked. */
 function standingOk(s: Store, d: ContentDay, final: Version) {
   if (!contentSettings(s).autopilot || d.test) return;
-  const h = holds(final, d.langs); d.held = Object.keys(h.held).length ? h.held : undefined;
+  const h = holds(final); d.held = Object.keys(h.held).length ? h.held : undefined;
   if (h.all) { log(d, "Supervisor", `Autopilot: not posted by itself, please look at it (${h.all})`); return; }
   decide(s, d.proposalId!, "approved", "Autopilot (your standing OK)", { system: true }); d.auto = true; sync(s, d);
   for (const [p, why] of Object.entries(h.held)) log(d, "Supervisor", `${platformById(p as PlatformId).name}: held back (${why})`);
@@ -228,7 +237,8 @@ function sync(s: Store, d: ContentDay) {
 }
 
 export const captionsFor = (s: Store, d: ContentDay, platform: PlatformId) => caps(s, d, platform);
-const caps = (s: Store, d: ContentDay, platform: PlatformId) => d.langs.map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(d, product(s, d), l, platformById(platform)) })).filter((c) => c.text);
+/** The first one is what KCMAS posts: English and Arabic in one text. The other languages of the product are there to copy. */
+const caps = (s: Store, d: ContentDay, platform: PlatformId) => [{ lang: "en-ar", name: "English and Arabic", text: postCaption(d, product(s, d), platformById(platform)) }, ...d.langs.filter((l) => !POSTED.includes(l)).map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(d, product(s, d), l, platformById(platform)) }))].filter((c) => c.text);
 /** Writes the ready-to-post package for one platform: the file and one caption file per language. */
 function writePackage(s: Store, d: ContentDay, platform: PlatformId): string[] {
   const v = d.versions.find((x) => x.id === d.chosen), r = v?.renders.find((x) => x.platform === platform); if (!r?.file) return [];

@@ -64,6 +64,7 @@ export interface Version { id: string; variant: "A" | "B"; round: number; render
 export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean; wait?: number; look?: string /* an error came back while publishing: KCMAS looks whether it is there before anything is sent again */; looks?: number }
 export interface ContentDay {
   id: string; date: string; slot?: number;             // slot: 2 for the second post of a day; the first has none
+  extra?: boolean;                                     // asked for by the owner on top of the plan
   line: LineId; angle: AngleId; title: string; why: string[];
   platforms: { platform: PlatformId; time: string }[]; langs: LangId[]; screenLang: LangId; seconds: number;
   needs: { shot: ShotType; min: number; have: number }[];

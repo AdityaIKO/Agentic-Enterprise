@@ -2,7 +2,7 @@
  *  Inputs are only what the app records: earlier content days and how the owner decided on them, post numbers read back from Meta,
  *  recent inquiries, the asset library and the owner's settings (seasons are the owner's own dates, editable). Nothing is fetched from the internet and there are no trend guesses. */
 import type { Store } from "../types";
-import { PLATFORMS, type PlatformId } from "../agents/content";
+import { PLATFORMS, POSTED, type PlatformId } from "../agents/content";
 import { LINES, lineById, lineProduct, type LineId } from "./lines";
 import { usable } from "./assets";
 import { performance } from "./learn";
@@ -100,19 +100,32 @@ export function needsNow(s: Store, d: Pick<ContentDay, "line" | "angle">): Conte
   return a.needs.map((nd) => ({ shot: nd.shots[0], min: nd.min, have: mine.filter((x) => nd.shots.includes(x.shot)).length }));
 }
 
+/** So many posts fit into a day without crowding one account. */
+export const MAX_POSTS = 5;
+const min = (t: string) => +t.slice(0, 2) * 60 + +t.slice(3), clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+/** Times for a post on top of the plan: the first free place from half an hour from now, at least 90 minutes away from every other post in the same
+ *  place. A platform without such a place before midnight is left out. */
+export function extraTimes(s: Store, date: string, now: string, slot: number): ContentDay["platforms"] {
+  const cfg = contentSettings(s), others = daysOn(s, date).filter((d) => (d.slot ?? 1) !== slot && d.status !== "skipped"), planned = Array.from({ length: cfg.perDay }, (_, i) => i + 1).filter((n) => n !== slot && !dayFor(s, date, n)).map((n) => (n > 1 ? cfg.secondTimes : cfg.postTimes)), from = Math.ceil((min(now) + 30) / 15) * 15;
+  return cfg.platforms.flatMap((platform) => {
+    const taken = [...others.map((d) => d.platforms.find((p) => p.platform === platform)?.time), ...planned.map((t) => t[platform])].filter((t): t is string => !!t).map(min);
+    for (let m = from; m <= 23 * 60 + 45; m += 15) if (taken.every((t) => Math.abs(t - m) >= 90)) return [{ platform, time: clock(m) }]; return [];
+  }).sort((a, b) => a.time.localeCompare(b.time));
+}
+
 export const dayId = (date: string, slot = 1) => `CD-${date}${slot > 1 ? `-${slot}` : ""}`;
 /** The brief for one post of a day. Optional overrides let the owner pick the line or angle. The second post of a day is about something else than the first. */
-export function makeBrief(s: Store, date: string, nowIso: string, o: { line?: LineId; angle?: AngleId; test?: boolean; slot?: number } = {}): ContentDay {
+export function makeBrief(s: Store, date: string, nowIso: string, o: { line?: LineId; angle?: AngleId; test?: boolean; slot?: number; extra?: string /* the time now, for a post on top of the plan */ } = {}): ContentDay {
   const cfg = contentSettings(s), slot = o.slot ?? 1, ranked = analyseTopics(s, date, cfg, slot), twin = (s.contentDays ?? []).filter((d) => d.date === date && (d.slot ?? 1) !== slot);
   const asked = ranked.filter((c) => (!o.line || c.line === o.line) && (!o.angle || c.angle === o.angle)), fresh = asked.filter((c) => !twin.some((d) => d.line === c.line && d.angle === c.angle)), able = fresh.filter((c) => c.needs.every((n) => n.have >= n.min));
   // nobody is there to send footage when the second post is due or the autopilot runs: take the best idea that can be made from what is in the library
   const pick = ((slot > 1 || cfg.autopilot) && !o.angle ? able[0] : undefined) ?? fresh[0] ?? asked[0] ?? ranked[0], times = slot > 1 ? cfg.secondTimes : cfg.postTimes;
   const line = lineById(pick.line)!, angle = angleById(pick.angle)!;
-  const platforms = cfg.platforms.filter((p) => PLATFORMS.some((x) => x.id === p)).map((p) => ({ platform: p, time: times[p] ?? (slot > 1 ? "20:00" : "16:00") })).sort((a, b) => a.time.localeCompare(b.time));
+  const platforms = o.extra ? extraTimes(s, date, o.extra, slot) : cfg.platforms.filter((p) => PLATFORMS.some((x) => x.id === p)).map((p) => ({ platform: p, time: times[p] ?? (slot > 1 ? "20:00" : "16:00") })).sort((a, b) => a.time.localeCompare(b.time));
   void lineProduct;
   return {
-    id: dayId(date, slot), date, ...(slot > 1 ? { slot } : {}), line: line.id, angle: angle.id, title: `${angle.name}: ${line.name}`, why: [...pick.why, angle.what], platforms,
-    langs: cfg.lineLangs[line.id] ?? ["en"], screenLang: cfg.screenLang, seconds: cfg.seconds, needs: pick.needs, status: "brief", createdAt: nowIso,
+    id: dayId(date, slot), date, ...(slot > 1 ? { slot } : {}), ...(o.extra ? { extra: true } : {}), line: line.id, angle: angle.id, title: `${angle.name}: ${line.name}`, why: [...pick.why, angle.what], platforms,
+    langs: [...new Set([...POSTED, ...(cfg.lineLangs[line.id] ?? [])])], screenLang: cfg.screenLang, seconds: cfg.seconds, needs: pick.needs, status: "brief", createdAt: nowIso,
     log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS, ...(cfg.style?.params ?? {}), ...(slot > 1 ? { words: slot - 1, hookSkip: slot - 1 } : {}) }, packaged: {}, test: o.test,
   };
 }

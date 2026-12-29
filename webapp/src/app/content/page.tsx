@@ -5,9 +5,10 @@ import { ContentDayView } from "@/components/ContentDayView";
 import { ContentLibrary } from "@/components/ContentLibrary";
 import { ContentSchedule } from "@/components/ContentSchedule";
 import { lineProduct } from "@/lib/content/lines";
-import { contentSettings } from "@/lib/content/plan";
+import { contentSettings, MAX_POSTS } from "@/lib/content/plan";
+import { forOwner } from "@/lib/content/byhand";
 import { Head } from "@/components/ui";
-import { captionsFor, dayFor, daysOn, handList, localDate, jobRunning } from "@/lib/content/day";
+import { captionsFor, dayFor, daysOn, handList, localDate, localHHMM, jobRunning } from "@/lib/content/day";
 import { HandPosts } from "@/components/HandPosts";
 import { AutoBox } from "@/components/AutoBox";
 import { autoHelp, whoPosts } from "@/lib/content/autohelp";
@@ -26,16 +27,17 @@ const TABS = [["today", "Today"], ["post", "For you to post"], ["library", "Libr
 
 export default async function Content({ searchParams }: { searchParams: Promise<{ tab?: string; post?: string }> }) {
   const { tab = "today", post } = await searchParams, s = load(), cfg = contentSettings(s), today = localDate(), all = daysOn(s, today), wait = all.find((d) => d.status === "awaiting-owner" || d.status === "failed");
-  const slot = post === "2" ? 2 : post === "1" ? 1 : wait?.slot ?? 1, day = dayFor(s, today, slot) ?? null, posts = Array.from({ length: Math.max(cfg.perDay, ...all.map((d) => d.slot ?? 1)) }, (_, i) => { const d = dayFor(s, today, i + 1); return { slot: i + 1, title: d?.title, status: d?.status, picks: d?.footage }; });
+  const asked = Number(post), slot = asked >= 1 && asked <= MAX_POSTS ? Math.round(asked) : wait?.slot ?? 1, day = dayFor(s, today, slot) ?? null, posts = Array.from({ length: Math.max(cfg.perDay, ...all.map((d) => d.slot ?? 1)) }, (_, i) => { const d = dayFor(s, today, i + 1); return { slot: i + 1, title: d?.title, status: d?.status, picks: d?.footage }; });
   const captions: Record<string, { lang: string; text: string }[]> = {};
-  if (day) for (const p of day.platforms) captions[p.platform] = day.langs.map((l) => ({ lang: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(day, lineProduct(day.line, s.products), l, platformById(p.platform)) })).filter((c) => c.text);
-  const ready = connections(), ways = Object.fromEntries((day?.platforms ?? []).map((p) => [p.platform, wayOut(p.platform, { autoPost: cfg.autoPost, ready, test: day?.test })])), help = autoHelp(cfg, ready), who = Object.fromEntries((day?.platforms ?? []).map((p) => [p.platform, whoPosts(p.platform, ways[p.platform], help, day?.test)]));
+  if (day) for (const p of day.platforms) captions[p.platform] = captionsFor(s, day, p.platform).map((c) => ({ lang: c.name, text: c.text }));
+  const ready = connections(), ways = Object.fromEntries((day?.platforms ?? []).map((p) => [p.platform, wayOut(p.platform, { autoPost: cfg.autoPost, ready, test: day?.test })])), help = autoHelp(cfg, ready), who = Object.fromEntries((day?.platforms ?? []).map((p) => { const w = ways[p.platform], given = w === "auto" && !!day!.packaged[p.platform] && !day!.published?.[p.platform], late = w === "auto" && day!.status === "approved" && !day!.packaged[p.platform] && !day!.held?.[p.platform] && localHHMM() >= p.time;
+    return [p.platform, { ...(given ? { text: "you post this one: it was ready before the connection" } : late ? { text: "KCMAS posts it in a few minutes" } : whoPosts(p.platform, w, help, day!.test)), hand: forOwner(day!, p.platform, w), done: day!.handed?.[p.platform] }]; }));
   const stocked = !!day && usable(s.contentAssets ?? [], { line: day.line }).some((a) => a.kind !== "music"), shown = day && stocked ? { ...day, why: day.why.filter((w) => !/^(No usable photos or clips|Footage for this angle is missing)/.test(w)) } : day;   // true when the idea was made, not any more
   const hand = handList(s), due = hand.filter((x) => x.due && !x.done).length, words = Object.fromEntries(tab === "post" ? hand.map((x) => { const d = s.contentDays!.find((y) => y.id === x.dayId)!; return [`${x.dayId}:${x.platform}`, captionsFor(s, d, x.platform).map((c) => ({ lang: c.name, text: c.text }))]; }) : []);
   return (
     <div>
       <Head title="Content studio" actions={<nav className="chips" aria-label="Studio">{TABS.map(([id, name]) => <Link key={id} href={`/content?tab=${id}`} className="chip" aria-current={tab === id ? "page" : undefined}>{name}{id === "post" && due > 0 && <span className="count">{due}</span>}</Link>)}</nav>} how={<p>Every day the team picks one idea for each post, cuts your own photos and clips for every platform and checks the result. Words use only facts from your price list and never show a price. With the autopilot on, what passes every required check goes out by itself; without it, everything waits for your OK. Where KCMAS cannot upload, you get the finished file and its captions at the posting time.</p>}>{cfg.perDay > 1 ? "Two different posts a day" : "One post a day"}, from your own photos and clips, cut for every platform.</Head>
-      {tab === "today" && <ContentDayView key={slot} day={shown} slot={slot} posts={posts} autopilot={!!cfg.autopilot} stock={stock(s.contentAssets ?? [], today)} linkedinDays={linkedinDaysLeft()} ways={ways} who={who} help={help} connected={ready} failed={day?.status === "failed" ? whyFailed(day.log) : undefined} captions={captions} job={!!jobRunning()} footage={day?.footage ? pickSummary(s, day) : undefined} />}
+      {tab === "today" && <ContentDayView key={slot} day={shown} slot={slot} posts={posts} autopilot={!!cfg.autopilot} stock={stock(s.contentAssets ?? [], today)} linkedinDays={linkedinDaysLeft()} ways={ways} who={who} help={help} more={posts.length < MAX_POSTS} connected={ready} failed={day?.status === "failed" ? whyFailed(day.log) : undefined} captions={captions} job={!!jobRunning()} footage={day?.footage ? pickSummary(s, day) : undefined} />}
       {tab === "post" && <AutoBox list={help} autopilot={!!cfg.autopilot} hand={cfg.platforms.filter((p) => !NET[p] || (NET[p] === "linkedin" && !ready.linkedin)).map((p) => platformById(p).name)} />}
       {tab === "post" && <HandPosts list={hand} captions={words} waiting={all.some((d) => ["brief", "editing", "changes"].includes(d.status)) ? "Today's posts are still being made. They appear here as soon as they are ready." : all.some((d) => d.status === "awaiting-owner") ? "Today's posts wait for your OK under Today. After that the files are here." : undefined} />}
       {tab === "library" && <ContentLibrary assets={s.contentAssets ?? []} posts={posts} />}
