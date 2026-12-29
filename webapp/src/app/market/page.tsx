@@ -23,7 +23,7 @@ export default function Market() {
   const block = (title: string, xs: LiveNote[]) => xs.length > 0 && <><Sec title={title} />{xs.map((n) => <Note key={n.id} n={n} />)}</>;
   return (
     <div>
-      <Head title="Market watch" actions={plan ? <ActionButton url="/api/market" body={{ act: "check" }} label="Check the sea routes now" alt done={(j) => (j.error ? `Not checked: ${j.error}` : `${j.same} still true, ${j.found} with news`)} /> : undefined}
+      <Head title="Market watch" actions={plan ? <ActionButton url="/api/market" body={{ act: "check" }} label="Check the sea routes now" alt done="{note}" /> : undefined}
         how={<p>Each note has a source, the day it was checked and a last day. After that day it stops counting. While it counts, it warns you on inquiries, orders, quotes and reply drafts for its countries, and the nightly search looks for buyers elsewhere first when a market cannot be reached. {plan ? `The notes on sea routes run out after two weeks; KCMAS then checks them with one web search at night, at most once in ${EVERY} days (${dueNotes(s).length || "none"} due now). What still holds is extended. News waits here for your decision.` : "Without your AI plan nobody checks them for you: open the sources and press the button on the note."} This is information from public pages, not legal advice.</p>}>What changes outside, and what it means for a sale today.</Head>
       {s.market?.lastError && <p className="warn">The last check did not work: {s.market.lastError}</p>}
       {block("Sea routes", on.filter((n) => n.moving))}{block("Rules and seasons", on.filter((n) => !n.moving))}

@@ -55,5 +55,12 @@ test("starting over: needs the word, and keeps a copy of everything first", asyn
   transact((s) => { s.orders[0].buyer = "Marker Trading"; });
   assert.equal((await resetRoute(new Request("http://x/", { method: "POST" }))).status, 400); assert.equal(load().orders[0].buyer, "Marker Trading", "without the word nothing happens");
   const r = await resetRoute(ask({ confirm: "erase" })), j = (await r.json()) as { backup: string }; assert.equal(r.status, 200);
-  assert.notEqual(load().orders[0].buyer, "Marker Trading"); assert.match(fs.readFileSync(path.join(DATA_DIR, "backups", j.backup), "utf8"), /Marker Trading/);
+  assert.equal(load().orders.length, 0, "it starts empty, without a made-up business"); assert.match(fs.readFileSync(path.join(DATA_DIR, "backups", j.backup), "utf8"), /Marker Trading/);
+  await resetRoute(ask({ confirm: "erase", examples: true })); assert.equal(load().orders.length, 3, "with the examples when asked for");
+});
+
+test("no page hands a function to a button: that breaks the page in the browser, and only with some data or settings", () => {
+  const files: string[] = [], walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.tsx$/.test(f.name)) files.push(p); } }; walk(path.join(process.cwd(), "src/app")); walk(path.join(process.cwd(), "src/components")); let looked = 0;
+  for (const f of files) { const t = fs.readFileSync(f, "utf8"); if (/^\s*["']use client["']/.test(t)) continue; looked++; const bad = [...t.matchAll(/\s(\w+)=\{\s*(?:async\s*)?(?:\([^()]*\)|\w+)\s*=>/g)].map((m) => m[1]); assert.deepEqual(bad, [], path.relative(process.cwd(), f)); }
+  assert.ok(looked > 20);
 });
