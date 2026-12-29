@@ -25,6 +25,11 @@ export function ffmpegPath(): string {
   try { const p = req("ffmpeg-static") as string | null; if (p && fs.existsSync(p)) return p; } catch { /* not installed */ }
   return "ffmpeg";
 }
+/** The reason in ffmpeg's log. It says the cause first and then several lines that are the same for every failure; those help nobody. */
+export function whyFailed(log: string): string {
+  const lines = log.split(/[\r\n]+/).map((l) => l.replace(/^(?:\[[^\]]*@ 0x[0-9a-f]+\]\s*)+/, "").trim()).filter(Boolean), empty = /^(?:Stream #|Input #|Output #|Stream mapping|Duration:|Side data|Metadata|Conversion failed|Error (?:re)?initializing (?:a simple filtergraph|complex filters|filters)|Failed to inject frame|Error while (?:processing the decoded|filtering)|Error (?:opening output files|sending frames|applying filter)|Task finished with error|Terminating (?:demuxer|thread)|Nothing was written|frame=|size=|video:|Press \[q\])/i;
+  const said = lines.filter((l) => !empty.test(l)), cause = said.filter((l) => /error|invalid|cannot|can't|unable|no such|not found|unknown|failed|does not|do not match|moov atom|denied|no space|needs to be|NaN|too (?:many|small|large|short)/i.test(l)); return ((cause.length ? cause : said.length ? said : lines).slice(-2).join(" | ") || "no reason given").slice(0, 300);
+}
 /** Runs ffmpeg; resolves with stderr (ffmpeg reports there), rejects with its last lines on failure. */
 export function ffmpeg(args: string[], o: { timeoutMs?: number } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -32,7 +37,7 @@ export function ffmpeg(args: string[], o: { timeoutMs?: number } = {}): Promise<
     const timer = setTimeout(() => { p.kill("SIGKILL"); reject(new Error("ffmpeg took too long")); }, o.timeoutMs ?? 10 * 60000);
     p.stderr.on("data", (d) => { err += d; if (err.length > 2e6) err = err.slice(-1e6); });
     p.on("error", (e) => { clearTimeout(timer); reject(e); });
-    p.on("close", (code) => { clearTimeout(timer); if (code === 0) resolve(err); else reject(Object.assign(new Error(`ffmpeg failed: ${err.split("\n").filter(Boolean).slice(-4).join(" | ")}`), { stderr: err })); });
+    p.on("close", (code) => { clearTimeout(timer); if (code === 0) resolve(err); else reject(Object.assign(new Error(`ffmpeg failed: ${whyFailed(err)}`), { stderr: err })); });
   });
 }
 

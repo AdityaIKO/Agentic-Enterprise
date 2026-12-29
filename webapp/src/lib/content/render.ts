@@ -21,6 +21,8 @@ export async function grained(svg: string): Promise<Buffer> {
   return sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
 }
 
+/** The one sound format everything has, said at every step: ffmpeg 6, which Macs with an Apple chip get, stops when silence or the last step leaves it open. */
+const SOUND = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo";
 const even = (n: number) => Math.round(n / 2) * 2;
 /** Measures a finished video: length, loudness (LUFS), seconds of black, size. */
 export async function measureVideo(file: string, plan: EditPlan): Promise<Measured> {
@@ -104,7 +106,7 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
     }));
     // the timeline in frames: where each shot starts, and for how many frames it runs on under the start of the next one (soft look; the box look cuts hard)
     const soft = plan.look === "soft", over = soft ? STYLE.meltFrames : 0, at = [0]; for (const s of plan.slots) at.push(at[at.length - 1] + Math.max(1, Math.round(s.dur * fps)));
-    let k = 0; const aLabels: string[] = [], held = (png: string, frames: number) => { args.push("-i", png); return `[${k++}:v]format=rgba,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,trim=end_frame=${frames}`; };
+    let k = 0; const heard = shots.some((x) => x.a?.hasAudio && !x.still), aLabels: string[] = [], held = (png: string, frames: number) => { args.push("-i", png); return `[${k++}:v]format=rgba,loop=loop=-1:size=1:start=0,settb=1/${fps},setpts=N,trim=end_frame=${frames}`; };
     plan.slots.forEach((s, i) => {
       const x = shots[i], d = s.dur.toFixed(3), frames = at[i + 1] - at[i] + (i < n - 1 ? over : 0), long = (frames / fps + 0.1).toFixed(3), { area } = x, pad = area.w === W && area.h === H ? "" : `,pad=${W}:${H}:${area.x}:${area.y}:color=${x.ground}`, end = `fps=${fps},settb=1/${fps},setpts=N,setsar=1,format=yuv420p[c${i}]`;
       if (!x.a) { args.push("-f", "lavfi", "-t", long, "-i", `color=c=${x.ground}:s=${W}x${H}:r=${fps}`); filters.push(`[${k}:v]trim=end_frame=${frames},${end}`); }
@@ -115,10 +117,10 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
         args.push("-ss", s.start.toFixed(3), "-t", long, "-i", mediaPath(x.a.file));
         const fit = x.whole ? `scale=${area.w}:${area.h}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${area.w}:${area.h}:(ow-iw)/2:(oh-ih)/2:color=${x.ground}` : `scale=${area.w}:${area.h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${area.w}:${area.h}:'min(iw-ow,iw*${x.crop.x.toFixed(4)})':'min(ih-oh,ih*${x.crop.y.toFixed(4)})'`;
         filters.push(`[${k}:v]${fit}${x.lut ? `,format=gbrp,lut3d=file='${x.lut.replace(/\\/g, "/").replace(/:/g, "\\:")}'` : ""},fps=${fps},tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${frames}${pad},${end}`);
-        if (!useMusic && x.a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
+        if (!useMusic && x.a.hasAudio) { filters.push(`[${k}:a]atrim=0:${d},asetpts=PTS-STARTPTS,aresample=48000,${SOUND},apad,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
       }
       k++; filters.push(`${held(x.back, frames)}[b${i}]`, `[c${i}][b${i}]overlay=0:0:shortest=1,format=yuv420p,settb=1/${fps},setpts=N,fps=${fps}[v${i}]`);
-      if (!useMusic && !aLabels[i]) { filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${d}[a${i}]`); aLabels[i] = `[a${i}]`; }
+      if (!useMusic && heard && !aLabels[i]) { filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${d},${SOUND}[a${i}]`); aLabels[i] = `[a${i}]`; }
     });
     const total = (at[n] / fps).toFixed(3), music = byId(plan.musicId);
     // the pictures: hard cuts, or each one melting into the next while the brand stands still
@@ -135,8 +137,9 @@ export async function renderPlan(plan: EditPlan, assets: ContentAsset[], outDir:
       });
     });
     filters.push(`${last}format=yuv420p[vout]`);
-    if (music) { args.push("-i", mediaPath(music.file)); filters.push(`[${k}:a]atrim=0:${total},asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, +total - 1.2).toFixed(2)}:d=1.2,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`); k++; }
-    else filters.push(`${aLabels.join("")}concat=n=${n}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000[aout]`);
+    if (music) { args.push("-i", mediaPath(music.file)); filters.push(`[${k}:a]atrim=0:${total},asetpts=PTS-STARTPTS,afade=t=in:d=0.3,afade=t=out:st=${Math.max(0, +total - 1.2).toFixed(2)}:d=1.2,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000,${SOUND}[aout]`); k++; }
+    else if (!heard) filters.push(`anullsrc=r=48000:cl=stereo,atrim=0:${total},${SOUND}[aout]`);       // nothing to hear: an empty track (some apps refuse a video without one), and no loudness to measure
+    else filters.push(`${aLabels.join("")}concat=n=${n}:v=0:a=1,afade=t=out:st=${Math.max(0, +total - 0.8).toFixed(2)}:d=0.8,loudnorm=I=${STYLE.lufs}:TP=-1.5:LRA=11,aresample=48000,${SOUND}[aout]`);
     const out = path.join(outDir, `${name}.mp4`);
     await ffmpeg([...args, "-filter_complex", filters.join(";"), "-map", "[vout]", "-map", "[aout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-aq-mode", "3", "-maxrate", W > H ? "12M" : "10M", "-bufsize", "20M", "-pix_fmt", "yuv420p", "-r", String(fps), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-t", total, "-y", out]);
     const thumb = path.join(outDir, `${name}.jpg`); fs.writeFileSync(thumb, await frameAt(out, 0.5, 540));
