@@ -46,10 +46,14 @@ export async function sendLetter(b: Box, l: OutLetter, id: string): Promise<void
   } finally { t.close(); }
 }
 
-/** Can the address take mail at all? "no" only when the domain itself says so; without an answer from the internet it is "unknown". */
+/** Can the address take mail at all? "no" only when the domain itself says so and the lookup is known to work: a Wi-Fi that answers "not found" to
+ *  everything must not cost a good address. */
 export async function takesMail(address: string, look: Pick<typeof dns, "resolveMx" | "resolve4"> = dns): Promise<"yes" | "no" | "unknown"> {
-  const d = domainOfMail(address); try { const mx = await look.resolveMx(d); if (mx.length) return mx.every((x) => !x.exchange || x.exchange === ".") ? "no" : "yes"; } catch (e) { const c = (e as { code?: string }).code; if (c === "ENOTFOUND") return "no"; if (c !== "ENODATA") return "unknown"; }
-  try { return (await look.resolve4(d)).length ? "yes" : "no"; } catch (e) { return ["ENOTFOUND", "ENODATA"].includes((e as { code?: string }).code ?? "") ? "no" : "unknown"; }
+  const d = domainOfMail(address), none = (e: unknown) => ["ENOTFOUND", "ENODATA"].includes((e as { code?: string }).code ?? "");
+  const works = async () => { for (const x of ["gmail.com", "outlook.com"]) { try { if ((await look.resolveMx(x)).length) return true; } catch { /* the next one */ } } return false; };
+  try { const mx = await look.resolveMx(d); if (mx.length) return mx.every((x) => !x.exchange || x.exchange === ".") ? "no" : "yes"; } catch (e) { if (!none(e)) return "unknown"; }
+  try { if ((await look.resolve4(d)).length) return "yes"; } catch (e) { if (!none(e)) return "unknown"; }
+  return (await works()) ? "no" : "unknown";
 }
 
 // ---------------------------------------------------------------- reading
