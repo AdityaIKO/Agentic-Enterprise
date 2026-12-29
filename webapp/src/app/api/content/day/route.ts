@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { load, transact } from "@/lib/store";
-import { ensureBrief, runEdit, decideDay, requestChanges, release, markPosted, localDate, dayFor, jobRunning } from "@/lib/content/day";
+import { ensureBrief, runEdit, decideDay, requestChanges, release, remake, brokenOf, markPosted, localDate, dayFor, jobRunning } from "@/lib/content/day";
 import { limited, clientKey } from "@/lib/office/limit";
 import { isLine } from "@/lib/content/lines";
 import { angleById, dayId } from "@/lib/content/plan";
@@ -25,6 +25,7 @@ export async function POST(req: Request) {
     switch (b.action) {
       case "brief": { const d = transact((s) => ensureBrief(s, date, { slot, force: true, line: isLine(b.line) ? b.line : undefined, angle: angleById(b.angle ?? "")?.id })); return NextResponse.json({ ok: true, day: d }); }
       case "edit": { const d = transact((s) => ensureBrief(s, date, { slot })); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running; it will continue after it." }); void runEdit(d.id); return NextResponse.json({ ok: true, message: "Editing started. It takes a few minutes." }); }
+      case "remake": { const d = dayFor(load(), date, slot); if (!d || !brokenOf(d).length) return NextResponse.json({ error: "Nothing is broken here" }, { status: 400 }); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running. Try again in a few minutes." }); void remake(d.id); return NextResponse.json({ ok: true, message: "Making them again. It takes a few minutes." }); }
       case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. It goes out at the posting times." });
       case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Stopped. Nothing more of this post goes out." });
       case "release": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => release(s, id, pl.id)); return NextResponse.json({ ok: true, message: `${pl.name}: it goes out at its time, or in a minute if that has passed.` }); }

@@ -28,7 +28,7 @@ const pname = (id: string) => PLATFORMS.find((p) => p.id === id)?.name ?? id;
 const STATUS: Record<string, string> = { brief: "Idea ready", editing: "Editing", "in-review": "In review", "awaiting-owner": "Waiting for your OK", approved: "Approved", changes: "Re-editing after your changes", skipped: "Skipped", done: "Finished", failed: "Editing failed" };
 
 function Media({ r }: { r: Render }) {
-  if (r.error || !r.file) return <p className="bad" style={{ padding: 14, margin: 0 }}>This one could not be made: {r.error}</p>;
+  if (r.error || !r.file) return <p className="bad" style={{ padding: 14, margin: 0 }}>This one could not be made.<small className="mute" style={{ display: "block", marginTop: 8 }}>{(r.error ?? "").replace(/^ffmpeg failed: /, "The video program says: ")}</small></p>;
   return r.kind === "video" ? <video src={file(r.file)} poster={r.thumb ? file(r.thumb) : undefined} controls playsInline preload="none" style={{ aspectRatio: `${r.plan.w}/${r.plan.h}` }} /> : <a href={file(r.file)} target="_blank" rel="noreferrer" title="Open in full size"><img src={file(r.file)} alt={pname(r.platform)} style={{ aspectRatio: `${r.plan.w}/${r.plan.h}` }} /></a>;
 }
 function Notes({ reviews, platform }: { reviews: Review[]; platform?: string }) {
@@ -49,7 +49,7 @@ const HOW = { auto: "posted by KCMAS", could: "by hand for now", hand: "by hand"
 function WhereItGoes({ day, ways, connected, autopilot }: { day: ContentDay; ways: Record<string, "auto" | "could" | "hand">; connected: Connected; autopilot: boolean }) {
   const off = [...new Set(day.platforms.filter((p) => ways[p.platform] === "could").map((p) => NET[p.platform]!))], missing = off.filter((n) => !connected[n]);
   const of = (w: string) => day.platforms.filter((p) => ways[p.platform] === w).map((p) => `${pname(p.platform)} ${p.time}${day.packaged[p.platform] ? " (sent)" : ""}`).join(", "), auto = of("auto"), could = of("could"), hand = of("hand");
-  return <ul className="tight">{auto && <li><b>KCMAS posts these by itself{autopilot ? "" : " after your OK"}:</b> {auto}.</li>}{could && <li><b>These can go out by themselves{missing.length ? `, once connected (${missing.map((n) => NET_NAME[n]).join(", ")})` : ""}:</b> {could}. {off.length > missing.length ? <a href="/content?tab=schedule">Turn it on under Schedule</a> : "Until then you post them by hand."}</li>}{hand && <li><b>You post these by hand:</b> {hand}. The finished file and the caption are ready to copy.</li>}</ul>;
+  return <ul className="tight">{auto && <li><b>KCMAS posts these by itself{autopilot ? "" : " after your OK"}:</b> {auto}.</li>}{could && <li><b>These can go out by themselves{missing.length ? `, once connected (${missing.map((n) => NET_NAME[n]).join(", ")})` : ""}:</b> {could}. <a href="/content?tab=post">What is missing, and how to switch it on</a></li>}{hand && <li><b>You post these by hand:</b> {hand}. The finished file and the caption are ready to copy.</li>}</ul>;
 }
 
 /** The switch for posting without asking, with what it does and what it needs. */
@@ -71,7 +71,7 @@ export function ContentDayView({ day, slot = 1, posts = [], autopilot = false, s
     {posts.length > 1 && <nav className="chips" aria-label="Posts of today" style={{ margin: "0 0 14px" }}>{posts.map((p) => <a key={p.slot} className="chip" href={`/content?post=${p.slot}`} aria-current={p.slot === slot ? "page" : undefined}>Post {p.slot}{p.status ? `: ${(STATUS[p.status] ?? p.status).toLowerCase()}` : ""}</a>)}</nav>}</>;
   if (!day) return <div>{head}<div className="empty"><b>No idea for today yet</b>It comes by itself at the time in the schedule. Or start now.<div className="row"><button className="btn go" disabled={busy} onClick={() => post({ action: "brief" })}>{posts.length > 1 ? "Make this idea" : "Make the idea"}</button></div></div></div>;
 
-  const final = day.versions.find((v) => v.id === day.chosen), cuts = day.versions.filter((v) => !v.id.endsWith("F")), idea = ANGLES.find((a) => a.id === day.angle), short = day.needs.filter((n) => n.have < n.min), wait = day.status === "awaiting-owner";
+  const final = day.versions.find((v) => v.id === day.chosen), cuts = day.versions.filter((v) => !v.id.endsWith("F")), idea = ANGLES.find((a) => a.id === day.angle), short = day.needs.filter((n) => n.have < n.min), wait = day.status === "awaiting-owner", broken = final?.renders.filter((r) => r.error || !r.file) ?? [];
   return (
     <div>{head}
       <div className="card">
@@ -98,6 +98,7 @@ export function ContentDayView({ day, slot = 1, posts = [], autopilot = false, s
         </div>}
         {["approved", "done"].includes(day.status) && <div className="row"><a className="btn go" href={`/api/content/zip?date=${day.date}&slot=${slot}`}>Download everything</a>{day.status === "approved" && <><button className="btn alt" disabled={busy} onClick={() => post({ action: "skip" })}>Stop this post</button><button className="btn alt" disabled={busy} onClick={() => change("another photo")}>Make it again with another photo</button></>}<span className="mute">All files and captions in one ZIP.</span></div>}
         {(() => { const mine = day.platforms.filter((p) => ways[p.platform] !== "auto" && day.packaged[p.platform]); return mine.length > 0 && <p style={{ margin: "16px 0 0" }}><b>For you to post by hand:</b> {mine.map((p) => pname(p.platform)).join(", ")}. <a href="/content?tab=post">Files and captions of both posts</a></p>; })()}
+        {broken.length > 0 && ["awaiting-owner", "approved", "done"].includes(day.status) && <div className="card pending"><b>{broken.length === 1 ? "One file" : `${broken.length} files`} could not be made.</b> <span className="mute">{live ? "KCMAS is making them again now." : "The others are fine and stay as they are."}</span>{!live && <div className="row" style={{ marginBottom: 0 }}><button className="btn go" disabled={busy || job} onClick={() => post({ action: "remake" })}>{broken.length === 1 ? "Make it again" : "Make them again"}</button></div>}</div>}
         <div className="media-grid" style={{ marginTop: 18 }}>{final.renders.map((x) => (
           <article className="media-card" key={x.platform} id={x.platform} style={{ scrollMarginTop: 90 }}><Media r={x} />
             <div className="in"><div className="row" style={{ margin: 0, justifyContent: "space-between" }}><b>{pname(x.platform)}</b><span className="mute small">{day.platforms.find((p) => p.platform === x.platform)?.time}{x.measured?.duration ? `, ${Math.round(x.measured.duration)} s` : ""}</span></div>

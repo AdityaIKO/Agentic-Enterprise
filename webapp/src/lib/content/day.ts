@@ -34,7 +34,7 @@ export const localHHMM = (d = new Date()) => `${String(d.getHours()).padStart(2,
 
 // ---------------------------------------------------------------- notifications (the Telegram bot subscribes; the app works without it)
 type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes" | "published" | "publish_failed" | "auto"; url?: string; error?: string; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
-const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number } | null; __insightsAt?: number; __binAt?: number; __sending?: Set<string> };
+const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number; remake?: boolean } | null; __remade?: Set<string>; __insightsAt?: number; __binAt?: number; __sending?: Set<string> };
 /** The way out, in one place so a test can stand in for the networks. */
 export const outlet = { connections: () => connections(), send: sendOut, now: () => Date.now() };
 export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= []).push(fn); };
@@ -145,6 +145,30 @@ export async function runEdit(dayId: string): Promise<boolean> {
     const d = load().contentDays?.find((x) => x.id === dayId); if (d) notify({ kind: "failed", day: d });
     return false;
   } finally { g.__contentJob = null; }
+}
+
+/** Files of the chosen version that could not be made, for example because the video program stopped. */
+export const brokenOf = (d: ContentDay): Render[] => (["awaiting-owner", "approved", "done"].includes(d.status) ? d.versions.find((v) => v.id === d.chosen)?.renders.filter((r) => r.error || !r.file) ?? [] : []);
+/** Makes only the broken files of a day again, with the same cut, and has the board look once more. What was fine stays as it is. A post of today that is
+ *  fine now goes the way it would have gone: out by itself, or to the owner. Returns how many files came out of it. */
+export async function remake(dayId: string): Promise<number> {
+  if (g.__contentJob) return 0; g.__contentJob = { dayId, since: Date.now(), remake: true };
+  try {
+    const s = load(), d0 = s.contentDays?.find((x) => x.id === dayId), v0 = d0?.versions.find((v) => v.id === d0.chosen), bad = d0 ? brokenOf(d0) : []; if (!d0 || !v0 || !bad.length) return 0;
+    const lib = s.contentAssets ?? [], logo = logoFile(contentSettings(s).logo), dir = path.join(dirs.renders, dayId, `again-${Date.now()}`), made = new Map<PlatformId, Render>();
+    for (const r of [...bad].sort((a, b) => Number(!!TWIN[a.platform]) - Number(!!TWIN[b.platform]))) { const w = TWIN[r.platform], t = w ? made.get(w) ?? v0.renders.find((x) => x.platform === w && x.file && !x.error) : undefined; made.set(r.platform, t ? { ...t, platform: r.platform, plan: { ...t.plan, platform: r.platform } } : await renderPlan(r.plan, lib, dir, { logo })); }
+    const good = [...made.values()].filter((r) => r.file && !r.error), names = (rs: Render[]) => rs.map((r) => platformById(r.platform).name).join(", ");
+    if (!good.length) { const why = [...made.values()][0]?.error ?? ""; transact((st) => { const d = st.contentDays!.find((x) => x.id === dayId)!; log(d, "Editor", `Tried again, still not made: ${names(bad)} (${why.slice(0, 200)})`); const v = d.versions.find((x) => x.id === v0.id); v?.renders.forEach((r) => { const m = made.get(r.platform); if (m?.error) r.error = m.error; }); }); return 0; }
+    const renders = v0.renders.map((r) => made.get(r.platform) ?? r), next = await version(d0, v0.id, v0.variant, v0.round, renders, { logo, captions: new Map(), final: true }), sup = supervise([next], { library: load().contentAssets ?? [], params: d0.params, canRevise: false, keep: d0.footage?.ids ?? [] }); next.reviews.push(sup.review);
+    transact((st) => {
+      const d = st.contentDays!.find((x) => x.id === dayId)!, i = d.versions.findIndex((x) => x.id === v0.id); if (d.chosen !== v0.id || i < 0 || !["awaiting-owner", "approved", "done"].includes(d.status)) return;       // the owner asked for something else meanwhile
+      d.versions[i] = { ...next, createdAt: v0.createdAt }; log(d, "Editor", `Made again: ${names(good)}${good.length < bad.length ? `. Still not made: ${names([...made.values()].filter((r) => r.error || !r.file))}` : ""}`);
+      const p = st.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending" && p.detail) p.detail = p.detail.replace(/^\d+ file\(s\) ready/, `${renders.filter((r) => r.file).length} file(s) ready`);
+      if (d.status === "awaiting-owner") { if (p?.status === "pending") standingOk(st, d, next); return; }
+      if (d.auto) { const h = holds(next, d.langs).held; for (const r of good) { if (h[r.platform]) (d.held ??= {})[r.platform] = h[r.platform]!; else if (d.held) delete d.held[r.platform]; } if (d.held && !Object.keys(d.held).length) delete d.held; }
+      if (d.date === localDate(new Date(outlet.now()))) { for (const r of good) if (!d.published?.[r.platform] && !d.handed?.[r.platform]) delete d.packaged[r.platform]; if (d.status === "done" && d.platforms.some((x) => !d.packaged[x.platform] && !d.held?.[x.platform])) d.status = "approved"; }
+    }); return good.length;
+  } catch (e) { transact((s) => { const d = s.contentDays?.find((x) => x.id === dayId); if (d) log(d, "Editor", `Making it again did not work: ${(e as Error).message.slice(0, 200)}`); }); return 0; } finally { g.__contentJob = null; }
 }
 
 /** The library as the second post of a day should see it: what the first one shows counts as shown today, so the two posts look different. */
@@ -328,6 +352,8 @@ export async function contentTick(now = new Date()) {
   for (const p of posts) void postOne(p);
   if (metaConfig() && Date.now() - (g.__insightsAt ?? 0) > 6 * 3600000) { g.__insightsAt = Date.now(); void readDue(); }
   if (start && !g.__contentJob) void runEdit(start);
+  // files that could not be made are tried once more by each start of KCMAS (an update may have repaired the cause)
+  else if (!g.__contentJob) { const d = daysOn(load(), date).find((x) => brokenOf(x).length && !g.__remade?.has(x.id) && Date.now() - Date.parse(x.log.at(-1)?.t ?? x.createdAt) > 60000); if (d) { (g.__remade ??= new Set()).add(d.id); void remake(d.id); } }
   return { date, started: start };
 }
 export const KNOWN_PLATFORMS = PLATFORMS.map((p) => p.id);
