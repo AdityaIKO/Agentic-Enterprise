@@ -10,7 +10,7 @@ import { aiResearch, obj, str, oneOf, arr } from "../ai/gateway";
 import { withBrief } from "../agents/briefs";
 import { emit } from "../agents/bus";
 import { syncLeads } from "../agents/registry";
-import { scoreLead, gleifLookup, discoverConfigured, searchWeb, candidateFromResult } from "../agents/leads";
+import { scoreLead, gleifLookup, discoverConfigured, searchWeb, candidateFromResult, outreachDraft } from "../agents/leads";
 import { CATEGORY_LABEL } from "../agents/rfq";
 import { claimsCheck } from "../agents/marketing";
 import { detectInjection } from "../ai/guard";
@@ -47,19 +47,19 @@ function aboutLetter(s: Store, l: Lead, m: Outreach): string {
 }
 /** Once after an update of the rules: letters that still wait and speak about the wrong charcoal, or come from the older plain text that named one
  *  product only, are written again. What the owner had changed or already answered is left alone. */
-export const LETTER_RULES = 1;
+export const LETTER_RULES = 2;
 export const outdated = (s: Store): { id: string; lead: Lead; step: 1 | 2 | 3; detail: string }[] => s.proposals.flatMap((p) => {
-  const d = p.action.data as { leadId?: string; step?: 1 | 2 | 3 }; if (p.status !== "pending" || p.action.type !== "send_outreach" || !p.detail || p.redraftOf) return []; const lead = s.leads.find((x) => x.id === d.leadId), step = d.step ?? 1; if (!lead) return [];
-  return offTopic(p.detail, offerFor(lead)) || (step === 1 && /^I am writing from PT/m.test(p.detail) && !/^We also have |We also have /m.test(p.detail)) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
+  const d = p.action.data as { leadId?: string; step?: 1 | 2 | 3 }; if (p.status !== "pending" || p.action.type !== "send_outreach" || !p.detail) return []; const lead = s.leads.find((x) => x.id === d.leadId), step = d.step ?? 1; if (!lead) return [];
+  return offTopic(p.detail, offerFor(lead)) || (step === 1 && !p.redraftOf && /^I am writing from PT/m.test(p.detail) && !/We also have /.test(p.detail)) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
 });
 export async function lettersTick(write: typeof writeOutreach = writeOutreach): Promise<number> {
-  if (g.__letters || load().sales?.letters === LETTER_RULES) return 0; g.__letters = true; let n = 0;
+  if (g.__letters || (load().sales?.letters === LETTER_RULES && !outdated(load()).length)) return 0; g.__letters = true; let n = 0;
+  const put = (id: string, was: string, leadId: string, m: Outreach) => transact((s) => { const p = s.proposals.find((y) => y.id === id), l = s.leads.find((y) => y.id === leadId); if (!p || !l || p.status !== "pending" || p.detail !== was) return false; p.detail = joinLetter(m.subject, m.body); p.summary = aboutLetter(s, l, m); audit(s, "Lead finder", "letter.rewritten", `${p.id} ${l.companyName}: ${offerNote(offerFor(l))}`); return true; });
   try {
-    for (const x of outdated(load())) {
-      const m = await write(x.lead, offerFor(x.lead).lead, x.step, load().settings, { keep: true }); if (m.drop || !m.body) continue;
-      if (transact((s) => { const p = s.proposals.find((y) => y.id === x.id), l = s.leads.find((y) => y.id === x.lead.id); if (!p || !l || p.status !== "pending" || p.detail !== x.detail) return false; p.detail = joinLetter(m.subject, m.body); p.summary = aboutLetter(s, l, m); audit(s, "Lead finder", "letter.rewritten", `${p.id} ${l.companyName}: ${offerNote(offerFor(l))}`); return true; })) n++;
-    }
-    transact((s) => { sales(s).letters = LETTER_RULES; }); return n;
+    const list = outdated(load()).map((x) => { const t = splitLetter(outreachDraft(x.lead, x.step))!, m: Outreach = { ...t, meaning: "", lang: "en", byModel: false }; if (put(x.id, x.detail, x.lead.id, m)) n++; return { ...x, detail: joinLetter(m.subject, m.body) }; });   // the plain letter with the right charcoal, at once
+    transact((s) => { sales(s).letters = LETTER_RULES; });
+    for (const x of list) { try { const m = await write(x.lead, offerFor(x.lead).lead, x.step, load().settings, { keep: true }); if (m.byModel && !m.drop && m.body && !offTopic(joinLetter(m.subject, m.body), offerFor(x.lead))) put(x.id, x.detail, x.lead.id, m); } catch { /* the plain letter stays */ } }
+    return n;
   } finally { g.__letters = false; }
 }
 const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);
