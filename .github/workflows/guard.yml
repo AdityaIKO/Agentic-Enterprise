@@ -27,3 +27,20 @@ jobs:
       - name: dependency audit (reported, does not block)
         run: npm audit --omit=dev --audit-level=high
         continue-on-error: true
+  # KCMAS runs on a Mac, and a Mac gets another video program than Linux (ffmpeg-static: 6.0 there, 7.0 here). What renders on one can stop on the other.
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: webapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: webapp/package-lock.json
+      - run: npm ci
+      - run: node -e "const p=require('ffmpeg-static');require('child_process').execFileSync(p,['-version'],{stdio:'inherit'})"
+      - run: DEMO_DATA=1 npx tsx --test src/lib/content/render.test.ts src/lib/content/content.test.ts src/lib/content/footage.test.ts src/lib/content/autopilot.test.ts scripts/autostart.test.mjs
