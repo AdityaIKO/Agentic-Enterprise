@@ -6,7 +6,7 @@ with your people. The agents read your data, compute, draft, and file *proposals
 
 | Agent | What it does for you |
 |---|---|
-| Lead finder | Imports importer/distributor lists (LinkedIn Sales Navigator exports, trade data), finds new companies by itself every day, checks the legal entity in GLEIF, scans public websites, scores and ranks leads (tier A/B/C with visible reasons), drafts a 3-message outreach sequence |
+| Lead finder | Imports importer/distributor lists (LinkedIn Sales Navigator exports, trade data), finds new companies by itself every day, checks the legal entity in GLEIF, scans public websites, scores and ranks leads (tier A/B/C with visible reasons), drafts a 3-message outreach sequence, and keeps who was really contacted on a page of its own |
 | RFQ agent | Reads a buyer's e-mail/WhatsApp text, extracts grade, quantity, port, terms, price, deadline; checks the MOQ; prices it at your FOB list price (no freight added); drafts the reply |
 | Negotiation agent | Capped concessions: holds list price first, never goes below your floor |
 | Sales agent | Turns an agreed quote into an order proposal with a down-payment invoice |
@@ -203,6 +203,15 @@ Data lives in `data/store.json` (created from demo seed data on first run). If t
 
 **No made-up business.** A new installation starts with products and suppliers to correct, and no orders, invoices or leads. Data from before that is cleaned once, at the first start after the update: the shipped example orders, invoices, shipment, leads and channel numbers go, with everything that hangs from them; a copy of the data as it was is kept in `data/backups`. Your own records are not touched (`lib/demo.ts`). For trying things out: `DEMO_DATA=1`, or Settings, Start over, with examples.
 
+## Lead finder: who is contacted (`src/lib/sales/stand.ts`, `contact.ts`)
+* **Contacted means that a letter is out.** By itself, when KCMAS has sent it; or when the owner presses **I sent it** (or chooses "contacted" in the list) after sending it himself. A yes alone is not a contact: until then the company stays on the Lead finder page, and no second letter is prepared.
+* **Where a company stands** is a list the owner can change on every page: not contacted, letter needs your OK, you send the letter, KCMAS sends it, contacted, answered, asked for a price, won, lost, set aside. The first four follow from the letters. "Not contacted" takes a wrong click back, except when KCMAS sent the letter.
+* **Contacted companies** (`/leads/contacted`): first and last letter with date, who sent it and its text, the answer, what comes next, and when the company was found. The page of one company shows the whole story from the search that found it. The tiles on the Lead finder open the lists: found this week, top leads, good leads, contacted.
+* **Second and third letter** are written 4 and 10 days after the first one went out, and wait for the owner's yes.
+* **No address?** The contact page and the imprint are read once by itself; "Look on their website" does it again; an address typed in by hand counts as checked. With an address KCMAS can send the approved letter itself where the country allows it.
+* **What a letter offers** (`offer.ts`). A company that lives from shisha reads about shisha charcoal first, the rest in one sentence. Every other charcoal company gets all four products by name, what fits it best first; the reviewer may not take one out, and a letter that leaves one out is not used. After a change of these rules, letters that still wait are written again, also approved ones the owner has not sent: the card then says "New text".
+* Once after the update: companies called "contacted" although their letter had not gone out are put back (`rightStands`).
+
 ## Letters KCMAS sends itself (`src/lib/mail/`)
 ```
 npm run mail:setup             # an address at your own domain, its password, a test letter to yourself
@@ -211,7 +220,7 @@ npm run mail:setup             # an address at your own domain, its password, a 
 * **Never from a free address** (Gmail, Outlook and so on): they forbid business letters to people who did not ask, and can close the account.
 * **Refused by the server, whatever the page shows:** an address or company that said no, somebody who answered already, a letter about the wrong charcoal, with a blank or an unproven claim, a second letter to one company within three days. Countries that ask for consent need your tick that they agreed; an address not seen on their own website needs your tick that you checked it; the United States need your full postal address in the letter.
 * **Never twice.** A letter is marked on the disk before the line opens. If the connection breaks while sending, or KCMAS is stopped, it is shown as "not sure it went out" and never sent again by itself.
-* **Answers.** Every ten minutes, and right before a letter leaves, KCMAS reads the heads of new mails and opens only those that belong to a letter of ours; nothing is marked as read. An answer stops all further letters, a "no" in many languages puts the company on a list for ever, a returned letter takes the address off. If the mailbox does not answer, second and third letters wait.
+* **Answers.** Every ten minutes, and right before a letter leaves, KCMAS reads the heads of new mails and opens only those that belong to a letter of ours; nothing is marked as read. An answer stops all further letters, a "no" in many languages puts the company on a list for ever, a returned letter takes the address off. If the mailbox does not answer, second and third letters wait. Answers to letters the owner sent himself are seen as well, when they come to this mailbox from that address or from their own website's domain.
 * **The company writes, no person.** Letters say "we" and end with PT Kraka Coal Indonesia and krakacoal.com; a postal address is added only when one was given in `mail:setup`. A draft with a person's name is written again.
 * **Certificates.** Some mail servers forget the certificate between theirs and a trusted root. `chain.ts` fetches it from the address in the certificate, like a mail app does, and then checks the connection in full. The check is never switched off.
 * Plain text only: no pictures, no tracking. A copy is put under Sent. The password lies in `webapp/.env` on this computer only. Pause stops the letters too.
