@@ -18,9 +18,10 @@ import { planOn } from "../ai/plan";
 import { nextArms, refuse, sales, settingsOf, toLead, publicUrl, type Candidate } from "./prospect";
 import { checkCandidate, type FetchFn } from "./verify";
 import { aboutCompany, namesPerson, writeOutreach, type Outreach } from "./outreach";
-import { offerFor, offerNote, offTopic } from "./offer";
+import { missing, offerFor, offerNote, offTopic } from "./offer";
 import { mailNote, marketOf, searchHints } from "./markets";
 import type { Arm, ProspectRun } from "./types";
+import { underWay } from "./stand";
 import { routeNote } from "../market/watch";
 
 const FOUND = obj<{ companies: Candidate[] }>({ companies: arr(obj<Candidate>({ name: str(120), website: str(300), basedIn: str(120), type: oneOf("importer", "distributor", "wholesaler", "brand", "retailer", "producer", "unknown") as never, evidence: str(700), evidenceUrl: str(600), email: str(120), fit: oneOf("strong", "possible", "weak") as never }), 10) });
@@ -38,7 +39,7 @@ async function research(arm: Arm, known: string[]): Promise<{ value: { companies
 
 /** The proposal the owner sees: the message itself, what it says in English, where the claim comes from and how it may be sent. */
 export function proposeOutreach(s: Store, l: Lead, step: 1 | 2 | 3, m: Outreach) {
-  return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`, summary: aboutLetter(s, l, m), detail: joinLetter(m.subject, m.body), action: { type: "send_outreach", data: { leadId: l.id, step } } });
+  return propose(s, { agent: "Lead finder", level: 2, title: `Outreach ${step}/3 to ${l.companyName} (${l.country}, tier ${l.tier})`, summary: aboutLetter(s, l, m), detail: joinLetter(m.subject, m.body), action: { type: "send_outreach", data: { leadId: l.id, step, rules: LETTER_RULES } } });
 }
 function aboutLetter(s: Store, l: Lead, m: Outreach): string {
   const chk = claimsCheck(`${m.subject}\n${m.body}`, s.settings), p = l.prospect;
@@ -46,18 +47,20 @@ function aboutLetter(s: Store, l: Lead, m: Outreach): string {
       p ? `Why them: ${p.evidence.slice(0, 300)} Source${p.seen === "confirmed" ? ", checked" : p.seen === "not reachable" ? ", could not be opened for a check" : ", unclear: look yourself"}: ${p.evidenceUrl}` : "", offerNote(offerFor(l)), m.meaning ? `In English: ${m.meaning}` : "", m.reviewed ? `Second opinion, ${m.reviewed}` : "", routeNote(s, l.country) ? `Market watch: ${routeNote(s, l.country)!.title}. The letter promises no delivery.` : "", chk.ok ? "" : `Claims check FLAGGED: ${chk.flags.join(", ")}.`].filter(Boolean).join("\n");
 }
 /** Once after an update of the rules: letters that still wait and speak about the wrong charcoal, come from the older plain text that named one
- *  product only, or carry a person's name are written again. What the owner had changed or already answered is left alone; there only the name goes. */
-export const LETTER_RULES = 3;
+ *  product only, or carry a person's name are written again. So is a letter the owner said yes to and still has to send himself: it is not out, he reads it
+ *  before he sends it, and the page says that the text is new. What the owner had changed, sent or refused is left alone; there only the name goes. */
+export const LETTER_RULES = 4;
 const OLD_SIGN = /^Iko, (?=PT\.? Kraka)/m;
+const open = (p: Store["proposals"][number]) => p.status === "pending" || p.byHand?.state === "open";
 export const outdated = (s: Store): { id: string; lead: Lead; step: 1 | 2 | 3; detail: string }[] => s.proposals.flatMap((p) => {
-  const d = p.action.data as { leadId?: string; step?: 1 | 2 | 3 }; if (p.status !== "pending" || p.action.type !== "send_outreach" || !p.detail) return []; const lead = s.leads.find((x) => x.id === d.leadId), step = d.step ?? 1; if (!lead) return [];
-  return offTopic(p.detail, offerFor(lead)) || (!p.redraftOf && namesPerson(p.detail, aboutCompany(lead))) || (step === 1 && !p.redraftOf && /^I am writing from PT/m.test(p.detail) && !/We also have /.test(p.detail)) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
+  const d = p.action.data as { leadId?: string; step?: 1 | 2 | 3; rules?: number }; if (!open(p) || p.action.type !== "send_outreach" || !p.detail) return []; const lead = s.leads.find((x) => x.id === d.leadId), step = d.step ?? 1; if (!lead) return []; const offer = offerFor(lead), his = !!p.redraftOf || !!p.editedFrom;
+  return (offTopic(p.detail, offer) && !p.editedFrom) || (!his && (namesPerson(p.detail, aboutCompany(lead)) || (step === 1 && ((/^I am writing from PT/m.test(p.detail) && !/We also have /.test(p.detail)) || (offer.all && (d.rules ?? 0) < 4 && missing(p.detail).length > 0))))) ? [{ id: p.id, lead, step, detail: p.detail }] : [];
 });
 export async function lettersTick(write: typeof writeOutreach = writeOutreach): Promise<number> {
   const signed = (s: Store) => s.proposals.filter((p) => p.status === "pending" && p.action.type === "send_outreach" && p.redraftOf && OLD_SIGN.test(p.detail ?? ""));
   if (!g.__letters && signed(load()).length) transact((s) => { for (const p of signed(s)) { p.detail = p.detail!.replace(OLD_SIGN, ""); audit(s, "Lead finder", "letter.signature", p.id); } });
   if (g.__letters || (load().sales?.letters === LETTER_RULES && !outdated(load()).length)) return 0; g.__letters = true; let n = 0;
-  const put = (id: string, was: string, leadId: string, m: Outreach) => transact((s) => { const p = s.proposals.find((y) => y.id === id), l = s.leads.find((y) => y.id === leadId); if (!p || !l || p.status !== "pending" || p.detail !== was) return false; p.detail = joinLetter(m.subject, m.body); p.summary = aboutLetter(s, l, m); audit(s, "Lead finder", "letter.rewritten", `${p.id} ${l.companyName}: ${offerNote(offerFor(l))}`); return true; });
+  const put = (id: string, was: string, leadId: string, m: Outreach) => transact((s) => { const p = s.proposals.find((y) => y.id === id), l = s.leads.find((y) => y.id === leadId); if (!p || !l || !open(p) || p.detail !== was) return false; p.detail = joinLetter(m.subject, m.body); p.summary = aboutLetter(s, l, m); (p.action.data as { rules?: number }).rules = LETTER_RULES; if (p.byHand) p.byHand.renewed = new Date().toISOString(); audit(s, "Lead finder", "letter.rewritten", `${p.id} ${l.companyName}: ${offerNote(offerFor(l))}`); return true; });
   try {
     const list = outdated(load()).map((x) => { const t = splitLetter(outreachDraft(x.lead, x.step))!, m: Outreach = { ...t, meaning: "", lang: "en", byModel: false }; if (put(x.id, x.detail, x.lead.id, m)) n++; return { ...x, detail: joinLetter(m.subject, m.body) }; });   // the plain letter with the right charcoal, at once
     transact((s) => { sales(s).letters = LETTER_RULES; });
@@ -65,9 +68,9 @@ export async function lettersTick(write: typeof writeOutreach = writeOutreach): 
     return n;
   } finally { g.__letters = false; }
 }
-const waiting = (s: Store, leadId: string) => s.proposals.some((p) => p.status === "pending" && p.action.type === "send_outreach" && (p.action.data as { leadId?: string }).leadId === leadId);
+const waiting = underWay;
 
-const g = globalThis as unknown as { __letters?: boolean; __prospecting?: boolean; __prospectAgain?: number };
+const g = globalThis as unknown as { __letters?: boolean; __looking?: boolean; __prospecting?: boolean; __prospectAgain?: number };
 export const prospectingNow = () => !!g.__prospecting;
 export interface RunReport { runs: ProspectRun[]; drafts: number; error?: string }
 /** So many first messages may wait for the owner. Beyond that nothing new is searched or written at night: a pile nobody reads helps nobody and costs usage. */
@@ -111,8 +114,16 @@ export async function prospect(by: string, d: Deps = {}, o: { markets?: string[]
     return out;
   } finally { g.__prospecting = false; }
 }
+/** Companies without an e-mail address: their contact page and imprint are read once, one company at a time. With an address KCMAS can send the approved letter itself, where the country allows it. */
+export async function addressTick(d: Pick<Deps, "fetch"> = {}): Promise<string | null> {
+  const l = load().leads.filter((x) => x.prospect && !x.email && x.website && !x.lookedForMail && ["new", "verified"].includes(x.status) && !x.flags.some((y) => /takes no mail/.test(y))).sort((a, b) => b.score - a.score)[0]; if (!l || g.__looking) return null; g.__looking = true;
+  try {
+    const k = await checkCandidate({ name: l.companyName, website: l.website!, evidenceUrl: "", email: "", basedIn: "", type: l.type, evidence: "" }, d.fetch ?? fetch).catch(() => null);
+    return transact((s) => { const x = s.leads.find((y) => y.id === l.id); if (!x) return null; x.lookedForMail = new Date().toISOString(); if (!k?.email || x.email) return null; x.email = k.email; x.prospect!.emailSeen = true; Object.assign(x, scoreLead(x, s.settings)); audit(s, "Lead finder", "lead.address", `${x.companyName}: address found on their website`); return k.email; });
+  } finally { g.__looking = false; }
+}
 /** The owner said no to this message: it is not written again by itself. */
-const refused = (s: Store, leadId: string, step: number) => s.proposals.some((p) => { const d = p.action.data as { leadId?: string; step?: number }; return p.status === "rejected" && p.action.type === "send_outreach" && d.leadId === leadId && d.step === step; });
+const refused = (s: Store, leadId: string, step: number) => s.proposals.some((p) => { const d = p.action.data as { leadId?: string; step?: number }; return (p.status === "rejected" || p.byHand?.state === "dropped") && p.action.type === "send_outreach" && d.leadId === leadId && d.step === step; });
 
 /** Writes one message and files it. A company the reviewer would not write to is set aside with the reason, not written to. */
 export async function draftFor(l: Lead, step: 1 | 2 | 3, write: typeof writeOutreach = writeOutreach, keep = false): Promise<boolean> {

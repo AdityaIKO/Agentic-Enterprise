@@ -6,6 +6,8 @@ import { decide } from "../governance";
 import { outreachDraft } from "../agents/leads";
 import { proposeOutreach, unwritten, lettersTick } from "../sales/run";
 import { splitLetter } from "../sales/letter";
+import { sentByHand } from "../sales/contact";
+import { standOf } from "../sales/stand";
 import type { Lead, Store } from "../types";
 import { boxConfig, build, isAddress, MailError, packSecret, takesMail, FREE, type InMail, type OutLetter } from "./box";
 import { nextSlot, officeHours, local } from "./when";
@@ -48,10 +50,10 @@ test("who gets no letter: no consent, said no, answered, wrong charcoal, blanks,
 });
 
 test("approve and send: planned, sent once, written down; without the tick nothing changes at all", async () => {
-  const w = world(), de = add(lead("de", { country: "Germany" })), before = JSON.stringify(P(de)); assert.throws(() => yes(de), /Tick first: They agreed/); assert.equal(JSON.stringify(P(de)), before, "a refusal leaves the proposal as it was"); yes(de, { agreed: true }); assert.equal(P(de).status, "approved"); assert.equal(M("de").status, "waiting"); assert.equal(L("de").status, "contacted"); assert.ok(!unwritten(load()).some((l) => l.id === "de"), "no second first letter meanwhile");
-  await outboxTick(); assert.equal(w.sent.length, 0); due(w, "de"); await Promise.all([outboxTick(), outboxTick(), outboxTick()]); await outboxTick(); assert.equal(w.sent.length, 1, "three looks at once send one letter"); assert.equal(M("de").status, "sent"); assert.equal(L("de").nextAction, new Date(w.now().getTime() + 4 * 86_400_000).toISOString().slice(0, 10)); assert.match(w.sent[0].text, /\nPT Kraka Coal Indonesia\nkrakacoal\.com$/, "no address given: the letter ends with the company");
+  const w = world(), de = add(lead("de", { country: "Germany" })), before = JSON.stringify(P(de)); assert.throws(() => yes(de), /Tick first: They agreed/); assert.equal(JSON.stringify(P(de)), before, "a refusal leaves the proposal as it was"); yes(de, { agreed: true }); assert.equal(P(de).status, "approved"); assert.equal(M("de").status, "waiting"); assert.equal(L("de").status, "new", "planned is not contacted"); assert.equal(standOf(load(), L("de")), "planned"); assert.ok(!unwritten(load()).some((l) => l.id === "de"), "no second first letter meanwhile");
+  await outboxTick(); assert.equal(w.sent.length, 0); due(w, "de"); await Promise.all([outboxTick(), outboxTick(), outboxTick()]); await outboxTick(); assert.equal(w.sent.length, 1, "three looks at once send one letter"); assert.equal(M("de").status, "sent"); assert.equal(L("de").status, "contacted", "it moves by itself when the letter is out"); assert.equal(L("de").nextAction, new Date(w.now().getTime() + 4 * 86_400_000).toISOString().slice(0, 10)); assert.match(w.sent[0].text, /\nPT Kraka Coal Indonesia\nkrakacoal\.com$/, "no address given: the letter ends with the company");
   assert.throws(() => transact((s) => queue(s, P(de), s.leads[0], 1, { agreed: true })), /sent already/); const two = add(lead("de2", { email: "info@de.example" })); assert.throws(() => yes(two), /less than three days ago/, "two letters to one company");
-  const own = add(lead("own")); transact((s) => decide(s, own, "approved")); assert.equal(M("own"), undefined, "a plain yes sends nothing"); assert.equal(L("own").outreach.length, 1);
+  const own = add(lead("own")); transact((s) => decide(s, own, "approved")); assert.equal(M("own"), undefined, "a plain yes sends nothing"); assert.deepEqual([L("own").outreach.length, L("own").status, standOf(load(), L("own"))], [0, "new", "hand"]); assert.ok(!unwritten(load()).some((l) => l.id === "own"));
 });
 
 test("what the owner changed is what goes out; stop and send now", async () => {
@@ -60,7 +62,7 @@ test("what the owner changed is what goes out; stop and send now", async () => {
 });
 
 test("trouble: a stop in the middle, a broken line, a refused address, no internet, a computer that slept", async () => {
-  const w = world(), a = add(lead("a")); yes(a); transact((s) => { s.sales!.outbox![0].status = "sending"; }); due(w, "a"); await outboxTick(); assert.equal(M("a").status, "unsure"); await outboxTick(); assert.equal(w.sent.length, 0, "KCMAS was stopped while sending: never again by itself");
+  const w = world(), a = add(lead("a")); yes(a); transact((s) => { s.sales!.outbox![0].status = "sending"; }); due(w, "a"); await outboxTick(); assert.equal(M("a").status, "unsure"); assert.deepEqual([L("a").status, L("a").nextAction], ["contacted", undefined], "it may be out: no second first letter, and no follow-up"); await outboxTick(); assert.equal(w.sent.length, 0, "KCMAS was stopped while sending: never again by itself");
   const b = add(lead("b")); yes(b); due(w, "b"); w.fail = new MailError("line broke", "unsure"); await outboxTick(); w.fail = undefined; assert.equal(M("b").status, "unsure"); w.set(w.now().getTime() + 86_400_000); await outboxTick(); assert.equal(w.sent.length, 0);
   const c = add(lead("c")); yes(c); due(w, "c"); w.fail = new MailError("no such user", "refused"); await outboxTick(); assert.deepEqual([M("c").status, P(c).status, L("c").status], ["failed", "pending", "new"]);
   const d = add(lead("d")); w.fail = undefined; yes(d); due(w, "d"); w.takes = "unknown"; await outboxTick(); assert.equal(M("d").status, "waiting", "no internet: later"); w.takes = "no"; due(w, "d"); await outboxTick(); assert.equal(M("d").status, "failed"); assert.equal(L("d").email, undefined); w.takes = "yes";
@@ -71,7 +73,7 @@ test("trouble: a stop in the middle, a broken line, a refused address, no intern
 test("answers: an answer stops everything, a no is for ever, a returned letter takes the address away, out of office is nothing", async () => {
   const w = world(), now = Date.now(); w.set(now); for (const id of ["a", "b", "c", "d"]) { const p = add(lead(id)); yes(p); transact((s) => sendNow(s, M(id).id)); await outboxTick(); } assert.equal(w.sent.length, 4); const late = new Date(now + 60_000).toISOString(); let opened = 0;
   w.inbox.push(mail({ from: "tom@a.example", at: late, say: "Hello, please send the price.\n\nOn Tue Iko wrote:\n> a short \"no\" is enough" }), mail({ from: "x@elsewhere.example", refs: [M("b").messageId!], at: late, say: "Nein, danke." }), mail({ from: "mailer-daemon@mx.example", bounce: true, auto: true, at: late, say: "Final-Recipient: rfc822; buying@c.example\nAction: failed" }), mail({ from: "buying@d.example", auto: true, at: late, say: "I am away" }), mail({ from: "news@shop.example", at: late, text: async () => { opened++; return "buy"; } }));
-  const next = add(L("a"), 2); w.set(now + 120_000); assert.ok(await inboxTick(true)); assert.equal(L("a").status, "replied"); assert.equal(M("a").answer!.text, "Hello, please send the price."); assert.equal(P(next).status, "rejected", "the second letter is off the table"); assert.equal(L("b").status, "skip"); assert.ok(load().sales!.never!.includes("b.example")); assert.equal(L("c").email, undefined); assert.equal(L("d").status, "contacted"); assert.equal(M("d").answer, undefined); assert.equal(opened, 0, "other mail is not opened");
+  const next = add(L("a"), 2); w.set(now + 120_000); assert.ok(await inboxTick(true)); assert.equal(L("a").status, "replied"); assert.equal(M("a").answer!.text, "Hello, please send the price."); assert.equal(P(next).status, "rejected", "the second letter is off the table"); assert.equal(L("b").status, "skip"); assert.ok(load().sales!.never!.includes("b.example")); assert.equal(L("c").email, undefined); assert.deepEqual([L("c").status, L("c").outreach.length], ["new", 0], "it reached nobody"); assert.equal(L("d").status, "contacted"); assert.equal(M("d").answer, undefined); assert.equal(opened, 0, "other mail is not opened");
   assert.ok(load().events!.some((e) => e.notices.some((n) => /Firm a answered your letter/.test(n))));
 });
 
@@ -90,4 +92,17 @@ test("a no in many ways and languages, and what is not a no", () => {
   for (const t of ["No", "no.", "No, thank you", "Nein danke", "Non merci", "Hayır", "لا شكرا", "Please remove us from your list", "Not interested, sorry", "Kein Interesse", "STOP emailing us please", "Unsubscribe"]) assert.ok(saysNo(t), t);
   for (const t of ["Yes please", "No problem, send me the price?", "Now we need one container", "Nothing yet, but send your price list for hardwood. We buy two containers a month from Namibia and we would like to compare your specification with what we get today, also the size of the pieces and how you pack them for the shop.", "Hello,\n\nOn Tue, 12 Jan 2027 Iko wrote:\n> a short \"no\" is enough", "Noor speaking, please call"]) assert.ok(!saysNo(t), t);
   assert.equal(ownWords("Danke!\r\n\r\nAm Di., 12. Jan. 2027 um 10:00 schrieb Iko <a@b.c>:\r\n> x"), "Danke!"); assert.equal(ownWords("Price?\n-----Original Message-----\nFrom: Iko"), "Price?");
+});
+
+test("letters the owner sent himself: their answers are seen too, by address or by their website; strangers are not opened", async () => {
+  const w = world(), now = Date.now(); w.set(now + 60_000); let opened = 0; const hand = (id: string, o: Partial<Lead>) => { const p = add(lead(id, o)); transact((s) => { decide(s, p, "approved"); sentByHand(s, s.proposals.find((x) => x.id === p)!); }); };
+  hand("web", { email: undefined, website: "https://www.coal-shop.example/en" }); hand("free", { email: "owner.firm@gmail.com", website: undefined }); hand("no", {}); const late = new Date(now + 30_000).toISOString();
+  w.inbox.push(mail({ from: "ayse@coal-shop.example", at: late, say: "Please send your price list." }), mail({ from: "somebody@gmail.com", at: late, text: async () => { opened++; return "hi"; } }), mail({ from: "tom@no.example", at: late, say: "No, thank you." }), mail({ from: "ads@other.example", at: late, text: async () => { opened++; return "buy"; } }), mail({ from: "ayse@coal-shop.example", at: new Date(now - 86_400_000).toISOString(), text: async () => { opened++; return "old"; } }));
+  assert.ok(await inboxTick(true)); assert.equal(opened, 0); assert.deepEqual([L("web").status, L("web").outreach[0].answer?.text, L("free").status, L("no").status], ["replied", "Please send your price list.", "contacted", "skip"]); assert.ok(load().sales!.never!.includes("no.example")); assert.equal(L("web").nextAction, undefined);
+  await inboxTick(true); assert.equal(load().events!.filter((e) => e.notices.some((n) => /Firm web answered/.test(n))).length, 1, "told once");
+});
+
+test("a letter that came back does not stop a new one to the right address", async () => {
+  const w = world(), now = Date.now(); w.set(now); const p = add(lead("c")); yes(p); transact((s) => sendNow(s, M("c").id)); await outboxTick(); w.inbox.push(mail({ from: "mailer-daemon@mx.example", bounce: true, auto: true, at: new Date(now + 60_000).toISOString(), say: "Final-Recipient: rfc822; buying@c.example\nAction: failed" })); w.set(now + 120_000); await inboxTick(true); assert.equal(standOf(load(), L("c")), "new");
+  transact((s) => { s.leads[0].email = "info@c.example"; }); const two = add(L("c")); assert.deepEqual(sendCheck(load(), L("c"), P(two).detail!, 1), { need: {} }); yes(two); transact((s) => sendNow(s, M("c").id)); await outboxTick(); assert.equal(w.sent.at(-1)!.to, "info@c.example"); assert.equal(L("c").status, "contacted");
 });

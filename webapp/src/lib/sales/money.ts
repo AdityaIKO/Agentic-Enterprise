@@ -12,6 +12,7 @@ import { urgencyOf } from "../leads/interest";
 import { isExamplePrice } from "../leads/fill";
 import { MOQ } from "../agents/rfq";
 import { exampleLead, exampleOrder } from "../demo";
+import { handLetter, plannedMail } from "./stand";
 
 /** Chance that a lead at this stage becomes an order, before the owner's own results count. Assumptions, from typical cold B2B trade. */
 export const PRIOR: Partial<Record<Stage, number>> = { new: 0.02, engaged: 0.05, specs_known: 0.1, quoted: 0.15, negotiating: 0.25, sample: 0.35 };
@@ -73,7 +74,8 @@ export function moves(s: Store, now = Date.now()): Move[] {
     else if (i?.status === "new" && i.clarify?.needed && !last) add("clarify", `Ask ${d.name} for ${i.clarify.missing.join(", ")}`);
     else if (i?.status === "new" && !last && d.product) add("quote", `Quote ${d.name}: ${d.product.name}${i.parsed.qtyT ? `, ${i.parsed.qtyT} t` : ""}`, at, has("send_quote", "inquiryId", i.id));
     else if (b && quiet.has(b.id)) add("followup", `Follow up with ${d.name}: ${quiet.get(b.id)!.why}`, "/followups", has("follow_up", "buyerId", b.id));
-    else if (l && !b && ["new", "verified"].includes(l.status) && l.tier !== "C") add("first", `Write to ${d.name} (${l.country}, tier ${l.tier})`, `/leads/${l.id}`, has("send_outreach", "leadId", l.id));
+    else if (l && !b && handLetter(s, l.id)) add("first", `Send your approved letter to ${d.name} (${l.country})`, "/leads#send");
+    else if (l && !b && ["new", "verified"].includes(l.status) && l.tier !== "C" && !plannedMail(s, l.id)) add("first", `Write to ${d.name} (${l.country}, tier ${l.tier})`, `/leads/${l.id}`, has("send_outreach", "leadId", l.id));
     else if (l && !b && l.status === "contacted" && l.nextAction && l.nextAction <= s.today) add("followup", `Second or third message to ${d.name}`, `/leads/${l.id}`, has("send_outreach", "leadId", l.id));
   }
   for (const o of s.orders) {

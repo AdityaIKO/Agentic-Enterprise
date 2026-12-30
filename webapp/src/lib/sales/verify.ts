@@ -1,5 +1,6 @@
 /** Checks what the buyer researcher claims against the pages themselves: is the site there, is it about charcoal, does the source name the company,
- *  and was the e-mail address really published. Public pages only, robots.txt respected, at most three pages per company. */
+ *  and was the e-mail address really published. Public pages only, robots.txt respected, at most four pages per company: the first page, the contact page,
+ *  the imprint (in Germany and Austria the address has to stand there), and the source. */
 import { robotsAllows } from "../agents/leads";
 import type { Lead } from "../types";
 import { publicUrl, plain, type Candidate } from "./prospect";
@@ -28,8 +29,9 @@ export async function checkCandidate(c: Candidate, f: FetchFn = fetch): Promise<
   const [home, source] = await Promise.all([site ? page(site, f) : null, src && src.toString() !== site?.toString() ? page(src, f) : null]);
   if (home) {
     pages.push(home);
-    const href = [...home.html.matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]{0,80}?)<\/a>/gi)].find((m) => /contact|kontakt|impressum|iletisim|iletişim|contacto|contato|اتصل/i.test(`${m[1]} ${m[2]}`))?.[1];
-    if (href) try { const u = publicUrl(new URL(href, home.url).toString()); if (u && u.hostname === home.url.hostname) { const p = await page(u, f); if (p) pages.push(p); } } catch { /* not a link */ }
+    const links = [...home.html.matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]{0,80}?)<\/a>/gi)], first = (re: RegExp) => links.find((m) => re.test(`${m[1]} ${m[2]}`))?.[1], to = [first(/impressum|imprint|mentions-l|aviso-legal/i), first(/contact|kontakt|iletisim|iletişim|contacto|contato|اتصل|تواصل/i)];
+    const urls = [...new Set(to.flatMap((h) => { try { const u = h ? publicUrl(new URL(h, home.url).toString()) : null; return u && u.hostname === home.url.hostname && u.toString() !== home.url.toString() ? [u.toString()] : []; } catch { return []; } }))];
+    for (const p of await Promise.all(urls.map((u) => page(new URL(u), f)))) if (p) pages.push(p);
   }
   const all = [...pages, ...(source ? [source] : [])], body = all.map((p) => text(p.html)).join(" \n "), words = plain(c.name).split(" ").filter((w) => w.length > 2);
   const mails = [...new Set((`${body} ${all.map((p) => p.html.match(/mailto:[^"'?>\s]+/gi)?.join(" ") ?? "").join(" ")}`.match(MAIL) ?? []).map((x) => x.toLowerCase()).filter((x) => !NOT_MAIL.test(x)))];

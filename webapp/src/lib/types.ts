@@ -162,6 +162,7 @@ export interface Proposal {
   redraftOf?: string;          // this proposal is the one redraft of a rejected one
   redraftId?: string;          // the redraft made after this proposal was rejected
   redraftNote?: string;        // why no redraft was made, or what the redraft changed
+  byHand?: { state: "open" | "sent" | "dropped"; at?: string; renewed?: string /* KCMAS wrote the text again after the yes, on this day */ };   // an approved letter the owner sends himself: still to do, done, or no longer wanted
 }
 
 export interface AuditEntry {
@@ -193,9 +194,10 @@ export interface Lead {
   flags: string[];
   verification?: { checkedAt: string; found: boolean; error?: boolean; lei?: string; legalName?: string; country?: string; entityStatus?: string; matchPct?: number; note?: string };
   scan?: { checkedAt: string; ok: boolean; title?: string; description?: string; emails: string[]; terms: string[]; note?: string };
-  outreach: { step: number; at: string; mail?: string /* sent by KCMAS itself */ }[];
+  outreach: { step: number; at: string; mail?: string /* sent by KCMAS itself */; by?: "owner"; answer?: import("./sales/types").OutMail["answer"] /* to a letter he sent himself */ }[];   // only letters that are out
   nextAction?: string;                // ISO date
   prospect?: import("./sales/types").Prospect;   // found by the buyer researcher: the claim, its source and whether the page confirms it
+  lookedForMail?: string;             // when KCMAS last searched their website for an address
   createdAt: string;
 }
 

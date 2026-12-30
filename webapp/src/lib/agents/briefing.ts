@@ -1,3 +1,4 @@
+import { handLetters, standOf } from "../sales/stand";
 import { lastsDays } from "../ads/live";
 import type { Store } from "../types";
 import { receivables, cashGap } from "./finance";
@@ -63,7 +64,8 @@ export function briefing(s: Store): BriefItem[] {
     if (m.answer?.kind === "reply" && l.status === "replied") out.push({ agent: "Lead finder", priority: 1, text: `${l.companyName} answered your letter. Answer them from your mailbox.`, href: `/leads/${l.id}` });
     if (m.status === "unsure" && !m.answer) out.push({ agent: "Lead finder", priority: 1, text: `The letter to ${l.companyName}: the connection broke while sending. KCMAS does not send it twice.`, href: "/leads" }); }
   if (s.sales?.inbox?.error) out.push({ agent: "Lead finder", priority: 2, text: "KCMAS cannot read the mailbox now, so it does not see who answered.", href: "/leads" });
-  const hot = s.leads.filter((l) => l.tier === "A" && ["new", "verified"].includes(l.status)).length;
+  const hand = handLetters(s).length; if (hand) out.push({ agent: "Lead finder", priority: 2, text: `${hand} approved ${hand === 1 ? "letter waits" : "letters wait"} for you to send. Press I sent it when it is out.`, href: "/leads#send" });
+  const hot = s.leads.filter((l) => l.tier === "A" && ["new", "ok"].includes(standOf(s, l))).length;
   if (hot) out.push({ agent: "Lead finder", priority: 2, text: `${hot} tier-A lead(s) not contacted yet.`, href: "/leads" });
   const due = s.leads.filter((l) => l.nextAction && l.nextAction <= s.today && ["contacted"].includes(l.status)).length;
   if (due) out.push({ agent: "Lead finder", priority: 2, text: `${due} lead follow-up(s) due today or overdue.`, href: "/leads" });

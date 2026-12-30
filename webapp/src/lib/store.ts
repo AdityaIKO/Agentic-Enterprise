@@ -5,6 +5,7 @@ import type { Store, Proposal, AuditEntry } from "./types";
 import { seedStore, STORE_VERSION, BBQ_COCONUT } from "./seed";
 import { cleanedLine, cleanStore, removeExamples } from "./demo";
 import { tidyNames } from "./sales/letter";
+import { rightStands } from "./sales/stand";
 import { tierOf, PolicyViolation } from "./tiers";
 
 // File-backed JSON store: simple, deployable on any host with a persistent volume (Docker, VPS, Railway, Fly).
@@ -34,6 +35,9 @@ function withoutExamples(s: Store): void {
   save(s);
 }
 
+/** Once after the update: companies that were called "contacted" although their letter had not gone out are put right (sales/stand.ts). */
+function standsOnce(s: Store): void { if (s.sales?.stands || !s.leads?.some((l) => l.outreach?.length)) return; const n = rightStands(s); (s.sales ??= {}).stands = 1; audit(s, "system", "leads.stands", `${n} approved letters wait for the owner to send them`); save(s); }
+
 const usable = (x: unknown): x is Store => { const s = x as Store; return !!s && s.version === STORE_VERSION && Array.isArray(s.products) && Array.isArray(s.orders) && !!s.settings; };
 /** The data file is there but cannot be used (damaged, or an old format). It is never thrown away: it is set aside, and the newest daily backup that
  *  works takes its place. Only when there is none does the app start empty. */
@@ -53,7 +57,7 @@ export function load(): Store {
   if (!usable(s)) return dated((cache = recover(why || `format ${(s as Store)?.version ?? "unknown"}, expected ${STORE_VERSION}`)));
   cache = s; cacheStamp = st;
   if (!cache.products.some((x) => x.category === "bbq-coconut")) cache.products.push({ ...BBQ_COCONUT });   // older data files: add the BBQ coconut product
-  try { withoutExamples(cache); } catch (e) { if (!(e instanceof ConflictError)) throw e; cache = null; cacheStamp = ""; return load(); }   // another process has just done it
+  try { withoutExamples(cache); standsOnce(cache); } catch (e) { if (!(e instanceof ConflictError)) throw e; cache = null; cacheStamp = ""; return load(); }   // another process has just done it
   return dated(cache);
 }
 

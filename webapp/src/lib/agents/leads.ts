@@ -1,5 +1,5 @@
 import { plainCompany } from "../sales/letter";
-import { SIGN, offerFor, offered, restNames, RANGE } from "../sales/offer";
+import { SIGN, offerFor, offered, range, restNames, RANGE } from "../sales/offer";
 import type { Lead, Settings } from "../types";
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -196,8 +196,9 @@ export function candidateFromResult(res: { title: string; url: string; snippet: 
 /* ---------- outreach drafts ---------- */
 /** The plain letter when no model wrote one. No fact that is not certain, and the company's name the way one writes to it. */
 export function outreachDraft(l: Lead, step: 1 | 2 | 3): string {
-  const o = offerFor(l), prod = offered(o), topic = RANGE[o.lead].short, name = plainCompany(l.companyName), first = l.contactName?.trim().split(" ")[0] ?? "", who = first ? (/^.\.?$/.test(first) ? l.contactName!.trim() : first) : `${name} team`, sign = ["Kind regards,", SIGN];
+  const o = offerFor(l), prod = offered(o), topic = o.all ? "charcoal" : RANGE[o.lead].short, name = plainCompany(l.companyName), first = l.contactName?.trim().split(" ")[0] ?? "", who = first ? (/^.\.?$/.test(first) ? l.contactName!.trim() : first) : `${name} team`, sign = ["Kind regards,", SIGN];
   const opt = "If this is not relevant for you, a short \"no\" is enough and we will not write again.";
+  if (step === 1 && o.all) return ["Subject: Charcoal from Indonesia: hardwood, briquettes and shisha charcoal", "", `Dear ${who},`, "", "We are PT Kraka Coal Indonesia in Central Java. We export four kinds of charcoal by the full container, FOB Central Java or delivered to your port:", ...range(o).map((c) => `- ${RANGE[c].name}`), "", "Every batch is checked in a laboratory.", "", `${name} works with charcoal${l.type === "importer" || l.type === "distributor" ? " as an importer or distributor" : ""}. Which of these do you buy? We send you the specification, so that you can compare it with what you have now.`, "", opt, "", ...sign].join("\n");
   if (step === 1) return [`Subject: ${topic.charAt(0).toUpperCase()}${topic.slice(1)} from Indonesia`, "", `Dear ${who},`, "", `We are PT Kraka Coal Indonesia in Central Java. We export ${prod} by the full container, FOB Central Java or delivered to your port, and every batch is checked in a laboratory. We also have ${restNames(o)}.`, "", `${name} works with charcoal${l.type === "importer" || l.type === "distributor" ? " as an importer or distributor" : ""}. Shall we send you our grades and the specification, so that you can compare them with what you buy now?`, "", opt, "", ...sign].join("\n");
   if (step === 2) return [`Subject: Re: ${topic} from Indonesia`, "", `Dear ${who},`, "", "We wrote to you some days ago. Would a specification sheet and an offer for one container (20 ft or 40 ft) help you? Tell us the grade, the quantity and your port.", "", opt, "", ...sign].join("\n");
   return [`Subject: Charcoal for ${name}, our last note`, "", `Dear ${who},`, "", "We will not keep writing. If you look for charcoal in the coming months, our grades and prices are one message away.", "", ...sign].join("\n");

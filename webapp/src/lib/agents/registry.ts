@@ -127,7 +127,7 @@ function syncProspect(s: Store, r: LeadRecord) {
   const l = r.prospectId ? s.leads.find((x) => x.id === r.prospectId) : undefined; if (!l) return;
   const want: Lead["status"] | undefined = r.stage === "engaged" ? "replied" : ["specs_known", "quoted", "negotiating", "sample"].includes(r.stage) ? "rfq" : ["order", "paid", "shipped", "repeat"].includes(r.stage) ? "won" : r.stage === "lost" ? "lost" : undefined;
   const rank: Lead["status"][] = ["new", "verified", "contacted", "replied", "rfq", "won"];
-  if (want && (want === "lost" || rank.indexOf(want) > rank.indexOf(l.status))) l.status = want;
+  if (want && ((want === "lost" && l.status !== "skip" /* set aside stays set aside */) || (want !== "lost" && rank.indexOf(want) > rank.indexOf(l.status)))) l.status = want;
 }
 
 const lastBuyerMsg = (b?: BuyerProfile) => [...(b?.thread ?? [])].reverse().find((m) => m.from === "buyer")?.t;
