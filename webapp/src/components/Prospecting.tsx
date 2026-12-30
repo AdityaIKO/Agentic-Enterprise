@@ -5,7 +5,7 @@ import type { ProspectRun, ProspectSettings } from "@/lib/sales/types";
 
 interface View { ready: boolean; running: boolean; settings: ProspectSettings; runs: ProspectRun[] }
 /** The daily search for new buyers: switch, time, amount, "search now", and what each run found and refused. */
-export function ProspectingPanel({ markets }: { markets: string[] }) {
+export function ProspectingPanel({ markets, names }: { markets: string[]; names: Record<string, string> /* the companies that are still there, by id */ }) {
   const [v, setV] = useState<View | null>(null), [market, setMarket] = useState(""), [err, setErr] = useState(""), was = useRef(false), r = useRouter();
   const get = () => fetch("/api/sales").then((x) => x.json()).then((x: View) => { setV(x); if (was.current && !x.running) r.refresh(); was.current = x.running; }).catch(() => undefined);
   useEffect(() => { void get(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -25,10 +25,10 @@ export function ProspectingPanel({ markets }: { markets: string[] }) {
         <label>messages <input type="number" min={0} max={10} value={c.drafts} onChange={(e) => set({ drafts: Number(e.target.value) })} style={{ width: 60 }} /></label>
       </div>
       {err && <p className="bad">{err}</p>}
-      {v.runs.length > 0 && <table><thead><tr><th>When</th><th>Where</th><th className="num">Found</th><th className="num">Kept</th><th className="num">Messages</th><th>Refused, and why</th></tr></thead><tbody>
-        {v.runs.map((x) => <tr key={x.id}><td>{new Date(x.t).toLocaleString()}</td><td>{x.arm.market}<div className="mute">{x.arm.angle}</div></td><td className="num">{x.found}</td><td className="num">{x.kept.length}</td><td className="num">{x.drafts}</td>
+      {v.runs.length > 0 && <div style={{ overflowX: "auto" }}><table><thead><tr><th>Searched on</th><th>Where</th><th className="num">Found</th><th>New companies</th><th className="num">Messages</th><th>Refused, and why</th></tr></thead><tbody>
+        {v.runs.map((x) => <tr key={x.id}><td>{new Date(x.t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}<div className="mute">{x.by === "nightly" ? "by itself" : "you asked"}</div></td><td>{x.arm.market}<div className="mute">{x.arm.angle}</div></td><td className="num">{x.found}</td><td>{x.kept.length ? x.kept.map((k, i) => <span key={k}>{i ? ", " : ""}{names[k] ? <a href={`/leads/${k}`}>{names[k]}</a> : <span className="mute">removed</span>}</span>) : "-"}</td><td className="num">{x.drafts}</td>
           <td className="mute">{x.note ? `${x.note}. ` : ""}{x.rejected.slice(0, 4).map((q) => `${q.name}: ${q.why}`).join("; ")}{x.rejected.length > 4 ? `; and ${x.rejected.length - 4} more` : ""}</td></tr>)}
-      </tbody></table>}
+      </tbody></table></div>}
     </div>
   );
 }

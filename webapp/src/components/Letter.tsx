@@ -1,6 +1,6 @@
 "use client";
 /** A letter shown like the mail it becomes: To, Subject, then the text. Each part can be copied by itself, for a contact form. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Letter } from "@/lib/sales/letter";
 import { toast } from "./Shell";
 
@@ -16,10 +16,10 @@ export function LetterView({ l, edit }: { l: Letter; edit?: { subject: string; b
   );
 }
 /** What happens after the yes, in one sentence. */
-export const afterYes = (l: Letter): string => (l.send && !l.send.no ? `KCMAS sends it itself from ${l.send.from}: ${l.send.here} your time (${l.send.there} there), in their office hours. Until then you can stop it on the Lead finder page.` : l.send?.no && l.way === "gmail" ? `KCMAS cannot send this one itself: ${l.send.no}.` : l.ask ? "After your yes the message waits under Lead finder, Approved, for you to send." : l.way === "gmail" ? "Your Gmail opens with the address, the subject and the text filled in, and you press Send. KCMAS can send letters itself once it has its own mailbox: npm run mail:setup in the webapp folder." : l.way === "form" ? "KCMAS does not send it. Their website opens and the text is copied, so you can paste it in their form." : l.way === "linkedin" ? "KCMAS does not send it. Their LinkedIn page opens and the text is copied." : "There is no address yet: KCMAS keeps the message until you have one.");
+export const afterYes = (l: Letter): string => (l.send && !l.send.no ? `KCMAS sends it itself from ${l.send.from}: ${l.send.here} your time (${l.send.there} there), in their office hours. Until then you can stop it on the Lead finder page.` : l.send?.no && l.way === "gmail" ? `KCMAS cannot send this one itself: ${l.send.no}.` : l.ask ? "After your yes the message waits under Lead finder, Approved, for you to send. Press I sent it there when it is out." : l.way === "gmail" ? "Your Gmail opens with the address, the subject and the text filled in, and you press Send. Then press I sent it on the Lead finder page. KCMAS can send letters itself once it has its own mailbox: npm run mail:setup in the webapp folder." : l.way === "form" ? "KCMAS does not send it. Their website opens and the text is copied, so you can paste it in their form. Then press I sent it on the Lead finder page." : l.way === "linkedin" ? "KCMAS does not send it. Their LinkedIn page opens and the text is copied. Then press I sent it on the Lead finder page." : "There is no address yet: KCMAS keeps the message until you have one.");
 
 /** An approved letter that still has to go out. */
-export function SendLetter({ l }: { l: Letter }) {
+export function SendLetter({ l, children }: { l: Letter; children?: ReactNode /* the button that says it is out */ }) {
   const [open, setOpen] = useState(false);
-  return <div style={{ flexBasis: "100%" }}><div className="row" style={{ margin: 0 }}>{l.href && <a className="btn" href={l.href} target="_blank" rel="noreferrer noopener" onClick={() => { if (l.way !== "gmail") void copy(l.body, "Text"); }}>{l.way === "gmail" ? "Open in Gmail" : l.way === "form" ? "Copy the text and open their website" : "Copy the text and open LinkedIn"}</a>}<button className="btn alt" onClick={() => setOpen(!open)}>{open ? "Hide the message" : "Show the message"}</button></div>{open && <LetterView l={l} />}</div>;
+  return <div style={{ flexBasis: "100%" }}><div className="row" style={{ margin: 0 }}>{l.href && <a className="btn" href={l.href} target="_blank" rel="noreferrer noopener" onClick={() => { if (l.way !== "gmail") void copy(l.body, "Text"); }}>{l.way === "gmail" ? "Open in Gmail" : l.way === "form" ? "Copy the text and open their website" : "Copy the text and open LinkedIn"}</a>}{children}<button className="btn alt" onClick={() => setOpen(!open)}>{open ? "Hide the message" : "Show the message"}</button></div>{open && <LetterView l={l} />}</div>;
 }

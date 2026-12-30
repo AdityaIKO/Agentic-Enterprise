@@ -21,7 +21,7 @@ export interface Then { href: string; copy?: string }
 export function ActionButton({ url, body, label, alt, kind = "", ask, done, onDone, then }: { url: string; body?: unknown; label: string; alt?: boolean; kind?: "" | "go" | "no" | "sm"; ask?: string; done?: string | ((j: any) => string); onDone?: (j: any) => void; then?: Then }) {
   const [busy, setBusy] = useState(false), [sure, setSure] = useState(false), r = useRouter();
   useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 6000); return () => clearTimeout(t); }, [sure]);
-  return <button className={`btn ${alt ? "alt" : ""} ${sure ? "go" : kind}`} disabled={busy} aria-busy={busy} onClick={async () => {
+  return <button type="button" className={`btn ${alt ? "alt" : ""} ${sure ? "go" : kind}`} disabled={busy} aria-busy={busy} onClick={async () => {
     if (ask && !sure) return setSure(true);
     if (then?.copy) void navigator.clipboard?.writeText(then.copy).catch(() => undefined); const tab = then ? window.open("", "_blank") : null;
     setSure(false); setBusy(true); const j = await send(url, body); setBusy(false); if (tab) { if (j) { tab.opener = null; tab.location.href = then!.href; } else tab.close(); }
@@ -198,14 +198,9 @@ export function LeadTools() {
   );
 }
 
-export function LeadStatusForm({ id, status, notes }: { id: string; status: string; notes: string }) {
-  const [st, setSt] = useState(status), [nt, setNt] = useState(notes), [dirty, setDirty] = useState(false), r = useRouter();
-  return (
-    <div>
-      <div className="chips" role="group" aria-label="Status">{["new", "verified", "contacted", "replied", "rfq", "won", "lost", "skip"].map((x) => <button key={x} type="button" className="chip" aria-pressed={st === x} onClick={() => { setSt(x); setDirty(true); }}>{x === "rfq" ? "asked for a price" : x}</button>)}</div>
-      <textarea value={nt} onChange={(e) => { setNt(e.target.value); setDirty(true); }} style={{ minHeight: 90, marginTop: 10 }} aria-label="Notes" placeholder="Notes for yourself" />
-      <Save dirty={dirty} save={async () => { const j = await send(`/api/leads/${id}`, { status: st, notes: nt }, "PATCH"); if (j) { setDirty(false); toast("Lead saved"); r.refresh(); } return !!j; }} />
-    </div>
-  );
+export function LeadNotes({ id, notes }: { id: string; notes: string }) {
+  const [nt, setNt] = useState(notes), [dirty, setDirty] = useState(false), r = useRouter();
+  return <div><textarea value={nt} onChange={(e) => { setNt(e.target.value); setDirty(true); }} style={{ minHeight: 90 }} aria-label="Notes" placeholder="Notes for yourself" />
+    <Save dirty={dirty} save={async () => { const j = await send(`/api/leads/${id}`, { notes: nt }, "PATCH"); if (j) { setDirty(false); toast("Notes saved"); r.refresh(); } return !!j; }} /></div>;
 }
 

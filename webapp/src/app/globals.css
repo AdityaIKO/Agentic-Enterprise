@@ -101,6 +101,12 @@ th[data-sort] { cursor:pointer; user-select:none; } th[data-sort]::after { conte
 }
 @media (prefers-reduced-motion:reduce) { .live i, .seat i, .thinking i { animation:none !important; } }
 
+/* ---- lead finder ---- */
+.lead-send { justify-content:space-between; align-items:flex-start; } .lead-send > div:first-child { flex:1 1 420px; min-width:0; }
+select.stand { min-height:36px; padding-block:5px; font-size:14px; font-weight:560; width:auto; } select.stand.hand, select.stand.ok { background-color:var(--warn-bg); color:var(--warn); } select.stand.planned { background-color:var(--soft); } select.stand.contacted, select.stand.replied, select.stand.rfq, select.stand.won { background-color:var(--ok-bg); color:var(--ok); }
+td .stand { max-width:178px; } .card.hand > * + div, .card.hand > form { margin-top:12px !important; }
+.viewer.paper { width:min(720px,calc(100vw - 24px)); }
+
 /* ---- phone ---- */
 @media (max-width:900px) {
   .shell { display:block; } .side { position:fixed; inset:0 auto 0 0; width:min(300px,86vw); z-index:50; transform:translateX(-102%); transition:transform .2s; visibility:hidden; padding-bottom:90px; } .side.open { transform:none; visibility:visible; box-shadow:0 0 0 100vmax rgba(10,8,5,.5); } .side nav a { min-height:44px; }
