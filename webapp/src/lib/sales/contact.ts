@@ -5,9 +5,9 @@ import { leadOfProspect, setStage } from "../agents/registry";
 import { handLetter, lettersTo, nextAfter, outreachOf, plainStatus, plannedMail, STAND, wentOut } from "./stand";
 
 /** The owner sent an approved letter himself. */
-export function sentByHand(s: Store, p: Proposal, actor = "owner", at = new Date().toISOString()): Lead {
+export function sentByHand(s: Store, p: Proposal, actor = "owner", at = new Date().toISOString(), seen?: Lead["outreach"][number]["seen"]): Lead {
   const l = s.leads.find((x) => x.id === outreachOf(p).leadId), step = outreachOf(p).step ?? 1; if (!l) throw new Error("This company is gone"); if (p.byHand?.state !== "open") throw new Error("This letter is not waiting for you any more");
-  p.byHand = { ...p.byHand, state: "sent", at }; wentOut(l, { step, at }); audit(s, actor, "outreach.sent", `${l.companyName}, letter ${step}, sent by hand`); return l;
+  p.byHand = { ...p.byHand, state: "sent", at }; wentOut(l, { step, at, ...(seen ? { seen } : {}) }); audit(s, actor, "outreach.sent", `${l.companyName}, letter ${step}, sent by hand${seen ? ", seen under Sent" : ""}`); return l;
 }
 /** Everything that still waited for this company is closed: a decision about it would come too late. */
 export function closeLetters(s: Store, l: Lead, why: string) {

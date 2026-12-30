@@ -194,7 +194,7 @@ export interface Lead {
   flags: string[];
   verification?: { checkedAt: string; found: boolean; error?: boolean; lei?: string; legalName?: string; country?: string; entityStatus?: string; matchPct?: number; note?: string };
   scan?: { checkedAt: string; ok: boolean; title?: string; description?: string; emails: string[]; terms: string[]; note?: string };
-  outreach: { step: number; at: string; mail?: string /* sent by KCMAS itself */; by?: "owner"; answer?: import("./sales/types").OutMail["answer"] /* to a letter he sent himself */ }[];   // only letters that are out
+  outreach: { step: number; at: string; mail?: string /* sent by KCMAS itself */; by?: "owner"; seen?: { id: string; to: string; subject: string } /* found under Sent in the mailbox */; answer?: import("./sales/types").OutMail["answer"] /* to a letter he sent himself */ }[];   // only letters that are out
   nextAction?: string;                // ISO date
   prospect?: import("./sales/types").Prospect;   // found by the buyer researcher: the claim, its source and whether the page confirms it
   lookedForMail?: string;             // when KCMAS last searched their website for an address

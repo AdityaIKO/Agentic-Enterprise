@@ -1,4 +1,4 @@
-/** The mailbox KCMAS writes from: sends one letter over SMTP, keeps a copy in "Sent", and reads who answered over IMAP. On the server only. The address and
+/** The mailbox KCMAS writes from: sends one letter over SMTP, keeps a copy in "Sent", and reads over IMAP who answered and whom the owner wrote to himself. On the server only. The address and
  *  password come from webapp/.env (npm run mail:setup); they are never logged or shown. Only plain text goes out: no pictures, no links that count opens. */
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
@@ -60,7 +60,9 @@ export async function takesMail(address: string, look: Pick<typeof dns, "resolve
 }
 
 // ---------------------------------------------------------------- reading
-export interface InMail { id: string; from: string; subject: string; at: string; refs: string[]; auto: boolean; bounce: boolean; text: () => Promise<string> }
+/** Which of the owner's folders a mail lies in. */
+export type Place = "sent" | "inbox" | "spam";
+export interface InMail { place?: Place; to?: string[] /* everybody it went to, for mails under Sent */; id: string; from: string; subject: string; at: string; refs: string[]; auto: boolean; bounce: boolean; text: () => Promise<string> }
 type Flow = import("imapflow").ImapFlow;
 async function withImap<T>(b: Box, fn: (c: Flow) => Promise<T>): Promise<T> {
   const { ImapFlow } = await import("imapflow"), c = await withLinks(b.imap, async () => { const x = new ImapFlow({ host: b.imap.host, port: b.imap.port, secure: b.imap.port !== 143, doSTARTTLS: b.imap.port === 143 ? true : undefined /* never without encryption */, auth: { user: b.user, pass: b.password }, tls: tlsFor(b.imap), logger: false, connectionTimeout: 20_000, greetingTimeout: 20_000, socketTimeout: 90_000 }); x.on("error", () => { /* the call that runs reports it */ }); await x.connect(); return x; });
@@ -73,18 +75,30 @@ export const keepCopy = (b: Box, l: OutLetter, id: string, at: Date) => withImap
 interface Part { type?: string; part?: string; childNodes?: Part[] }
 const parts = (p?: Part): Part[] => (p ? [p, ...(p.childNodes ?? []).flatMap(parts)] : []);
 const untag = (h: string) => h.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|div|tr)>/gi, "\n").replace(/<[^>]{0,2000}>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, "\"");
-/** What came in since a moment. For every mail only the head is read; visit() decides which texts are opened. */
-export const readInbox = (b: Box, since: Date, visit: (m: InMail) => Promise<void>): Promise<number> => withImap(b, async (c) => {
-  const lock = await c.getMailboxLock("INBOX", { readOnly: true }); try {
-    const uids = ((await c.search({ since }, { uid: true })) || []).slice(-300); if (!uids.length) return 0; const heads: { m: InMail; at: number }[] = [];
-    for await (const x of c.fetch(uids, { uid: true, envelope: true, internalDate: true, bodyStructure: true, headers: ["references", "in-reply-to", "auto-submitted", "x-autoreply", "x-autorespond", "content-type", "return-path"] }, { uid: true })) {
+interface Folder { path: string; name?: string; specialUse?: string; flags?: Set<string> }
+/** The folders worth a look, in this order: first what the owner sent himself, then the answers. Servers mark them; where one does not, the usual names count. */
+export function foldersOf(list: Folder[]): { path: string; place: Place }[] {
+  const last = (f: Folder) => (f.name ?? f.path.split(/[./]/).at(-1) ?? "").trim(), open = list.filter((f) => !f.flags?.has("\\Noselect") && !f.flags?.has("\\NonExistent"));
+  const pick = (use: string, name: RegExp) => { const all = open.filter((f) => f.specialUse === use || name.test(last(f))); return all.filter((f, i) => all.findIndex((y) => y.path === f.path) === i).slice(0, 3).map((f) => f.path); };
+  return [...pick("\\Sent", /^sent([ -]?(items|messages|mail|e-mails))?$/i).map((path) => ({ path, place: "sent" as const })), { path: "INBOX", place: "inbox" as const }, ...pick("\\Junk", /^(junk|spam)([ -]?(e-?mail|mail|items))?$/i).map((path) => ({ path, place: "spam" as const }))];
+}
+/** What was sent and what came in since a moment, folder by folder. For every mail only the head is read; visit() decides which texts are opened. Nothing is
+ *  marked, moved or deleted. Returns the places that could be read; the inbox has to answer, the other two may be missing. */
+export const readMail = (b: Box, since: Date, visit: (m: InMail) => Promise<void>): Promise<Place[]> => withImap(b, async (c) => {
+  const done = new Set<Place>(); for (const f of foldersOf((await c.list()) as unknown as Folder[])) { try { await readFolder(c, f, since, visit); done.add(f.place); } catch (e) { if (f.place === "inbox" || !c.usable) throw e; } }
+  return [...done];
+});
+async function readFolder(c: Flow, f: { path: string; place: Place }, since: Date, visit: (m: InMail) => Promise<void>): Promise<void> {
+  const lock = await c.getMailboxLock(f.path, { readOnly: true }); try {
+    const uids = ((await c.search({ since }, { uid: true })) || []).slice(-300); if (!uids.length) return; const heads: { m: InMail; at: number }[] = [];
+    for await (const x of c.fetch(uids, { uid: true, envelope: true, internalDate: true, bodyStructure: true, headers: ["references", "in-reply-to", "auto-submitted", "x-autoreply", "x-autorespond", "content-type", "return-path", "precedence", "list-unsubscribe"] }, { uid: true })) {
       const h = (x.headers?.toString("utf8") ?? "").replace(/\r?\n[ \t]+/g, " "), from = (x.envelope?.from?.[0]?.address ?? "").toLowerCase(), all = parts(x.bodyStructure as Part), at = new Date(x.internalDate ?? x.envelope?.date ?? Date.now()), uid = x.uid; if (at < since) continue;
-      const bounce = /^(mailer-daemon|postmaster)@/i.test(from) || /content-type:\s*multipart\/report/i.test(h);
-      heads.push({ at: at.getTime(), m: { id: x.envelope?.messageId || `uid-${uid}`, from, subject: (x.envelope?.subject ?? "").slice(0, 200), at: at.toISOString(), refs: h.match(/<[^<>\s]{3,300}>/g) ?? [], auto: /auto-submitted:\s*auto-(replied|generated)|x-auto(reply|respond)/i.test(h), bounce, text: async () => {
+      const bounce = /^(mailer-daemon|postmaster)@/i.test(from) || /content-type:\s*multipart\/report/i.test(h), refs = h.split(/\r?\n/).filter((r) => /^(references|in-reply-to):/i.test(r)).join(" ").match(/<[^<>\s]{3,300}>/g) ?? [], bulk = !refs.length && /precedence:\s*(bulk|list|junk)|list-unsubscribe:/i.test(h);      // a newsletter of a company we wrote to is not an answer
+      heads.push({ at: at.getTime(), m: { place: f.place, to: [...(x.envelope?.to ?? []), ...(x.envelope?.cc ?? []), ...(x.envelope?.bcc ?? [])].map((y) => (y.address ?? "").toLowerCase()).filter(Boolean), id: x.envelope?.messageId || `uid-${uid}`, from, subject: (x.envelope?.subject ?? "").slice(0, 200), at: at.toISOString(), refs, auto: bulk || /auto-submitted:\s*auto-(replied|generated)|x-auto(reply|respond)/i.test(h), bounce, text: async () => {
         const want = bounce ? all.filter((p) => /^(text\/plain|message\/delivery-status|text\/rfc822-headers|message\/rfc822)$/i.test(p.type ?? "")).slice(0, 4) : [all.find((p) => /^text\/plain$/i.test(p.type ?? "")) ?? all.find((p) => /^text\/html$/i.test(p.type ?? ""))].filter((p): p is Part => !!p); let out = "";
         for (const p of want.length ? want : [{ part: "1", type: "text/plain" }]) { const d = await c.download(String(uid), p.part ?? "1", { uid: true, maxBytes: 40_000 }); if (!d?.content) continue; let t = ""; for await (const k of d.content) t += k.toString("utf8"); out += `${/html/i.test(p.type ?? "") ? untag(t) : t}\n`; }
         return out.slice(0, 60_000); } } });
     }
-    for (const x of heads.sort((p, q) => p.at - q.at)) await visit(x.m); return heads.length;
+    for (const x of heads.sort((p, q) => p.at - q.at)) await visit(x.m);
   } finally { lock.release(); }
-});
+}

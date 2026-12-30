@@ -50,6 +50,8 @@ export function nextArms(s: Store, n: number, seed: number, now = Date.now(), as
 
 export interface Candidate { name: string; website: string; basedIn: string; type: string; evidence: string; evidenceUrl: string; email: string; fit?: string }   // fit: strong = seen importing or distributing in volume; possible = sells it wholesale; weak = something speaks against a container
 const PLACES = /(^|\.)(alibaba|made-in-china|amazon|ebay|aliexpress|wikipedia|facebook|instagram|youtube|pinterest|tiktok|indiamart|tradekey|globalsources|reddit|quora|go4worldbusiness|tradeindia|exportersindia|volza|panjiva|importgenius|europages|kompass|yellowpages|linkedin|tradewheel|ec21|x|twitter|hepsiburada|trendyol|n11|noon|walmart|etsy)\.[a-z.]+$/i;
+/** A page on a marketplace or a social network: many companies share that domain, so it says nothing about who writes from it. */
+export const sharedSite = (host: string) => PLACES.test(host);
 /** Only a public website address: no scheme but http(s), no bare IP, no local name. Links come from web pages, so they are checked before any visit. */
 export function publicUrl(u?: string): URL | null {
   if (!u?.trim()) return null;

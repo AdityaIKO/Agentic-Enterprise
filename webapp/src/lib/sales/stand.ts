@@ -28,17 +28,19 @@ export const isContacted = (l: Lead) => l.outreach.length > 0 || ["contacted", "
 /** The days until the next letter, counted from the one that went out. */
 export const nextAfter = (step: number, at: Date | string): string | undefined => { const gap = [4, 6][step - 1]; return gap ? new Date(new Date(at).getTime() + gap * 86_400_000).toISOString().slice(0, 10) : undefined; };
 /** A letter is out: the one place where a company becomes "contacted". */
-export function wentOut(l: Lead, o: { step: number; at: string; mail?: string }, next = true) {
+export function wentOut(l: Lead, o: { step: number; at: string; mail?: string; seen?: Lead["outreach"][number]["seen"] }, next = true) {
   l.outreach = [...l.outreach.filter((x) => x.step !== o.step), o.mail ? o : { ...o, by: "owner" as const }].sort((a, b) => a.step - b.step);
   if (["new", "verified"].includes(l.status)) l.status = "contacted"; l.nextAction = next && l.status === "contacted" ? nextAfter(o.step, o.at) : undefined;
 }
 export const plainStatus = (l: Lead): Lead["status"] => (l.verification?.found ? "verified" : "new");
 
 /** One line of the history with a company: a letter that went out, by whom, and what came back. */
+const plainSubject = (t: string) => t.toLowerCase().replace(/^\s*((re|aw|fw|fwd|wg)\s*:\s*)+/i, "").replace(/\s+/g, " ").trim();
 export interface Contact { step: number; at: string; way: "KCMAS" | "you"; to?: string; subject?: string; body?: string; unsure?: boolean; back?: boolean /* the address does not take mail */; answer?: OutMail["answer"] }
 export function contactsOf(s: Data, l: Lead): Contact[] {
   const mails = (s.sales?.outbox ?? []).filter((m) => m.leadId === l.id && (m.status === "sent" || m.status === "unsure")), byMail = mails.map((m): Contact => ({ step: m.step, at: m.sentAt ?? m.at, way: "KCMAS", to: m.to, subject: m.subject, body: m.body, unsure: m.status === "unsure" || undefined, back: m.answer?.kind === "bounce" || undefined, answer: m.answer }));
-  const byHand = l.outreach.filter((o) => !mails.some((m) => m.id === o.mail)).map((o): Contact => { const p = lettersTo(s, l.id).filter((x) => x.status === "approved" && (outreachOf(x).step ?? 1) === o.step && x.byHand?.state !== "dropped").at(-1), t = p?.detail ? splitLetter(p.detail) : null; return { step: o.step, at: o.at, way: o.mail ? "KCMAS" : "you", subject: t?.subject, body: t?.body, answer: o.answer }; });
+  const byHand = l.outreach.filter((o) => !mails.some((m) => m.id === o.mail)).map((o): Contact => { const p = lettersTo(s, l.id).filter((x) => x.status === "approved" && (outreachOf(x).step ?? 1) === o.step && x.byHand?.state !== "dropped").at(-1), t = p?.detail ? splitLetter(p.detail) : null; const same = !o.seen || plainSubject(o.seen.subject) === plainSubject(t?.subject ?? "");
+    return { step: o.step, at: o.at, way: o.mail ? "KCMAS" : "you", to: o.seen?.to, subject: o.seen?.subject || t?.subject, body: same ? t?.body : undefined /* he wrote something else than the approved letter */, answer: o.answer }; });
   return [...byMail, ...byHand].sort((a, b) => a.at.localeCompare(b.at));
 }
 

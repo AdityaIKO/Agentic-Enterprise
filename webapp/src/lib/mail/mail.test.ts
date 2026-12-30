@@ -6,10 +6,10 @@ import { decide } from "../governance";
 import { outreachDraft } from "../agents/leads";
 import { proposeOutreach, unwritten, lettersTick } from "../sales/run";
 import { splitLetter } from "../sales/letter";
-import { sentByHand } from "../sales/contact";
-import { standOf } from "../sales/stand";
+import { sentByHand, setStand } from "../sales/contact";
+import { contactsOf, standOf } from "../sales/stand";
 import type { Lead, Store } from "../types";
-import { boxConfig, build, isAddress, MailError, packSecret, takesMail, FREE, type InMail, type OutLetter } from "./box";
+import { boxConfig, build, foldersOf, isAddress, MailError, packSecret, takesMail, FREE, type InMail, type OutLetter } from "./box";
 import { nextSlot, officeHours, local } from "./when";
 import { asSent, clocks, inboxTick, letterToSend, outbox, outboxTick, ownWords, post, queue, saysNo, sendCheck, sendNow, stopMail } from "./outbox";
 
@@ -19,7 +19,7 @@ const lead = (id: string, o: Partial<Lead> = {}): Lead => ({ id, companyName: `F
 function world() {
   let clock = new Date(TUE); const sent: OutLetter[] = [], inbox: InMail[] = [], w = { sent, inbox, fail: undefined as Error | undefined, readFails: false, takes: "yes" as "yes" | "no" | "unknown", set: (t: string | number | Date) => { clock = new Date(t); }, now: () => clock };
   transact((s) => { Object.assign(s, { leads: [], proposals: [], sales: { letters: 99 }, events: [], buyers: {}, inquiries: [] }); }); const g = globalThis as Record<string, unknown>; for (const k of ["__mailing", "__mailSending", "__inboxAt", "__inboxOk"]) delete g[k];
-  Object.assign(post, { box: () => BOX, now: () => clock, takes: async () => w.takes, copy: async () => undefined, send: async (_: unknown, l: OutLetter) => { if (w.fail) throw w.fail; sent.push(l); }, read: async (_: unknown, since: Date, visit: (m: InMail) => Promise<void>) => { if (w.readFails) throw new Error("no answer"); for (const m of inbox) if (Date.parse(m.at) >= since.getTime()) await visit(m); return inbox.length; } });
+  Object.assign(post, { box: () => BOX, now: () => clock, takes: async () => w.takes, copy: async () => undefined, send: async (_: unknown, l: OutLetter) => { if (w.fail) throw w.fail; sent.push(l); }, read: async (_: unknown, since: Date, visit: (m: InMail) => Promise<void>) => { if (w.readFails) throw new Error("no answer"); for (const m of inbox) if (Date.parse(m.at) >= since.getTime()) await visit(m); return ["sent", "inbox", "spam"]; } });
   return w;
 }
 const add = (l: Lead, step: 1 | 2 | 3 = 1) => transact((s) => { if (!s.leads.some((x) => x.id === l.id)) s.leads.push(l); const x = s.leads.find((y) => y.id === l.id)!; return proposeOutreach(s, x, step, { ...splitLetter(outreachDraft(x, step))!, meaning: "", lang: "en", byModel: false }).id; });
@@ -105,4 +105,28 @@ test("letters the owner sent himself: their answers are seen too, by address or 
 test("a letter that came back does not stop a new one to the right address", async () => {
   const w = world(), now = Date.now(); w.set(now); const p = add(lead("c")); yes(p); transact((s) => sendNow(s, M("c").id)); await outboxTick(); w.inbox.push(mail({ from: "mailer-daemon@mx.example", bounce: true, auto: true, at: new Date(now + 60_000).toISOString(), say: "Final-Recipient: rfc822; buying@c.example\nAction: failed" })); w.set(now + 120_000); await inboxTick(true); assert.equal(standOf(load(), L("c")), "new");
   transact((s) => { s.leads[0].email = "info@c.example"; }); const two = add(L("c")); assert.deepEqual(sendCheck(load(), L("c"), P(two).detail!, 1), { need: {} }); yes(two); transact((s) => sendNow(s, M("c").id)); await outboxTick(); assert.equal(w.sent.at(-1)!.to, "info@c.example"); assert.equal(L("c").status, "contacted");
+});
+
+test("which folders are read: marked ones, usual names, never drafts or the bin; what the owner sent comes first", () => {
+  const f = (path: string, specialUse?: string, flags: string[] = []) => ({ path, name: path.split(".").at(-1), specialUse, flags: new Set(flags) }), show = (l: ReturnType<typeof f>[]) => foldersOf(l).map((x) => `${x.place}:${x.path}`);
+  assert.deepEqual(show([f("INBOX", "\\Inbox"), f("INBOX.Drafts", "\\Drafts"), f("INBOX.Junk", "\\Junk"), f("INBOX.Sent", "\\Sent"), f("INBOX.Trash", "\\Trash")]), ["sent:INBOX.Sent", "inbox:INBOX", "spam:INBOX.Junk"]); assert.deepEqual(show([f("INBOX"), f("Gesendet", "\\Sent"), f("Sent Messages"), f("spam"), f("Presents"), f("Sent", undefined, ["\\Noselect"])]), ["sent:Gesendet", "sent:Sent Messages", "inbox:INBOX", "spam:spam"]); assert.deepEqual(show([f("INBOX")]), ["inbox:INBOX"]);
+});
+
+test("under Sent: a letter the owner sent himself makes the company contacted; nothing else does, and no text is opened", async () => {
+  const w = world(), now = Date.now(), t = (min: number) => new Date(now + min * 60_000).toISOString(); w.set(now + 60 * 60_000); let opened = 0; const sent = (to: string[], at: string, o: Partial<InMail> & { say?: string } = {}) => { const m = mail({ place: "sent", from: BOX.user, to, at, subject: "Coconut shisha charcoal from Indonesia", text: async () => { opened++; return ""; }, ...o }); w.inbox.push(m); return m; };
+  const h = add(lead("hand", { email: undefined, website: "https://www.hand-coal.example" })); transact((s) => decide(s, h, "approved")); add(lead("pend")); const pl = add(lead("plan", { email: "info@plan.example" })); yes(pl); transact((s) => { s.leads.push(lead("fb", { email: undefined, website: "https://www.facebook.com/fb" }), lead("free", { email: "shop.owner@gmail.com", website: undefined }), lead("old", { createdAt: t(0) }), lead("no", { status: "skip" })); });
+  sent(["sales@hand-coal.example"], t(5)); sent(["x@else.example", "tom@pend.example"], t(6), { subject: "Hello from Java" }); sent(["info@plan.example"], t(7)); sent(["help@facebook.com"], t(8)); sent(["other@gmail.com"], t(8)); sent(["buying@old.example"], t(-60)); sent(["buying@no.example"], t(8)); sent([BOX.user, "me@box.example"], t(8));
+  await inboxTick(true); const st = (id: string) => standOf(load(), L(id)); assert.deepEqual(["hand", "pend", "plan", "fb", "free", "old", "no"].map(st), ["contacted", "contacted", "contacted", "new", "new", "new", "skip"]); assert.equal(opened, 0); assert.equal(M("plan").status, "stopped", "not twice: the planned letter stays here"); due(w, "plan"); await outboxTick(); assert.equal(w.sent.length, 0);
+  assert.deepEqual([L("hand").outreach[0].at, L("hand").outreach[0].seen!.to, P(h).byHand!.state], [t(5), "sales@hand-coal.example", "sent"]); const c = (id: string) => contactsOf(load(), L(id))[0]; assert.ok(c("hand").body, "the approved letter"); assert.deepEqual([c("pend").subject, c("pend").body], ["Hello from Java", undefined], "he wrote something else"); assert.ok(load().events!.some((e) => e.notices.some((n) => /under Sent that you wrote to Firm hand/.test(n)))); assert.deepEqual(load().sales!.inbox!.places, ["sent", "inbox", "spam"]);
+  transact((s) => setStand(s, s.leads.find((l) => l.id === "hand")!, "new")); await inboxTick(true); assert.equal(st("hand"), "hand", "what the owner corrects stays corrected");
+});
+
+test("under Sent: KCMAS's own copies are no new contact, a later mail of the owner moves the next letter, and letter 2 may follow a letter he sent from this mailbox", async () => {
+  const w = world(), now = Date.now(), day = 86_400_000; w.set(now); const a = add(lead("a")); yes(a); transact((s) => sendNow(s, M("a").id)); await outboxTick(); const first = L("a").outreach[0].at, next = L("a").nextAction!; w.inbox.push(mail({ id: M("a").messageId!, place: "sent", from: BOX.user, to: ["buying@a.example"], at: new Date(now + 1000).toISOString() })); w.set(now + 5000); await inboxTick(true); assert.deepEqual([L("a").outreach.length, L("a").outreach[0].at, L("a").nextAction], [1, first, next]);
+  w.inbox.push(mail({ place: "sent", from: BOX.user, to: ["buying@a.example"], at: new Date(now + 2 * day).toISOString() })); w.set(now + 2 * day + 5000); await inboxTick(true); assert.equal(L("a").outreach.length, 1); assert.equal(L("a").nextAction, new Date(now + 6 * day).toISOString().slice(0, 10));
+  const b = add(lead("b")); transact((s) => decide(s, b, "approved")); const m = mail({ place: "sent", from: BOX.user, to: ["buying@b.example"], at: new Date(now + 2 * day + 6000).toISOString() }); w.inbox.push(m); w.set(now + 2 * day + 9000); await inboxTick(true); assert.equal(L("b").status, "contacted"); const two = add(L("b"), 2); assert.match(sendCheck(load(), L("b"), P(two).detail!, 2).no!, /less than three days ago/); w.set(now + 7 * day); assert.deepEqual(sendCheck(load(), L("b"), P(two).detail!, 2), { need: {} }); yes(two); assert.equal(M("b").ref, m.id, "it answers his own letter");
+});
+
+test("an answer in the Spam folder counts, and the owner is told where it lies", async () => {
+  const w = world(), now = Date.now(); w.set(now); const p = add(lead("a")); yes(p); transact((s) => sendNow(s, M("a").id)); await outboxTick(); w.inbox.push(mail({ place: "spam", from: "tom@a.example", at: new Date(now + 60_000).toISOString(), say: "Please send a quotation." })); w.set(now + 120_000); await inboxTick(true); assert.equal(L("a").status, "replied"); assert.equal(M("a").answer!.spam, true); assert.ok(load().events!.some((e) => e.notices.some((n) => /Spam folder: move it to the Inbox/.test(n))));
 });
