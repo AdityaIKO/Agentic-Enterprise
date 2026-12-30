@@ -19,7 +19,8 @@ const LATIN = /[A-Za-zÀ-ÿĞğİıŞş]/g;
 export const PROTECTED = ["KrakaCoal", "FOB", "krakacoal.com"];
 const ARABIC_DIGITS: Record<string, string> = { "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4", "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9", "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4", "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9" };
 const westernDigits = (t: string) => t.replace(/[٠-٩۰-۹]/g, (c) => ARABIC_DIGITS[c]);
-const nums = (t: string): string[] => ((westernDigits(t).replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []) as string[]).sort();
+/** Hashtags are left out (#b2b is not a number). 6,800 and 6.800 are the same number, and so are 1.8 and 1,8: a point or comma before exactly three digits only groups them. */
+const nums = (t: string): string[] => ((westernDigits(t.replace(/#[^\s#]+/g, "")).replace(/(\d)[.,](?=\d{3}(?!\d))/g, "$1").replace(/(\d),(?=\d)/g, "$1.").match(/\d+(?:\.\d+)?/g) ?? []) as string[]).sort();
 
 // risky claims in every language (organic, certified, guaranteed, best, cheapest, 100%)
 const RISKY_ML = /(organic|organik|عضوي|bio\b|유기농|有機|certified|bersertifikat|معتمد|sertifikalı|zertifiziert|gecertificeerd|인증|認証|guarantee|garansi|ضمان|garanti|garantiert|geruzaar|보장|保証|\bbest\b|terbaik|الأفضل|en iyi|\bbeste[nrsm]?\b|최고|最高|cheapest|termurah|الأرخص|en ucuz|günstigste|goedkoopste|최저가|最安|100\s?%)/i;
@@ -44,7 +45,7 @@ export function ruleChecks(text: string, lang: LangId, plat: Platform | null, so
 
 /** Terminology: the approved terms for each language (from the verified packs). A caption about charcoal must contain the approved product term. */
 export function terminologyCheck(text: string, lang: LangId): Check {
-  const terms = Object.values(PACKS_FOR_REVIEW[lang].type);
+  const terms = Object.values(PACKS_FOR_REVIEW[lang].type).map((t) => t.replace(/ \(.*\)$/, ""));
   const ok = terms.some((t) => text.includes(t.split(" ").slice(0, 2).join(" "))) || terms.some((t) => text.includes(t));
   return { id: "terminology", ok, detail: ok ? "uses an approved product term" : "no approved product term found: the name may have been translated freely" };
 }

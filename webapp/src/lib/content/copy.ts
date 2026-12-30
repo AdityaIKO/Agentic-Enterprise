@@ -2,8 +2,9 @@
  *  Rules: a real question a buyer asks or a number from the spec sheet, never a slogan. No exclamation marks, no emoji, no superlatives, no prices.
  *  Every number comes from the stored product spec; every other statement is one of the verified claims (tested batches, FOB, full containers). */
 import type { Category, Product } from "../types";
-import { PACKS_FOR_REVIEW as PACKS, SITE, type LangId, type Platform } from "../agents/content";
-import type { AngleId, ShotType } from "./types";
+import { PACKS_FOR_REVIEW as PACKS, POSTED, SITE, type LangId, type Platform } from "../agents/content";
+import { hashtags, PHRASES, STORY, storyId } from "./phrases";
+import type { AngleId } from "./types";
 
 export type HookId = "ash" | "burn" | "ashMax" | "burnMax" | "long" | "from" | "one" | "inside" | "tested" | "report" | "moq" | "port";
 type From = "coconut" | "sawdust" | "hardwood";
@@ -29,7 +30,7 @@ export const WORDS: Record<LangId, Words> = {
     c: { lab: "تُفحص كل دفعة في المختبر قبل الشحن.", terms: "تحمّل KrakaCoal حاويات كاملة في جاوة الوسطى بإندونيسيا بنظام FOB. الحد الأدنى للطلب حاوية واحدة.", send: "أرسل لنا المنتج والكمية وميناء الوصول لنرسل لك عرض السعر:" } },
   tr: { hook: { ash: "Geriye ne kadar kül kalıyor?", burn: "Ne kadar süre yanıyor?", ashMax: "En fazla %{n} kül", burnMax: "{n} saate kadar yanar", long: "{n} cm'ye kadar uzunluk", one: "Tek konteynerle başlayın", inside: "Bir konteynerin içi nasıl görünür?", tested: "Sevkiyattan önce laboratuvarda test edilir", report: "Laboratuvar raporunda ne var?", moq: "Minimum sipariş ne kadar?", port: "Nereden sevk ediliyor?",
       from: { coconut: "Hindistan cevizi kabuğundan kömüre", sawdust: "Talaştan kömüre", hardwood: "Sert odundan kömüre" } },
-    ash: "kül", burn: "yanma süresi", energy: "kcal / kg", size: "parça boyu", length: "uzunluk", hours: "saat", moq: ["1 konteyner", "minimum sipariş"], port: ["Orta Cava", "FOB, Endonezya"], lab: ["Laboratuvar testi", "her parti"], ask: "Teklif isteyin", reply: "Fiyat için varış limanınızı yazın",
+    ash: "kül", burn: "yanma süresi", energy: "kcal/kg", size: "parça boyu", length: "uzunluk", hours: "saat", moq: ["1 konteyner", "minimum sipariş"], port: ["Orta Cava", "FOB, Endonezya"], lab: ["Laboratuvar testi", "her parti"], ask: "Teklif isteyin", reply: "Fiyat için varış limanınızı yazın",
     c: { lab: "Her parti sevkiyattan önce laboratuvarda test edilir.", terms: "KrakaCoal, Endonezya'nın Orta Cava bölgesinde tam konteyner yükler, FOB. Minimum sipariş bir konteynerdir.", send: "Ürünü, miktarı ve varış limanınızı yazın, teklifimizi gönderelim:" } },
   de: { hook: { ash: "Wie viel Asche bleibt übrig?", burn: "Wie lange brennt sie?", ashMax: "Höchstens {n}% Asche", burnMax: "Brennt bis zu {n} Stunden", long: "Bis zu {n} cm lang", one: "Ab einem Container", inside: "Wie sieht ein Container aus?", tested: "Vor dem Versand im Labor geprüft", report: "Was steht im Laborbericht?", moq: "Wie hoch ist die Mindestmenge?", port: "Von wo wird verschifft?",
       from: { coconut: "Von der Kokosschale zur Kohle", sawdust: "Vom Sägemehl zur Kohle", hardwood: "Vom Hartholz zur Kohle" } },
@@ -57,14 +58,16 @@ export function facts(p: Pick<Product, "spec">): Facts {
   const ash = one(new RegExp(`ash\\s*${N}\\s*%`, "i")), burn = one(new RegExp(`burn\\s*${N}\\s*h`, "i")) ?? one(new RegExp(`${N}\\s*h\\s*burn`, "i")), length = one(/up to\s*(\d+)\s*cm/i);
   return { ash, burn, energy: one(new RegExp(`${N}\\s*kcal`, "i")), size: length ? undefined : one(new RegExp(`${N}\\s*cm`, "i")), length, ashMax: last(ash), burnMax: last(burn), lengthMax: length };
 }
+/** Numbers as a reader of the language writes them: 1,8 and 6.800 in Turkish, German, Dutch and Indonesian. */
+export const localNumber = (t: string, lang: LangId) => (["tr", "de", "nl", "id"].includes(lang) ? t.replace(/(\d)([.,])(?=\d)/g, (_, d: string, c: string) => d + (c === "." ? "," : ".")) : t);
 /** Value and label pairs for the facts row, most asked first. */
 export function factPairs(p: Product, lang: LangId): { id: string; pair: [string, string] }[] {
-  const f = facts(p), w = WORDS[lang], out: { id: string; pair: [string, string] }[] = [];
-  if (f.ash) out.push({ id: "ash", pair: [`${f.ash}%`, w.ash] });
-  if (f.burn) out.push({ id: "burn", pair: [`${f.burn} ${w.hours}`, w.burn] });
-  if (f.energy) out.push({ id: "energy", pair: [f.energy, w.energy] });
-  if (f.size) out.push({ id: "size", pair: [`${f.size} cm`, w.size] });
-  if (f.length) out.push({ id: "long", pair: [`${lang === "en" ? "up to " : "≤ "}${f.length} cm`, w.length] });
+  const f = facts(p), w = WORDS[lang], out: { id: string; pair: [string, string] }[] = [], n = (t: string) => localNumber(t, lang), cm = lang === "ar" ? "\u0633\u0645" : "cm";
+  if (f.ash) out.push({ id: "ash", pair: [lang === "tr" ? `%${n(f.ash)}` : `${n(f.ash)}${lang === "de" ? "\u00a0" : ""}%`, w.ash] });
+  if (f.burn) out.push({ id: "burn", pair: [`${n(f.burn)} ${w.hours}`, w.burn] });
+  if (f.energy) out.push({ id: "energy", pair: [n(f.energy), w.energy] });
+  if (f.size) out.push({ id: "size", pair: [`${n(f.size)} ${cm}`, w.size] });
+  if (f.length) out.push({ id: "long", pair: [`${lang === "en" ? "up to " : "\u2264 "}${f.length} ${cm}`, w.length] });
   // in Arabic text a range such as 1.8–3 would be shown the wrong way round without an invisible left-to-right mark before it
   return lang === "ar" ? out.map((x) => ({ ...x, pair: [`\u200e${x.pair[0]}`, x.pair[1]] })) : out;
 }
@@ -81,11 +84,15 @@ export function hooksFor(angle: AngleId, p: Product): HookId[] {
 /** The day's opening line. It changes from day to day, and when the owner asks for other words (skip). */
 export function hookFor(angle: AngleId, p: Product, date: string, skip = 0): HookId { const l = hooksFor(angle, p); return l[(((day(date) || 0) + skip) % l.length + l.length) % l.length]; }
 
+/** How many steps from the line of the day to this opening line. */
+export function skipFor(angle: AngleId, p: Product, date: string, h: HookId): number { const n = hooksFor(angle, p).length; for (let k = 0; k < n; k++) if (hookFor(angle, p, date, k) === h) return k; return 0; }
+
 export function hookText(h: HookId, p: Product, lang: LangId): string {
   const w = WORDS[lang].hook, f = facts(p); if (h === "from") return w.from[fromKey(p.category)];
   return w[h].replace(/\{n\} (cm|سم)/, "{n}\u00a0$1").replace("{n}", (h === "ashMax" ? f.ashMax : h === "burnMax" ? f.burnMax : f.lengthMax) ?? "");
 }
-export const typeName = (p: Product, lang: LangId) => `${PACKS[lang].type[p.category]}${p.variety ? ` (${p.variety})` : ""}`;
+export const typeName = (p: Product, lang: LangId) => (p.variety ? `${PACKS[lang].type[p.category].replace(/ \(.*\)$/, "")} (${lang === "ar" ? VARIETY_AR[p.variety] ?? p.variety : p.variety})` : PACKS[lang].type[p.category]);
+const VARIETY_AR: Record<string, string> = { Halaban: "هالابان", Tamarind: "التمر الهندي" };
 
 export interface Texts { hook: string; hookId: HookId; kicker: string; statements: [string, string][]; about: string[]; facts: [string, string][]; ask: string; reply: string; site: string }
 /** Everything a day says on screen, in one language. The first statement answers the opening line. */
@@ -98,40 +105,58 @@ export function dayTexts(angle: AngleId, p: Product, lang: LangId, date: string,
   return { hook: hookText(h, p, lang), hookId: h, kicker: typeName(p, lang), statements, about, facts: statements.slice(0, 3), ask: w.ask, reply: w.reply, site: SITE };
 }
 
-/** What the picture must show for these words: a question about burning next to a container looks careless. */
-const SHOWS: Record<string, ShotType[]> = { ash: ["ember", "burn-test", "product"], burn: ["ember", "burn-test", "product"], energy: ["ember", "burn-test", "product"], size: ["product"], long: ["product"], moq: ["loading", "packing"], port: ["loading", "packing"], lab: ["lab", "product"], from: ["process", "product"], one: ["loading", "packing"], inside: ["loading", "packing"], tested: ["lab", "product"], report: ["lab", "product"] };
-export const showsFor = (id: string): ShotType[] => SHOWS[id.replace("Max", "")] ?? ["product"];
-
 // ---------------------------------------------------------------- captions
-const TAGS: Record<From, (l: LangId) => string[]> = { coconut: (l) => PACKS[l].tags.filter((t) => !/bbq|grillen|mangal|바베큐|شواء/i.test(t)), sawdust: (l) => PACKS[l].tags.filter((t) => !/shisha|hookah|شيشة|nargile|시샤|후카|シーシャ|水タバコ/i.test(t)), hardwood: (l) => TAGS.sawdust(l) };
-interface CaptionOf { angle: AngleId; date: string; skip?: number }
-const tagsFor = (p: Product, lang: LangId) => TAGS[p.category === "bbq-coconut" ? "sawdust" : fromKey(p.category)](lang).map((x) => "#" + x.replace(/\s/g, ""));
-const ARABIC = /[\u0600-\u06ff]/;
-/** The caption a post goes out with: the English text, the Arabic text under it, then hashtags in both languages. Short places (YouTube titles, X) get
- *  the opening line in both languages, or English alone when both do not fit. */
-export function bilingual(p: Product, plat: Platform, o: CaptionOf): string {
-  if (plat.maxCaption === 0) return ""; const en = captionFor(p, "en", { ...plat, maxHashtags: 0 }, o), ar = captionFor(p, "ar", { ...plat, maxHashtags: 0 }, o), n = plat.maxHashtags, arTags = tagsFor(p, "ar").filter((t) => ARABIC.test(t)).slice(0, Math.max(1, Math.floor(n / 2))), tags = n > 1 ? [...tagsFor(p, "en").slice(0, n - arTags.length), ...arTags].join(" ") : "";
-  const h = (l: LangId) => hookText(hookFor(o.angle, p, o.date, o.skip ?? 0), p, l), fits = (...l: string[]) => l.find((t) => t.length <= plat.maxCaption);
-  if (plat.id.startsWith("yt-")) return fits(`${en} | ${h("ar")}`) ?? en;
-  if (plat.maxCaption < 400) { const t = `${h("en")}\n${h("ar")}\n${SITE}`; return fits(`${t} ${tags}`, t) ?? en; }
-  return fits(`${en}\n\n${ar}${tags ? `\n\n${tags}` : ""}`, `${en}\n\n${ar}`) ?? en;
+/** Coconut charcoal without the word shisha, for places that do not allow it (TikTok). Nothing for the others: they use the full name. */
+export const plainName = (p: Product, lang: LangId, plat: string): string | undefined => (plat === "tiktok" && p.category === "coconut" ? PHRASES[lang].name : undefined);
+export interface CaptionOf { angle: AngleId; date: string; skip?: number; langs?: LangId[]; lines?: Partial<Record<LangId, string>> /* the copywriter's own sentences for this opening line */ }
+const upper = (t: string, l: LangId) => t.replace(/^(\u200e?)(\p{L})/u, (_, m: string, c: string) => m + c.toLocaleUpperCase(l === "tr" ? "tr" : "en"));
+const end = (t: string) => (/[?\u061f\uff1f.\u3002]$/.test(t) ? t : `${t}.`);
+/** What a post tells after its opening line: the copywriter's sentences, else the fixed ones. */
+export const storyOf = (p: Product, lang: LangId, o: CaptionOf) => o.lines?.[lang] || STORY[lang]?.[storyId(hookFor(o.angle, p, o.date, o.skip ?? 0), fromKey(p.category))] || "";
+interface Keep { story: boolean | "short" /* its first sentence */; who: boolean; terms: boolean }
+const firstSentence = (t: string) => t.match(/^.{25,}?[.!?\u061f\u3002](?=\s|$)/u)?.[0] ?? t;
+/** One language of a caption, without hashtags: the opening line of the picture, a few sentences, the numbers and terms, and what to send for a quotation. */
+export function block(p: Product, lang: LangId, plat: Platform, o: CaptionOf, keep: Keep = { story: true, who: true, terms: true }): string {
+  const f = WORDS[lang], ph = PHRASES[lang], hook = end(hookText(hookFor(o.angle, p, o.date, o.skip ?? 0), p, lang)), type = plainName(p, lang, plat.id) ?? typeName(p, lang), pairs = factPairs(p, lang), told = keep.story ? storyOf(p, lang, o) : "", story = keep.story === "short" ? firstSentence(told) : told, comma = lang === "ar" ? "، " : lang === "ja" ? "、" : ", ", stop = lang === "ja" ? "。" : ".";
+  if (plat.id === "linkedin") { const spec = `${type}: ${pairs.map((x) => (x.id === "energy" ? x.pair.join(" ") : `${x.pair[1]} ${x.pair[0]}`)).join(comma)}${stop}`; return [hook, "", ...(story ? [story, ""] : []), f.c.lab, spec, ...(keep.terms ? [f.c.terms] : []), "", `${f.c.send} ${SITE}`].join("\n"); }      // sentences, as importers read them
+  const tick = (label: string, value: string) => `\u2705 ${upper(label, lang)}: ${value}`, facts = pairs.map((x) => (x.id === "energy" ? `\u2705 ${x.pair.join(" ")}` : tick(ph.labels?.[x.id] ?? x.pair[1], x.id === "burn" ? x.pair[0].replace(/ \S+$/, ` ${ph.hours}`) : x.pair[0])));
+  return [hook, "", ...(story ? [story, ""] : []), ...(keep.who ? [ph.who.replace("{t}", type)] : [`${type}:`]), ...facts, `\u2705 ${f.c.lab.replace(/[.\u3002]$/, "")}`, ...(keep.terms ? [`\u2705 ${ph.full}`, tick(f.moq[1], ph.one)] : []), "", `${f.c.send} ${SITE}`].join("\n");
 }
-/** Caption for one platform and language: the same opening line as the picture, the numbers, the terms, and what to send for a quotation. */
-export function captionFor(p: Product, lang: LangId, plat: Platform, o: CaptionOf): string {
-  if (plat.maxCaption === 0) return "";
-  const w = WORDS[lang], h = hookFor(o.angle, p, o.date, o.skip ?? 0), hook = hookText(h, p, lang), type = typeName(p, lang), end = (t: string) => (/[?؟？.。]$/.test(t) ? t : `${t}.`);
-  const spec = `${type}: ${factPairs(p, lang).map((x) => (/kcal|كالوري/.test(x.pair[1]) ? x.pair.join(" ") : `${x.pair[1]} ${x.pair[0]}`)).join(lang === "ar" ? "، " : lang === "ja" ? "、" : ", ")}${lang === "ja" ? "。" : "."}`;
-  if (plat.id.startsWith("yt-")) { const t = `${hook} ${hook.endsWith("?") || hook.endsWith("؟") ? "" : "| "}${type}`.replace(/\s+/g, " "); return t.length > plat.maxCaption ? hook : t; }
-  const tags = tagsFor(p, lang).slice(0, plat.maxHashtags).join(" ");
-  if (plat.maxCaption < 400) { const t = `${end(hook)} ${spec} ${SITE}`; const full = `${t} ${tags}`; return full.length <= plat.maxCaption ? full : t.length <= plat.maxCaption ? t : `${end(hook)} ${SITE}`; }
-  const first = ["moq", "port", "one", "inside", "from"].includes(h) ? [w.c.terms, spec, w.c.lab] : ["tested", "report"].includes(h) ? [w.c.lab, spec, w.c.terms] : [spec, w.c.lab, w.c.terms];
-  const text = [end(hook), "", first.join("\n"), "", `${w.c.send} ${SITE}`].join("\n"), out = tags ? `${text}\n\n${tags}` : text;
-  return out.length <= plat.maxCaption ? out : text.length <= plat.maxCaption ? text : `${end(hook)}\n${first[0]}\n${w.ask}: ${SITE}`;
+const LEVELS: Keep[] = [{ story: true, who: true, terms: true }, { story: "short", who: true, terms: true }, { story: "short", who: false, terms: true }, { story: false, who: false, terms: true }, { story: false, who: false, terms: false }];
+/** Hashtags per language that a place still takes: one from every language in turn, the most fitting first. */
+function share(langs: LangId[], p: Product, hook: HookId, plat: Platform, room: number): Map<LangId, string[]> {
+  const short = plat.kind === "video", pools = langs.map((l) => hashtags(l, p.category, hook, { tiktok: plat.id === "tiktok", reach: short }).map((t) => `#${t}`)), out = new Map<LangId, string[]>(langs.map((l) => [l, []])), used = new Set<string>(); let n = 0, left = room;
+  for (let k = 0; k < 40; k++) langs.forEach((l, i) => { const t = pools[i][k]; if (!t || n >= plat.maxHashtags || used.has(t.toLowerCase()) || left < t.length + 1) return; used.add(t.toLowerCase()); out.get(l)!.push(t); n++; left -= t.length + 1; });
+  return out;
 }
+/** The caption a post goes out with: every language under the other, each with its own hashtags. It gets shorter step by step where a place takes less text; the
+ *  first language always stays. Short places (YouTube titles, X) get the opening line. */
+export function fullCaption(p: Product, plat: Platform, o: CaptionOf): string {
+  if (plat.maxCaption === 0) return ""; const langs = o.langs?.length ? o.langs : POSTED, h = hookFor(o.angle, p, o.date, o.skip ?? 0), line = (l: LangId) => hookText(h, p, l), fits = (...l: string[]) => l.find((t) => t.length <= plat.maxCaption), second = langs.find((l) => l !== langs[0]);
+  if (plat.id.startsWith("yt-")) { const hook = line(langs[0]), one = `${hook} ${/[?\u061f]$/.test(hook) ? "" : "| "}${typeName(p, langs[0])}`.replace(/\s+/g, " "); return fits(...(second ? [`${one} | ${line(second)}`] : []), one, hook) ?? hook.slice(0, plat.maxCaption); }
+  if (plat.maxCaption < 400) { const tags = [...share(langs, p, h, plat, 60).values()].flat().join(" "), t = `${end(line(langs[0]))}${second ? `\n${line(second)}` : ""}\n${SITE}`; return fits(`${t} ${tags}`, t, `${end(line(langs[0]))} ${SITE}`) ?? SITE; }
+  const least = Math.min(140, plat.maxHashtags * 16), tries: [LangId[], (i: number) => Keep][] = [];
+  for (let first = 0; first < LEVELS.length; first++) for (let more = first; more < LEVELS.length; more++) tries.push([langs, (i) => LEVELS[i ? more : first]]);
+  tries.sort((a, b) => LEVELS.indexOf(a[1](0)) * 2 + LEVELS.indexOf(a[1](1)) - LEVELS.indexOf(b[1](0)) * 2 - LEVELS.indexOf(b[1](1))); for (let n = langs.length - 1; n > 0; n--) tries.push([langs.slice(0, n), () => LEVELS[0]], [langs.slice(0, n), () => LEVELS[4]]);
+  for (const [some, keep] of tries) {
+    const blocks = some.map((l, i) => block(p, l, plat, o, keep(i))), size = blocks.join("\n\n").length, room = plat.maxCaption - size - some.length * 2; if (room < least && !(some.length === 1 && room >= 0)) continue;
+    const tags = share(some, p, h, plat, room); if (plat.maxHashtags <= 8) return [...blocks, some.flatMap((l) => tags.get(l)!).join(" ")].filter(Boolean).join("\n\n");
+    return blocks.map((b, i) => { const t = tags.get(some[i])!; return t.length ? `${b}\n\n${t.join(" ")}` : b; }).join("\n\n");
+  }
+  return `${end(line(langs[0]))} ${SITE}`;
+}
+/** The caption in one language alone, to copy. */
+export const captionFor = (p: Product, lang: LangId, plat: Platform, o: CaptionOf): string => fullCaption(p, plat, { ...o, langs: [lang] });
+/** YouTube shows the title and, below the video, this text. More than 60 hashtags and YouTube ignores them all. */
+export const YOUTUBE_TEXT = { maxCaption: 4800, maxHashtags: 55 };
+export const videoText = (p: Product, plat: Platform, o: CaptionOf): string => fullCaption(p, { ...plat, id: "ig-reel", kind: "video", ...YOUTUBE_TEXT }, o);
+/** TikTok turns only a few hashtags into links, and only when they are typed and picked from its list. */
+export const TYPE_BY_HAND = 5;
+export function byHandTags(p: Product, o: CaptionOf, langs: LangId[] = o.langs?.length ? o.langs : POSTED): string[] { const h = hookFor(o.angle, p, o.date, o.skip ?? 0), pools = langs.map((l) => hashtags(l, p.category, h, { tiktok: true })), out: string[] = []; for (let k = 0; out.length < TYPE_BY_HAND && k < 5; k++) for (const q of pools) if (q[k] && !out.includes(`#${q[k]}`) && out.length < TYPE_BY_HAND) out.push(`#${q[k]}`); return out; }
 
 /** Words and habits that make a post look machine-made or pushy. Used by the review; the templates above contain none of them. */
 export const SLOP = /[!！—]|\p{Extended_Pictographic}|\b(premium quality|high[- ]quality|top[- ]notch|world[- ]class|game[- ]?changer|unlock|unleash|elevate|discover|experience the|next level|ultimate|perfect for|look no further|introducing|crafted|passion|solution[s]?|seamless|revolution\w*|sourcing charcoal|why choose|one[- ]stop|kualitas terbaik|solusi)\b/iu;
-export const slopIn = (t: string) => t.match(SLOP)?.[0] ?? null;
+export const slopIn = (t: string) => t.replace(/\u2705/g, "").match(SLOP)?.[0] ?? null;      // the tick in front of a fact is ours
 
 /** A caption for a product without a content day (checks, benchmarks, quick pictures). */
 export const caption = (p: Product, lang: LangId, plat: Platform) => captionFor(p, lang, plat, { angle: "close-up", date: "2026-01-01" });

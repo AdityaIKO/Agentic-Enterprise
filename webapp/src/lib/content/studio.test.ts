@@ -152,17 +152,17 @@ test("visual check: says it was skipped without an image model, never a silent p
   assert.equal((looks as { look: { watermark: boolean } }[])[0].look.watermark, true); assert.equal(sent.messages[1].content[1].type, "image_url");
   const fin = await lookAtFinal([R()], { ep, grab: async () => Buffer.from("f"), fetch: async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"issues": [{"frame": 1, "problem": "text cut off at the right edge"}]}' } }] }) }) });
   assert.ok("ok" in fin && !fin.ok); const v = visualReview([R()], "A", [asset("AS-1", { vision: { at: "x", model: "m", watermark: false, foreignLogo: false, blurry: true, notes: "soft" } }), asset("AS-2", { vision: { at: "x", model: "m", watermark: false, foreignLogo: false, blurry: false, notes: "" } })], null, fin);
-  assert.ok(!v.pass); assert.ok(v.notes.some((n) => /hook: text cut off/.test(n))); assert.ok(v.notes.some((n) => /AS-1 looks blurry/.test(n)));
+  assert.ok(!v.pass); assert.ok(v.notes.some((n) => /opening: text cut off/.test(n))); assert.ok(v.notes.some((n) => /AS-1 looks blurry/.test(n)));
 });
 
 test("linguist: hard caption problems fail, a missing language model is said plainly, one model review per language", async () => {
   const s = seedStore(), p = lineProduct("coconut", s.products); let calls = 0;
   const fakeReview = async (text: string, lang: LangId): Promise<Report> => { calls++; return { lang, checks: [{ id: "numbers", ok: lang !== "tr", detail: "a number changed" }], rounds: 0, finalText: text, score: 4, status: "pass", notes: [] }; };
   const rs = [R(), R({ platform: "ig-feed", kind: "image" })], cache = new Map();
-  const r = await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en", "ar", "tr"] }), p, s.settings, cache, { review: fakeReview });
+  const r = await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en", "ar", "tr"], post: ["en", "ar", "tr"] }), p, s.settings, cache, { review: fakeReview });
   assert.equal(calls, 2); assert.ok(!r.pass); assert.ok(r.notes.some((n) => /Türkçe caption: a number changed/.test(n))); assert.ok(r.notes.some((n) => /not checked by a language model/.test(n)));
-  await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en", "ar", "tr"] }), p, s.settings, cache, { review: fakeReview }); assert.equal(calls, 2, "cached for the next version");
-  assert.ok((await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en"] }), p, s.settings, new Map())).pass);
+  await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en", "ar", "tr"], post: ["en", "ar", "tr"] }), p, s.settings, cache, { review: fakeReview }); assert.equal(calls, 2, "cached for the next version");
+  assert.ok((await linguistReview(rs, "A", day({ date: "2026-12-24", langs: ["en"], post: ["en"] }), p, s.settings, new Map())).pass);
 });
 
 test("supervisor: the board's findings become fixes for another cut; the owner gets one line per reviewer", () => {

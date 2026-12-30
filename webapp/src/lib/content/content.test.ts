@@ -12,7 +12,8 @@ import { quality, refusedType, kindOf, dhash, hamming, duplicateOf, usable, LIMI
 import { analyseTopics, makeBrief, ANGLES, contentSettings } from "./plan";
 import { planEdit, applyFeedback, STYLE, videoSeconds } from "./edit";
 import { layout } from "./overlay";
-import { dayTexts, bilingual, caption, captionFor, hooksFor, facts, slopIn } from "./copy";
+import { byHandTags, dayTexts, fullCaption, caption, captionFor, hooksFor, facts, slopIn, videoText, YOUTUBE_TEXT } from "./copy";
+import { NOT_ON_TIKTOK } from "./phrases";
 import { editorReview, assetReview, complianceReview, marketingReview, supervise } from "./review";
 import { crc32, zip } from "./zip";
 import type { ContentAsset, ContentDay, Render, Version } from "./types";
@@ -28,7 +29,7 @@ test("content lines: six lines, specs as ranges from the stored grades, no price
   assert.equal(lineProduct("coconut", s.products).spec, "Ash 1.8-3%, burn 2-3 h");
   assert.equal(lineProduct("sawdust", s.products).spec, "Up to 30 cm");
   for (const p of ps) { assert.equal(p.listPriceUsdT, 0); assert.equal(p.supplierPriceUsdT, 0); }
-  assert.match(caption(lineProduct("halaban", s.products), "en", platformById("ig-feed")), /Hardwood lump charcoal \(Halaban\): burn time 5–8 h, 6,800–7,700 kcal per kg, piece size 5–10 cm\./);
+  assert.match(caption(lineProduct("halaban", s.products), "en", platformById("linkedin")), /Hardwood lump charcoal \(Halaban\): burn time 5–8 h, 6,800–7,700 kcal per kg, piece size 5–10 cm\./);
   assert.ok(!/Grade/.test(caption(lineProduct("sawdust", s.products), "en", platformById("ig-feed"))));
   for (const p of s.products) assert.ok(lineOfProduct(p.id), `${p.id} has a line`);
 });
@@ -67,7 +68,7 @@ test("topic analysis: buying window, rotation, recent inquiries and missing foot
   const sat = makeBrief(s, "2027-01-16", "x"), mon = makeBrief(s, "2027-01-18", "x");
   for (const d of [sat, mon]) assert.ok(d.platforms.some((p) => p.platform === "linkedin"), "every channel every day, also on Saturday");
   assert.deepEqual(mon.platforms.map((p) => p.time), [...mon.platforms.map((p) => p.time)].sort());
-  const b = makeBrief(s, date, "x", { line: "coconut", angle: "burn" }); assert.deepEqual(b.langs, ["en", "ar", "tr"]); assert.deepEqual(b.needs.map((n) => [n.shot, n.min, n.have]), [["ember", 2, 2], ["product", 1, 2]]);
+  const b = makeBrief(s, date, "x", { line: "coconut", angle: "burn" }); assert.deepEqual(b.langs, ["en", "ar", "tr", "de"]); assert.deepEqual(b.needs.map((n) => [n.shot, n.min, n.have]), [["ember", 2, 2], ["product", 1, 2]]);
 });
 
 test("on-screen words: a buyer's question or a number from the spec, answered next; no prices, no unverified claim, no advertising phrase, in every language", () => {
@@ -100,7 +101,8 @@ test("editor: lengths within each platform's limits, 2-second hook, end card, no
   const a = planEdit(day, p, "ig-reel", "A", s.contentAssets!), b = planEdit(day, p, "ig-reel", "B", s.contentAssets!);
   assert.notEqual(a.slots[0].assetId, b.slots[0].assetId, "version B opens on another shot");
   assert.equal(planEdit({ ...day, params: { ...day.params, music: false } }, p, "ig-reel", "A", s.contentAssets!).musicId, undefined);
-  const img = planEdit(day, p, "ig-feed", "A", s.contentAssets!); assert.equal(img.kind, "image"); assert.equal(s.contentAssets!.find((x) => x.id === img.slots[0].assetId)?.kind, "image");
+  const img = planEdit(day, p, "ig-feed", "A", s.contentAssets!); assert.equal(img.kind, "image"); assert.ok(["e1", "b1"].includes(img.slots[0].assetId!), "no photo burns: a moment of a clip that does");
+  assert.equal(planEdit(day, p, "ig-feed", "A", [...s.contentAssets!, A("glow", "ember", "image")]).slots[0].assetId, "glow", "a photo that shows it comes before a clip");
   const few = planEdit(day, p, "yt-video", "A", [A("only", "ember", "video", { duration: 3 })]); assert.ok(few.seconds < videoSeconds("yt-video", 15), "out of footage: shorter, never a repeat of the same frames");
   const av = planEdit({ ...day, params: { ...day.params, avoid: ["e1"] } }, p, "ig-reel", "A", s.contentAssets!); assert.ok(av.slots.every((x) => x.assetId !== "e1"));
 });
@@ -205,7 +207,7 @@ test("content day end to end with real rendering: brief, two versions, review, p
   transact((st) => decideDay(st, d.id, "approved")); assert.equal(load().contentDays![0].status, "approved");
   await contentTick(new Date(`${date}T12:00:00`));
   d = load().contentDays![0]; assert.ok(d.packaged["ig-reel"], "reel time has passed: package written"); assert.ok(!d.packaged["ig-feed"], "feed time not yet");
-  const pkg = path.join(process.env.MEDIA_DIR!, "packages", date, "ig-reel"); assert.ok(fs.readdirSync(pkg).some((f) => f.endsWith(".mp4"))); assert.ok(fs.readFileSync(path.join(pkg, "caption_en-ar.txt"), "utf8").includes("krakacoal.com"));
+  const pkg = path.join(process.env.MEDIA_DIR!, "packages", date, "ig-reel"); assert.ok(fs.readdirSync(pkg).some((f) => f.endsWith(".mp4"))); assert.ok(fs.readFileSync(path.join(pkg, "caption_all.txt"), "utf8").includes("krakacoal.com")); assert.ok(fs.existsSync(path.join(pkg, "caption_tr.txt")), "and every language alone");
   assert.ok(load().contentAssets!.some((a) => a.used.some((u) => u.platform === "ig-reel")), "assets marked as used");
   await contentTick(new Date(`${date}T23:59:30`)); assert.equal(load().contentDays![0].status, "done");
   assert.ok(dayZip(load(), load().contentDays![0]).length > 10000);
@@ -225,19 +227,25 @@ test("the daily pass waits for footage before editing by itself", async () => {
   const d = load().contentDays!.find((x) => x.date === date)!; assert.equal(load().contentDays!.length, 2, "two posts a day"); assert.ok(load().contentDays!.every((x) => x.status === "brief")); assert.equal(d.status, "brief"); assert.equal(r.started, null, "no footage: no edit"); assert.equal(jobRunning(), null);
 });
 
-test("editor: pictures use a real photo of a similar shape before a frame from a clip", () => {
-  const s = store(), p = lineProduct("coconut", s.products), day = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" });
+test("editor: pictures use a real photo of a similar shape before a frame from a clip, as long as the photo shows what the words say", () => {
+  const s = store(), p = lineProduct("coconut", s.products), burn = makeBrief(s, "2027-01-12", "x", { line: "coconut", angle: "burn" }), day = { ...burn, angle: "quality" as const };
   const lib = [A("vid", "ember", "video", { w: 1080, h: 1920 }), A("land", "product", "image", { w: 1920, h: 1080 }), A("port", "product", "image", { w: 1080, h: 1350 })];
   for (const pl of ["linkedin", "ig-feed", "fb-feed", "x-post"] as const) assert.notEqual(planEdit(day, p, pl, "A", lib).slots[0].assetId, "vid", pl);
-  assert.equal(planEdit(day, p, "ig-feed", "A", [A("vid", "ember", "video")]).slots[0].assetId, "vid", "no photo: a frame from a clip");
+  assert.equal(planEdit(day, p, "ig-feed", "A", [A("vid", "ember", "video")]).slots[0].assetId, "vid", "no photo: a frame from a clip"); assert.equal(planEdit(burn, p, "ig-feed", "A", lib).slots[0].assetId, "vid", "words about burning stand on something that burns");
 });
 
-test("every post: English and Arabic in one caption, hashtags in both, within the limits of every place", () => {
-  const s = seedStore(), ar = /[\u0600-\u06ff]/, o = { angle: "burn" as const, date: "2026-12-29" };
-  for (const l of LINES) for (const a of ANGLES) for (const p of PLATFORMS) {
-    const t = bilingual(lineProduct(l.id, s.products), p, { angle: a.id, date: "2026-12-29" }), tags = t.match(/#\S+/g) ?? [], at = `${l.id} ${a.id} ${p.id}`; if (!p.maxCaption) { assert.equal(t, ""); continue; }
-    assert.ok(t.length <= p.maxCaption && tags.length <= p.maxHashtags && new Set(tags).size === tags.length, at); assert.ok(ar.test(t) && /[a-z]{4}/.test(t) && t.search(/[A-Za-z]/) < t.search(ar), `${at}: English first, Arabic after it`); assert.equal(slopIn(t), null, at);
-    if (!p.id.startsWith("yt-")) assert.ok(tags.some((x) => ar.test(x)) && tags.some((x) => !ar.test(x)), `${at}: ${tags}`);
+test("every post: English, Arabic, Turkish and German in one caption, each with its hashtags, within the limits of every place", () => {
+  const s = seedStore(), ar = /[\u0600-\u06ff]/, date = "2026-12-29", tr = /Endonezya|konteyner|kömür/i, de = /Indonesien|Container|Kohle|Asche/;
+  for (const l of LINES) for (const a of ANGLES) for (const skip of [0, 1, 2]) for (const p of PLATFORMS) {
+    const prod = lineProduct(l.id, s.products), t = fullCaption(prod, p, { angle: a.id, date, skip }), tags = t.match(/#\S+/g) ?? [], at = `${l.id} ${a.id} ${p.id}`; if (!p.maxCaption) { assert.equal(t, ""); continue; }
+    assert.ok(t.length <= p.maxCaption && tags.length <= p.maxHashtags && new Set(tags.map((x) => x.toLowerCase())).size === tags.length, `${at}: ${t.length}, ${tags.length} tags`); assert.ok(ar.test(t) && t.search(/[A-Za-z]/) < t.search(ar), `${at}: English first, Arabic after it`); assert.equal(slopIn(t), null, at); assert.ok(claimsCheck(t, s.settings).ok, at); assert.ok(!/undefined|\{t\}|\{n\}/.test(t), at);
+    if (p.maxCaption > 400 && !p.id.startsWith("yt-")) { assert.ok(tr.test(t) && de.test(t), `${at}: all four languages`); assert.ok(tags.some((x) => ar.test(x)) && tags.length >= 5, at); assert.equal((t.match(/krakacoal\.com/g) ?? []).length, 4, `${at}: every language says where to ask`); }
+    if (p.id === "tiktok") assert.equal(t.match(NOT_ON_TIKTOK), null, at); if (l.category !== "coconut") assert.ok(!/shisha|شيشة|nargile/i.test(t), `${at}: no shisha words on grill charcoal`);
   }
-  const t = bilingual(lineProduct("halaban", s.products), platformById("ig-feed"), o); assert.match(t, /^How long does it burn\?[\s\S]*krakacoal\.com\n\nكم يدوم[\s\S]*krakacoal\.com\n\n#charcoal #bbq #indonesia #فحم_شواء #فحم$/); assert.ok(!/شيشة|shisha/i.test(t), "no shisha tags on grill charcoal");
+  const full = (id: PlatformId) => fullCaption(lineProduct("coconut", s.products), platformById(id), { angle: "burn", date }), n = (id: PlatformId) => (full(id).match(/#/g) ?? []).length;
+  assert.equal(n("ig-reel"), 5, "Instagram takes five"); for (const id of ["tiktok", "linkedin"] as const) assert.ok(n(id) >= 60, `${id}: ${n(id)}`); assert.match(full("ig-feed"), /Kül oranı: %1,8–3[\s\S]*Asche: 1,8–3\u00a0%/, "numbers as Turks and Germans write them");
+  const y = videoText(lineProduct("halaban", s.products), platformById("yt-short"), { angle: "burn", date }); assert.ok(y.length <= YOUTUBE_TEXT.maxCaption && (y.match(/#/g) ?? []).length <= 60, "more than 60 hashtags and YouTube ignores them all"); assert.match(y, /6\.800–7\.700/);
+  const own = fullCaption(lineProduct("coconut", s.products), platformById("ig-feed"), { angle: "burn", date, lines: { en: "A lounge that changes coals less often serves more guests in peace." } }); assert.match(own, /serves more guests/); assert.match(own, /كلما طال/, "a language the copywriter did not write keeps the fixed sentence");
+  const by = byHandTags(lineProduct("coconut", s.products), { angle: "burn", date }); assert.equal(by.length, 5); assert.ok(by.every((x) => full("tiktok").includes(x)) && by.some((x) => ar.test(x)));
+  assert.match(fullCaption(lineProduct("coconut", s.products), platformById("ig-feed"), { angle: "burn", date, langs: ["en", "nl"] }), /Indonesië/);
 });

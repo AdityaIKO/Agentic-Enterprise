@@ -51,7 +51,7 @@ export async function ingest(s: Store, u: Upload): Promise<IngestResult> { const
 export function updateAsset(s: Store, id: string, patch: Partial<Pick<ContentAsset, "line" | "shot" | "note" | "rights" | "archived">>): ContentAsset {
   const a = (s.contentAssets ?? []).find((x) => x.id === id); if (!a) throw new Error("asset not found");
   if (patch.line !== undefined) { if (!isLine(patch.line) && patch.line !== "all") throw new Error("unknown product line"); a.line = patch.line; }
-  if (patch.shot !== undefined) { if (!isShot(patch.shot)) throw new Error("unknown shot type"); a.shot = patch.shot; }
+  if (patch.shot !== undefined) { if (!isShot(patch.shot)) throw new Error("unknown shot type"); a.shot = patch.shot; a.shotFixed = new Date().toISOString(); }
   if (patch.note !== undefined) a.note = String(patch.note).slice(0, 300);
   if (patch.archived !== undefined) a.archived = !!patch.archived;
   if (patch.rights !== undefined) a.rights = !!patch.rights;

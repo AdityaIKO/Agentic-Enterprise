@@ -192,10 +192,10 @@ test("linguist: reviewer model feedback loop improves text, and a harmful 'fix' 
   const r = await reviewCaption(broken, "de", enSrc("de"), plat, s.settings, { cfg: CFG, transport: tr });
   assert.equal(r.rounds, 1); assert.ok(r.finalText.includes("bekommen Sie ein Angebot")); assert.equal(r.status, "pass"); assert.equal(r.score >= 4, true);
   // the "revision" changes a number: must be rejected
-  const evil = JSON.stringify({ text: de.replace("1.8–2%", "9.8–2%") });
+  const evil = JSON.stringify({ text: de.replace("1,8–2", "9,8–2") });
   const seq2 = [low, evil, low, evil]; let j = 0; const tr2: Transport = async () => ({ text: seq2[Math.min(j++, seq2.length - 1)] });
   const r2 = await reviewCaption(de, "de", enSrc("de"), plat, s.settings, { cfg: CFG, transport: tr2 });
-  assert.ok(r2.finalText.includes("1.8–2%")); assert.ok(r2.notes.some((n) => n.includes("rejected"))); assert.equal(r2.status, "needs_human");
+  assert.ok(r2.finalText.includes("1,8–2")); assert.ok(r2.notes.some((n) => n.includes("rejected"))); assert.equal(r2.status, "needs_human");
 });
 
 import crypto from "node:crypto";

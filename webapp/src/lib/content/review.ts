@@ -3,23 +3,34 @@
  *  the Linguist, Brand and Visual check experts are in board.ts. */
 import type { Settings } from "../types";
 import { platformById, captionCheck, POSTED, type LangId, type Platform, type PlatformId } from "../agents/content";
-import { bilingual, captionFor, slopIn } from "./copy";
+import { captionFor, fullCaption, hookFor, hooksFor, hookText, skipFor, slopIn, type CaptionOf, type HookId } from "./copy";
+import { NOT_ON_TIKTOK } from "./phrases";
+import { fitScenes, GOES, partsOf, scenesOf, SCENES, worth } from "./scenes";
 import { daysSinceUse } from "./assets";
 import { STYLE, framed } from "./edit";
 import { layout, slotWords } from "./overlay";
 import type { Check, ContentAsset, ContentDay, EditParams, EditPlan, Render, Review, Role, Version } from "./types";
 import type { Product } from "../types";
 
-const PRICE = /(usd|us\$|\$|€|idr|rp\.?)\s?\d|\d[\d.,]*\s?(usd|\$|€|idr)\b|\bper (ton|tonne|kg)\b/i;
+const PRICE = /(usd|us\$|\$|€|idr|rp\.?)\s?\d|\d[\d.,]*\s?(usd|\$|€|idr)\b|(?<!kcal )\bper (ton|tonne|kg)\b/i;
 const c = (id: string, ok: boolean, level: Check["level"], note: string): Check => ({ id, ok, level, note });
 const score = (checks: Check[]) => Math.max(0, +(5 - checks.filter((x) => !x.ok && x.level === "fail").length * 2 - checks.filter((x) => !x.ok && x.level === "warn").length * 0.5).toFixed(1));
 const review = (role: Role, variant: "A" | "B", checks: Check[]): Review => ({ role, variant, checks, score: score(checks), pass: !checks.some((x) => !x.ok && x.level === "fail"), notes: checks.filter((x) => !x.ok).map((x) => x.note) });
 const inside = (p: Platform, b: { y: number; h: number }) => b.y >= p.safeTop - 2 && b.y + b.h <= p.h - p.safeBottom + 2;
 const texts = (r: Render) => r.plan.slots.flatMap(slotWords);
-/** The caption of a day on one platform: the same opening line as the pictures. */
-/** What the post goes out with, English and Arabic together. */
-export const postCaption = (d: Pick<ContentDay, "angle" | "date"> & { params?: EditParams }, p: Product, pl: Platform) => bilingual(p, pl, { angle: d.angle, date: d.date, skip: d.params?.words });
-export const dayCaption = (d: Pick<ContentDay, "angle" | "date"> & { params?: EditParams }, p: Product, l: LangId, pl: Platform) => captionFor(p, l, pl, { angle: d.angle, date: d.date, skip: d.params?.words });
+type Words = Pick<ContentDay, "angle" | "date"> & Partial<Pick<ContentDay, "params" | "copy" | "own" | "post" | "status" | "versions" | "chosen">>;
+/** The opening line that stands on the finished pictures. From the moment a cut is ready its caption follows it, whatever changes in the price list or in KCMAS until it goes out. */
+function onPicture(d: Words, p: Product): HookId | undefined {
+  if (!d.status || !["awaiting-owner", "approved", "done"].includes(d.status)) return undefined; const all = hooksFor(d.angle, p);
+  for (const r of d.versions?.find((v) => v.id === d.chosen)?.renders ?? []) { const x = r.plan.slots[0], h = all.find((y) => y === x?.about || hookText(y, p, r.plan.lang) === x?.text[0]); if (h) return h; }
+}
+/** How the captions of a day are built. The copywriter's sentences count only while they belong to the opening line that is on the picture. */
+export const wordsOf = (d: Words, p: Product): CaptionOf => { const seen = onPicture(d, p), h = seen ?? hookFor(d.angle, p, d.date, d.params?.words ?? 0); return { angle: d.angle, date: d.date, skip: seen ? skipFor(d.angle, p, d.date, seen) : d.params?.words, langs: d.post, lines: d.copy?.hook === h ? d.copy.lines : undefined }; };
+export const langsOf = (d: Words): LangId[] => (d.post?.length ? d.post : POSTED);
+/** What the post goes out with: the owner's own text, or all languages one under the other. */
+export const postCaption = (d: Words, p: Product, pl: Platform) => d.own?.[pl.id] ?? fullCaption(p, pl, wordsOf(d, p));
+/** The caption in one language alone, with the same opening line as the pictures. */
+export const dayCaption = (d: Words, p: Product, l: LangId, pl: Platform) => captionFor(p, l, pl, wordsOf(d, p));
 
 export function editorReview(rs: Render[], variant: "A" | "B", library: ContentAsset[]): Review {
   const out: Check[] = [];
@@ -71,6 +82,23 @@ export function assetReview(rs: Render[], variant: "A" | "B", library: ContentAs
   return review("Asset manager", variant, out);
 }
 
+const listed = (scenes: ReturnType<typeof scenesOf>) => scenes.slice(0, 2).map((x) => SCENES[x].name).join(" and ") || "nothing known";
+/** Picture expert: does every picture show what its words say? Judged by what was seen in the files (sight.ts), at the very seconds that are on screen. keep: files
+ *  the owner chose himself; he is told, they are not refused. */
+export function pictureReview(rs: Render[], variant: "A" | "B", library: ContentAsset[], keep: string[] = []): Review {
+  const out: Check[] = [], known = new Map(library.map((a) => [a.id, a]));
+  for (const r of rs) {
+    const tag = platformById(r.platform).name, off: string[] = [], empty: string[] = []; let blind = 0;
+    r.plan.slots.forEach((x, i) => {
+      const a = x.assetId ? known.get(x.assetId) : undefined; if (!a || x.role === "end") return; if (!a.sight) blind++;
+      const mid = x.start + (x.still ? 0 : x.dur / 2), part = a.kind === "video" && a.sight?.moments?.length ? partsOf(a, 0).find((p) => mid >= p.from - 0.05 && mid <= p.to + 0.05) : undefined, scenes = part?.scenes ?? scenesOf(a), n = x.about ? fitScenes(x.about, scenes) : GOES, words = x.text[0] ?? "";
+      if (x.about && !i) out.push(c(`${r.platform}:match`, n >= GOES, keep.includes(a.id) || (!a.sight && n > 0) ? "warn" : "fail", `${tag}: the first picture shows ${listed(scenes)}, the words say "${words}"`)); else if (n < GOES) off.push(`"${words}" over ${listed(scenes)}`); if (!x.about && a.sight && !worth(scenes)) empty.push(a.sight.shows);
+    });
+    out.push(c(`${r.platform}:shows`, !off.length, "warn", `${tag}: ${off.slice(0, 2).join("; ")}`)); if (empty.length) out.push(c(`${r.platform}:empty`, false, "warn", `${tag}: a shot shows no charcoal (${empty[0]})`)); if (blind) out.push(c(`${r.platform}:looked`, false, "warn", `${tag}: ${blind} of its pictures ${blind === 1 ? "was" : "were"} not looked at yet, so your label counted`));
+  }
+  return review("Picture expert", variant, out);
+}
+
 export function marketingReview(rs: Render[], variant: "A" | "B", day: ContentDay, product: Product, lineLangs: LangId[]): Review {
   const out: Check[] = [];
   out.push(c("platforms", day.platforms.length > 0, "fail", "No platforms chosen for today"));
@@ -78,7 +106,7 @@ export function marketingReview(rs: Render[], variant: "A" | "B", day: ContentDa
   for (const r of rs) {
     const p = platformById(r.platform), tag = p.name;
     const fit = (t: string) => p.maxCaption === 0 || (t.length <= p.maxCaption && (t.match(/#/g) ?? []).length <= p.maxHashtags); out.push(c(`${r.platform}:post:caption`, fit(postCaption(day, product, p)), "fail", `${tag}: caption too long or too many hashtags`));
-    for (const l of day.langs.filter((x) => !POSTED.includes(x))) out.push(c(`${r.platform}:${l}:caption`, fit(dayCaption(day, product, l, p)), "fail", `${tag} (${l}): caption too long or too many hashtags`));
+    for (const l of day.langs.filter((x) => !langsOf(day).includes(x))) out.push(c(`${r.platform}:${l}:caption`, fit(dayCaption(day, product, l, p)), "fail", `${tag} (${l}): caption too long or too many hashtags`));
     const cta = r.kind === "video" ? r.plan.slots.at(-1)?.role === "end" : p.maxCaption > 0 || !!r.plan.slots[0]?.cta;
     out.push(c(`${r.platform}:cta`, cta, "fail", `${tag}: no call to action`));
     out.push(c(`${r.platform}:hooktext`, !!r.plan.slots[0]?.text.length, "warn", `${tag}: opening has no words`));
@@ -91,6 +119,7 @@ export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentD
   const out: Check[] = [], all = [...new Set(rs.flatMap(texts))], caps = rs.flatMap((r) => [postCaption(day, product, platformById(r.platform)), ...day.langs.map((l) => dayCaption(day, product, l, platformById(r.platform)))]).filter(Boolean);
   const claims = [...all, ...caps].map((t) => captionCheck(t, s as Settings)).filter((x) => !x.ok);
   out.push(c("claims", !claims.length, "fail", `Claims check: ${[...new Set(claims.flatMap((x) => x.flags))].join(", ")}`));
+  const banned = rs.filter((r) => r.platform === "tiktok").flatMap((r) => [...texts(r), postCaption(day, product, platformById("tiktok"))]).find((t) => NOT_ON_TIKTOK.test(t)); if (rs.some((r) => r.platform === "tiktok")) out.push(c("tiktok:words", !banned, "fail", `TikTok video: TikTok does not allow marketing for shisha, and it says "${banned?.match(NOT_ON_TIKTOK)?.[0]}"`));
   const pushy = caps.map(slopIn).filter(Boolean); out.push(c("plain", !pushy.length, "fail", `A caption uses an advertising phrase or symbol: "${pushy[0]}"`));
   const priced = [...all, ...caps].filter((t) => PRICE.test(t)); out.push(c("prices", !priced.length, "fail", `A price appears: "${priced[0]?.slice(0, 60)}"`));
   return review("Compliance", variant, out);
@@ -100,7 +129,7 @@ export function complianceReview(rs: Render[], variant: "A" | "B", day: ContentD
 export const versionScore = (reviews: Review[]) => ({ score: +reviews.reduce((s, r) => s + r.score, 0).toFixed(1), pass: reviews.every((r) => r.pass) });
 
 /** Autopilot: what must not go out unseen, and why. A failed check on one platform holds that post only; one that touches everything holds the day.
- *  Only the languages KCMAS posts count here (English and Arabic, together in one caption); the others are for the owner to copy. */
+ *  Only the languages in the caption count here; the others are for the owner to copy. */
 export function holds(v: Pick<Version, "reviews" | "renders">, langs: LangId[] = POSTED): { all?: string; held: Partial<Record<PlatformId, string>> } {
   const held: Partial<Record<PlatformId, string>> = {}, plats = v.renders.map((r) => r.platform), hold = (ps: PlatformId[], why: string) => { for (const p of ps) held[p] ??= why; }; let all: string | undefined;
   for (const r of v.renders) if (r.error || !r.file) hold([r.platform], `could not be made${r.error ? `: ${r.error.slice(0, 120)}` : ""}`);
@@ -124,7 +153,7 @@ export function fixesFor(v: Version, library: ContentAsset[], params: EditParams
   const used = new Set(v.renders.flatMap((r) => r.plan.slots.map((s) => s.assetId)).filter((x): x is string => !!x && !keep.includes(x)));
   const avoid = new Set(params.avoid ?? []);
   if (has((x) => x.role === "Asset manager" && x.id.endsWith(":quality"))) for (const id of used) if (library.find((a) => a.id === id)?.quality.level === "warn") avoid.add(id);
-  for (const x of bad) { const id = x.id.split(":")[0]; if (used.has(id) && ((x.role === "Brand" && /:(watermark|logo)$/.test(x.id)) || (x.role === "Visual check" && x.id.endsWith(":blur")))) avoid.add(id); }
+  for (const x of bad) { const id = x.id.split(":")[0]; if (used.has(id) && ((x.role === "Brand" && /:(watermark|logo)$/.test(x.id)) || (x.role === "Visual check" && /:(blur|match)$/.test(x.id)))) avoid.add(id); }
   if (avoid.size > (params.avoid?.length ?? 0)) { revise.avoid = [...avoid]; what.push("swap footage the board flagged"); }
   if (has((x) => x.id.endsWith(":length") && /s, the platform/.test(x.note)) && v.renders.some((r) => (r.measured?.duration ?? 0) > (platformById(r.platform).secMax ?? 999))) { revise.maxSlots = 6; what.push("shorter cut"); }
   if (has((x) => x.id.endsWith(":hook"))) { revise.hookSkip = (params.hookSkip ?? 0) + 1; what.push("another opening shot"); }

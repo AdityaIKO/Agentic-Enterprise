@@ -1,13 +1,13 @@
 /** The review board's experts beyond the checklists in review.ts:
  *  Linguist      every caption in a language other than English goes through the Linguist agent (rules always; a language model when one is set).
  *  Brand         the logo is there and clear of the text, and no footage carries an old watermark or another company's logo.
- *  Visual check  a model that reads images looks at the footage once per file (watermarks, other logos, blur) and at frames of the final cut
- *                (text readable, not cut off). Off without AI_MODEL_VISION: the board then says the look was skipped, it never claims a pass.
+ *  Visual check  the creative director: a model that reads images looks at frames of the final cut together with their words (does the picture show
+ *                what the words say, is the text readable, does it look like a serious company). The files themselves are looked at in sight.ts. Off without AI_MODEL_VISION: the board then says the look was skipped, it never claims a pass.
  *  Results of model calls are cached (per file, per caption) so a revision round does not pay twice. */
 import fs from "node:fs";
 import type { Settings, Product } from "../types";
 import { platformById, LANGS, POSTED, type LangId, type PlatformId } from "../agents/content";
-import { dayCaption } from "./review";
+import { dayCaption, langsOf } from "./review";
 import { reviewCaption, ruleChecks, type Report } from "../agents/linguist";
 import { mediaEndpoint, askImages, type MediaEndpoint } from "../ai/media";
 import { withBrief } from "../agents/briefs";
@@ -24,25 +24,25 @@ const assetsIn = (rs: Render[]) => [...new Set(rs.flatMap((r) => r.plan.slots.ma
 // ---------------------------------------------------------------- Linguist
 export type CaptionCache = Map<string, Report>;
 /** One model review per language (on the longest caption), rule checks on every platform's caption. */
-export async function linguistReview(rs: Render[], variant: "A" | "B", d: Pick<ContentDay, "langs" | "angle" | "date" | "params">, p: Product, s: Settings, cache: CaptionCache, o: { review?: typeof reviewCaption } = {}): Promise<Review> {
-  const out: Check[] = [], langs = [...new Set<LangId>([...POSTED, ...d.langs])].filter((l) => l !== "en"), plats = [...new Set(rs.map((r) => r.platform))].map(platformById).filter((x) => x.maxCaption > 0);
+export async function linguistReview(rs: Render[], variant: "A" | "B", d: Pick<ContentDay, "langs" | "angle" | "date" | "params" | "copy" | "post">, p: Product, s: Settings, cache: CaptionCache, o: { review?: typeof reviewCaption } = {}): Promise<Review> {
+  const out: Check[] = [], langs = [...new Set<LangId>([...langsOf(d), ...d.langs])].filter((l) => l !== "en"), plats = [...new Set(rs.map((r) => r.platform))].map(platformById).filter((x) => x.maxCaption > 0);
   if (!langs.length || !plats.length) return boardReview("Linguist", variant, [c("none", true, "warn", "English only")]);
-  let modelRan = false; const text = (l: LangId, pl: (typeof plats)[number]) => dayCaption(d, p, l, pl);
+  let modelRan = false; const text = (l: LangId, pl: (typeof plats)[number]) => dayCaption(d, p, l, pl), fixed = (l: LangId, pl: (typeof plats)[number]) => dayCaption({ ...d, copy: undefined }, p, l, { ...pl, maxHashtags: 0 });      // a model reads the fixed sentences (its verdict is remembered); the copywriter's own ones were read when they were written
   for (const l of langs) {
-    const name = LANGS.find((x) => x.id === l)?.name ?? l, lead = [...plats].sort((a, b) => b.maxCaption - a.maxCaption)[0];
-    const key = `${l}|${lead.id}|${text(l, lead)}`;
+    const name = LANGS.find((x) => x.id === l)?.name ?? l, lead = [...plats].sort((a, b) => Number(a.id === "tiktok") - Number(b.id === "tiktok") || b.maxCaption - a.maxCaption)[0];
+    const key = `${l}|${lead.id}|${fixed(l, lead)}`;
     let r = cache.get(key);
-    if (!r) { r = await (o.review ?? reviewCaption)(text(l, lead), l, text("en", lead), lead, s); cache.set(key, r); }
+    if (!r) { r = await (o.review ?? reviewCaption)(fixed(l, lead), l, fixed("en", lead), lead, s); cache.set(key, r); }
     if (r.llm) modelRan = true;
     const hard = r.checks.filter((x) => !x.ok && (x.id.startsWith("claims") || x.id === "numbers" || x.id.startsWith("protected")));
     out.push(c(`${l}:hard`, !hard.length, "fail", `${name} caption: ${hard.map((x) => x.detail).join("; ")}`));
     const soft = r.checks.filter((x) => !x.ok && !hard.includes(x));
     out.push(c(`${l}:rules`, !soft.length, "warn", `${name} caption: ${soft.map((x) => x.detail).join("; ")}`));
     if (r.llm) {
-      const low = Math.min(r.llm.adequacy, r.llm.fluency), fixed = r.finalText !== text(l, lead);
-      out.push(c(`${l}:meaning`, low >= 4 && !r.llm.issues.length, "warn", `${name} caption scored ${low}/5${r.llm.issues[0] ? `: "${r.llm.issues[0].quote.slice(0, 50)}" -> "${r.llm.issues[0].suggestion.slice(0, 60)}"` : ""}${fixed ? " (a corrected version is on the Content page)" : ""}`));
+      const low = Math.min(r.llm.adequacy, r.llm.fluency), better = r.finalText !== fixed(l, lead);
+      out.push(c(`${l}:meaning`, low >= 4 && !r.llm.issues.length, "warn", `${name} caption scored ${low}/5${r.llm.issues[0] ? `: "${r.llm.issues[0].quote.slice(0, 50)}" -> "${r.llm.issues[0].suggestion.slice(0, 60)}"` : ""}${better ? " (a corrected version is on the Content page)" : ""}`));
     }
-    for (const pl of plats.filter((x) => x.id !== lead.id)) {                     // the short versions: rules only
+    for (const pl of plats) {                     // every caption as it goes out: rules only
       const bad = ruleChecks(text(l, pl), l, pl, text("en", pl), s).filter((x) => !x.ok && (x.id.startsWith("claims") || x.id === "numbers" || x.id.startsWith("protected")));
       if (bad.length) out.push(c(`${l}:${pl.id}`, false, "fail", `${name} caption on ${pl.name}: ${bad.map((x) => x.detail).join("; ")}`));
     }
@@ -88,26 +88,29 @@ export async function lookAtAssets(rs: Render[], lib: ContentAsset[], o: { ep?: 
 /** A frame of a finished video, or a finished picture, small enough to send. */
 const opened = async (file: string, sec: number): Promise<Buffer> => (/\.(jpe?g|png|webp)$/i.test(file) ? (await import("sharp")).default(fs.readFileSync(mediaPath(file))).resize({ width: 540, withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer() : frameAt(mediaPath(file), sec, 540));
 
-export interface FrameLook { ok: boolean; issues: string[]; fix?: "text" | "photo"; stop?: PlatformId[] }      // stop: posts that must not go out unseen
-const FRAME_SYSTEM = "You are the art director of a charcoal exporter (brand KrakaCoal) and the last person to look before the owner. You see frames of short videos and pictures made from the owner's own photos. "
+export interface FrameLook { ok: boolean; issues: string[]; fix?: "text" | "photo"; stop?: PlatformId[]; swap?: { id: string; why: string; platforms: PlatformId[] }[] }      // stop: posts that must not go out unseen; swap: pictures that do not show what their words say
+const FRAME_SYSTEM = "You are the creative director of a charcoal exporter (brand KrakaCoal) and the last person to look before the owner. You see frames of short videos and pictures made from the owner's own photos, in their order, each with the words that stand on it. "
+  + "First question for every frame: does the picture show what its words say? Words about burning, burn time or heat need glowing or burning charcoal. Words about ash need ash or glowing charcoal. Words about a lab, a test or a report need a test, a measuring device, a document, or at least the charcoal itself close up; boxes or a container are wrong there. Words about one container, the minimum order or the port need a container, a truck or stacked boxes. Words about how it is made need production or the raw material. An empty room or wall is wrong everywhere. If a picture shows something else, report it with \"fix\": \"photo\" and \"stop\": true. "
   + "Judge them the way an importer scrolling on a phone would: does this look like a serious company, or like a cheap or computer-made advert? Report a problem only when it is clearly there: text cut off, too small or hard to read; text over the main thing the picture shows or over the brand mark; "
   + "a photo cut so that you cannot tell what it shows; a blurry, stretched or wrongly coloured photo (glowing charcoal must be orange to red, not pink); a photo that does not fit the words; black or empty areas; two frames that look the same. "
   + 'The house style is not a problem: words on a dark shade over the calm part of a full picture, a picture that melts softly into a dark or light ground, the dark foot of a tall video or story (the app puts its buttons there), one picture melting into the next, a plain panel beside the photo. Reply with JSON only: {"issues": [{"frame": number starting at 1, "problem": "one short sentence", "fix": "text" or "photo", "stop": true or false}]}; an empty list when you would post it as it is. "stop" is true only when posting it would embarrass the company: words cut off or unreadable, a wrong or misspelled word, another company\'s name as if it were ours, a photo that contradicts the words, a broken, black or empty picture. A matter of taste is false.';
-/** Frames of the final cut: the middle of every slot with words, up to 3, from the lead video, and up to 4 pictures. */
+/** Frames of the final cut, each with its words: every worded shot of the lead video (up to 5), the opening of other videos that open differently, and up to 4 pictures. */
 export async function lookAtFinal(rs: Render[], o: { ep?: MediaEndpoint | null; fetch?: F; grab?: (file: string, sec: number) => Promise<Buffer> } = {}): Promise<FrameLook | { skipped: string }> {
   const ep = o.ep === undefined ? mediaEndpoint("vision") : o.ep; if (!ep) return { skipped: "no image model set (AI_MODEL_VISION in webapp/.env)" };
-  const grab = o.grab ?? opened, frames: Buffer[] = [], what: string[] = [], of: PlatformId[][] = [], videos = rs.filter((r) => r.kind === "video").map((r) => r.platform);
-  const vid = rs.find((r) => r.kind === "video" && r.file), imgs = rs.filter((r) => r.kind === "image" && r.file).slice(0, 4);
+  const grab = o.grab ?? opened, frames: Buffer[] = [], what: { say: string; of: PlatformId[]; id?: string; words: string }[] = [], vids = rs.filter((r) => r.kind === "video" && r.file), vid = vids[0], imgs = rs.filter((r) => r.kind === "image" && r.file).slice(0, 4);
+  const add = async (r: Render, i: number, t: number, of: PlatformId[]) => { const s = r.plan.slots[i], words = [...s.text, ...(s.facts ?? []).map((f) => f.join(" "))].filter(Boolean).join(" / "); frames.push(await grab(r.file, t)); what.push({ say: r.kind === "video" ? `${platformById(r.platform).name}, ${i ? `shot ${i + 1}` : "opening"}` : platformById(r.platform).name, of, id: s.assetId, words }); };
   try {
-    if (vid) { let t = 0; for (const s of vid.plan.slots) { if (s.text.length && frames.length < 3) { frames.push(await grab(vid.file, t + s.dur / 2)); what.push(`${platformById(vid.platform).name}, ${s.role}`); of.push(videos); } t += s.dur; } }
-    for (const img of imgs) { frames.push(await grab(img.file, 0)); what.push(platformById(img.platform).name); of.push([img.platform]); }
+    if (vid) { let t = 0; for (const [i, s] of vid.plan.slots.entries()) { if (s.text.length && s.role !== "end" && frames.length < 5) await add(vid, i, t + s.dur / 2, vids.filter((r) => r.plan.slots.some((x) => x.assetId === s.assetId && x.text[0] === s.text[0])).map((r) => r.platform)); t += s.dur; } }
+    const opens = new Set([vid?.plan.slots[0]?.assetId]); for (const r of vids.slice(1)) { const id = r.plan.slots[0]?.assetId; if (!id || opens.has(id) || opens.size > 3) continue; opens.add(id); await add(r, 0, r.plan.slots[0].dur / 2, vids.filter((x) => x.plan.slots[0]?.assetId === id).map((x) => x.platform)); }
+    for (const img of imgs) await add(img, 0, 0, [img.platform]);
   } catch (e) { return { skipped: `the finished files could not be opened (${(e as Error).message.slice(0, 80)})` }; }      // a check that cannot look must not throw away the finished posts
   if (!frames.length) return { ok: true, issues: [] };
   try {
-    const j = await ask(ep, "content.look.final", FRAME_SYSTEM, frames, `Frames in order: ${what.map((w, i) => `${i + 1}. ${w}`).join("; ")}.`, o.fetch);
-    const issues = (Array.isArray(j.issues) ? j.issues : []).slice(0, 6).map((x: { frame?: number; problem?: string }) => `${what[(x.frame ?? 1) - 1] ?? "a frame"}: ${String(x.problem ?? "").slice(0, 140)}`);
-    const stop = [...new Set((Array.isArray(j.issues) ? j.issues : []).filter((x: { stop?: unknown }) => x.stop !== false).flatMap((x: { frame?: number }) => of[(x.frame ?? 1) - 1] ?? of.flat()))] as PlatformId[];      // every video is cut from the same shots; without a clear "no" it counts
-    return { ok: !issues.length, issues, ...(stop.length ? { stop } : {}), fix: (j.issues ?? []).some((x: { fix?: string }) => x.fix === "photo") ? "photo" : issues.length ? "text" : undefined };
+    const j = await ask(ep, "content.look.final", FRAME_SYSTEM, frames, `Frames in order:\n${what.map((w, i) => `${i + 1}. ${w.say}. Words: "${w.words}"`).join("\n")}`, o.fetch);
+    const list = (Array.isArray(j.issues) ? j.issues : []).slice(0, 8) as { frame?: number; problem?: string; fix?: string; stop?: unknown }[], at = (x: { frame?: number }) => what[(x.frame ?? 1) - 1], say = (x: { problem?: string }) => String(x.problem ?? "").slice(0, 160), all = [...new Set(what.flatMap((w) => w.of))];
+    const swap = list.filter((x) => x.fix === "photo" && x.stop === true && at(x)?.id).map((x) => ({ id: at(x)!.id!, why: `"${at(x)!.words.split(" / ")[0]}": ${say(x)}`, platforms: at(x)!.of })), rest = list.filter((x) => !(x.fix === "photo" && x.stop === true && at(x)?.id));
+    const issues = rest.map((x) => `${at(x)?.say ?? "a frame"}: ${say(x)}`), stop = [...new Set(rest.filter((x) => x.stop !== false).flatMap((x) => at(x)?.of ?? all))];      // without a clear "no" it counts
+    return { ok: !issues.length, issues, ...(swap.length ? { swap } : {}), ...(stop.length ? { stop } : {}), fix: rest.some((x) => x.fix === "photo") ? "photo" : issues.length ? "text" : undefined };
   } catch (e) { return { skipped: `the image model failed (${(e as Error).message.slice(0, 80)})` }; }
 }
 
@@ -118,8 +121,9 @@ export function visualReview(rs: Render[], variant: "A" | "B", lib: ContentAsset
     const a = lib.find((x) => x.id === id); if (!a?.vision) { out.push(c(`${id}:unseen`, false, "warn", `${id} was not looked at (the model failed); look at it yourself`)); continue; }
     out.push(c(`${id}:blur`, !a.vision.blurry, "warn", `${id} looks blurry: ${a.vision.notes}`));
   }
+  if (final && "swap" in final) for (const x of final.swap ?? []) out.push({ ...c(`${x.id}:match`, false, "fail", `The picture does not show its words. ${x.why}`), platforms: x.platforms });
   if (final && "skipped" in final) out.push(c("final", false, "warn", `Final frames not checked: ${final.skipped}`));
-  else if (final) out.push({ ...c(final.ok ? "final" : `final:${final.fix ?? "text"}`, final.ok, "fail", `Final frames: ${final.issues.join("; ")}`), ...(final.ok ? {} : { platforms: final.stop ?? [] }) });
+  else if (final) out.push({ ...c(final.ok ? "final" : `final:${final.fix ?? "text"}`, final.ok, final.stop?.length ? "fail" : "warn" /* a matter of taste */, `Final frames: ${final.issues.join("; ")}`), ...(final.ok ? {} : { platforms: final.stop ?? [] }) });
   return boardReview("Visual check", variant, out.length ? out : [c("none", true, "warn", "Nothing to look at")]);
 }
 

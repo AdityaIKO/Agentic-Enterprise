@@ -30,6 +30,7 @@ export async function PATCH(req: Request) {
     if (b.postTimes && typeof b.postTimes === "object") for (const [k, v] of Object.entries(b.postTimes)) if (plat(k) && validTime(v)) c.postTimes[k] = v;
     if (b.secondTimes && typeof b.secondTimes === "object") for (const [k, v] of Object.entries(b.secondTimes)) if (plat(k) && validTime(v)) c.secondTimes[k] = v;
     if (b.lineLangs && typeof b.lineLangs === "object") for (const [k, v] of Object.entries(b.lineLangs)) if (isLine(k) && Array.isArray(v)) c.lineLangs[k] = v.filter(lang).length ? v.filter(lang) : ["en"];
+    if (Array.isArray(b.postLangs) && b.postLangs.filter(lang).length) c.postLangs = [...new Set(b.postLangs.filter(lang))].slice(0, 6); if (typeof b.coverDays === "number" && [0, 7, 14, 30].includes(b.coverDays)) c.coverDays = b.coverDays;
     if (Array.isArray(b.seasons)) c.seasons = b.seasons.filter((x) => x && typeof x.name === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.from) && /^\d{4}-\d{2}-\d{2}$/.test(x.to)).slice(0, 20).map((x) => ({ name: x.name.slice(0, 80), lines: (x.lines ?? []).filter((l): l is LineId => LINE_IDS.includes(l as LineId)), from: x.from, to: x.to }));
     if (b.pair) c.telegram = { ...c.telegram, pairCode: String(crypto.randomInt(100000, 999999)) };
     if (b.unpair) c.telegram = {};

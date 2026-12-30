@@ -1,5 +1,5 @@
 /** Asset manager rules, pure: what makes a photo, clip or music track usable, how near-duplicates are found, and which assets fit a shot.
- *  Tags (product line, shot type) come from the owner at upload. There is no image recognition here: the app does not guess what is in a picture. */
+ *  Tags (product line, shot type) come from the owner at upload. What is really in a picture is written down by the picture expert (sight.ts). */
 import type { ContentAsset, ShotType } from "./types";
 import type { LineId } from "./lines";
 
@@ -63,13 +63,15 @@ export function duplicateOf(a: { sha256: string; dhash?: string; kind: string },
 /** Assets the editor may use for a line and shot: rights confirmed, not "bad", not archived. Best first: good before warn, least recently used, sharper. */
 export function usable(library: ContentAsset[], o: { line: LineId; shots?: ShotType[]; kind?: ContentAsset["kind"]; today?: string }): ContentAsset[] {
   const lastUse = (a: ContentAsset) => a.used.reduce((m, u) => (u.date > m ? u.date : m), "");
-  return library.filter((a) => !a.archived && a.quality.level !== "bad" && a.rights && (a.line === o.line || a.line === "all") && (!o.kind || a.kind === o.kind) && (!o.shots || o.shots.includes(a.shot)))
+  return library.filter((a) => !a.archived && a.quality.level !== "bad" && a.rights && !stamped(a) && (a.line === o.line || a.line === "all") && (!o.kind || a.kind === o.kind) && (!o.shots || o.shots.includes(a.shot)))
     .sort((a, b) => (o.today ? Number(justUsed(a, o.today)) - Number(justUsed(b, o.today)) : 0) || (a.quality.level === b.quality.level ? 0 : a.quality.level === "good" ? -1 : 1) || lastUse(a).localeCompare(lastUse(b)) || (b.quality.sharpness ?? 0) - (a.quality.sharpness ?? 0) || a.id.localeCompare(b.id));
 }
+/** Another name or an old stamp lies on it: never chosen by the team. The owner can still pick it by hand, and "Look again" in the library asks once more. */
+export const stamped = (a: ContentAsset) => !!a.vision?.watermark || !!(a.vision?.foreignLogo && a.vision.rule);
 /** Posted anywhere within the last days: the audience has just seen it. */
 export const justUsed = (a: ContentAsset, today: string, days = 3) => a.used.some((u) => { const d = (Date.parse(today) - Date.parse(u.date)) / 86400000; return d >= 0 && d <= days; });
 /** How much there is to show: usable photos and clips, and how many of them were not posted in the last two weeks. */
-export const stock = (lib: ContentAsset[], today: string) => { const all = lib.filter((a) => a.kind !== "music" && !a.archived && a.rights && a.quality.level !== "bad"); return { all: all.length, fresh: all.filter((a) => !justUsed(a, today, 14)).length }; };
+export const stock = (lib: ContentAsset[], today: string) => { const all = lib.filter((a) => a.kind !== "music" && !a.archived && a.rights && a.quality.level !== "bad" && !stamped(a)); return { all: all.length, fresh: all.filter((a) => !justUsed(a, today, 14)).length }; };
 /** Days since an asset was last used on a platform (Infinity when never). */
 export function daysSinceUse(a: ContentAsset, platform: string, today: string): number {
   const d = a.used.filter((u) => u.platform === platform).map((u) => u.date).sort().pop(); return d ? Math.round((Date.parse(today) - Date.parse(d)) / 86400000) : Infinity;

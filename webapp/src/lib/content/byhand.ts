@@ -5,7 +5,7 @@ import { platformById, type PlatformId } from "../agents/content";
 import type { ContentDay, Render } from "./types";
 import type { WayOut } from "./publish";
 
-export interface HandPost { dayId: string; date: string; slot: number; title: string; platform: PlatformId; name: string; time: string; due: boolean; file: string; thumb?: string; kind: "video" | "image"; w: number; h: number; done?: string; why?: string; again?: boolean /* KCMAS may send it again */ }
+export interface HandPost { dayId: string; date: string; slot: number; title: string; platform: PlatformId; name: string; time: string; due: boolean; file: string; thumb?: string; kind: "video" | "image"; w: number; h: number; done?: string; why?: string; again?: boolean /* KCMAS may send it again */; own?: boolean /* the caption is the owner's own text */ }
 /** KCMAS sends this one itself, or has sent it. A file that was given to the owner before the network was connected stays his. */
 const own = (d: ContentDay, p: PlatformId, way: WayOut) => { const o = d.published?.[p]; return o ? !o.error || !!o.retry : way === "auto" && !d.packaged[p]; };
 /** Is this file for the owner to post (or has he ticked it)? */
@@ -17,7 +17,7 @@ export function handPosts(s: Pick<Store, "contentDays">, today: string, hhmm: st
     if ((d.date !== today && d.date !== before) || !["approved", "done"].includes(d.status)) continue; const rs = d.versions.find((v) => v.id === d.chosen)?.renders ?? [];
     for (const { platform, time } of d.platforms) {
       const r: Render | undefined = rs.find((x) => x.platform === platform), done = d.handed?.[platform]; if (!r?.file || r.error || own(d, platform, way(platform, d)) || (d.held?.[platform] && !/not running/.test(d.held[platform]!)) || (d.date === before && done)) continue;
-      out.push({ dayId: d.id, date: d.date, slot: d.slot ?? 1, title: d.title, platform, name: platformById(platform).name, time, due: d.date < today || hhmm >= time, file: r.file, thumb: r.thumb, kind: r.kind, w: r.plan.w, h: r.plan.h, done, why: d.published?.[platform]?.error });
+      out.push({ dayId: d.id, date: d.date, slot: d.slot ?? 1, title: d.title, platform, name: platformById(platform).name, time, due: d.date < today || hhmm >= time, file: r.file, thumb: r.thumb, kind: r.kind, w: r.plan.w, h: r.plan.h, done, why: d.published?.[platform]?.error, ...(d.own?.[platform] ? { own: true } : {}) });
     }
   }
   return out.sort((a, b) => Number(!!a.done) - Number(!!b.done) || a.date.localeCompare(b.date) || a.time.localeCompare(b.time));

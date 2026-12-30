@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
 import { load, save, transact, propose } from "../store";
-import { createBot, type Api } from "./telegram";
+import { createBot, parts, type Api } from "./telegram";
 import { contentSettings, makeBrief } from "./plan";
 import { localDate } from "./day";
 
@@ -51,4 +51,8 @@ test("telegram: a photo from the phone goes into the library only after line, sh
   await bot.handle(msg(42, "", { photo: [{ file_id: "big2", file_unique_id: "u2", file_size: 1000 }] })); await bot.handle(cb(42, "line:coconut")); await bot.handle(cb(42, "shot:product")); await bot.handle(cb(42, "rights:no"));
   assert.match(m.texts().at(-1)!, /Not added/); assert.equal((load().contentAssets ?? []).length, before + 1);
   void save;
+});
+
+test("telegram: a caption longer than one message comes in parts, nothing is lost", () => {
+  const text = Array.from({ length: 30 }, (_, i) => `Block ${i} ${"word ".repeat(40)}`.trim()).join("\n\n"), out = parts(text); assert.ok(out.length > 1 && out.every((x) => x.length <= 3900)); assert.equal(out.join("\n\n"), text); assert.deepEqual(parts("short\n\ntext"), ["short\n\ntext"]); assert.equal(parts("x".repeat(9000)).join("").length, 9000);
 });

@@ -8,7 +8,7 @@ import type { Store } from "../types";
 import { transact, update, load, propose, audit } from "../store";
 import { decide } from "../governance";
 import { emit } from "../agents/bus";
-import { PLATFORMS, platformById, LANGS, POSTED, type PlatformId } from "../agents/content";
+import { PLATFORMS, platformById, LANGS, type PlatformId } from "../agents/content";
 import { lineProduct, lineById } from "./lines";
 import { makeBrief, contentSettings, needsNow, dayFor, daysOn, dayNow, extraTimes, MAX_POSTS } from "./plan";
 import { planEdit, applyFeedback } from "./edit";
@@ -20,10 +20,16 @@ import { handPosts, type HandPost } from "./byhand";
 import { connections } from "./social";
 import { canAuto, NET, TWIN } from "./channels";
 import { metaConfig } from "../meta/graph";
-import { editorReview, assetReview, marketingReview, complianceReview, supervise, versionScore, boardLine, dayCaption, postCaption, holds } from "./review";
+import { editorReview, assetReview, marketingReview, complianceReview, pictureReview, supervise, versionScore, boardLine, dayCaption, langsOf, postCaption, holds, wordsOf } from "./review";
+import { byHandTags, hookFor, videoText } from "./copy";
+import { settle, think } from "./idea";
+import { saidBefore, writeCopy } from "./writer";
+import { see, sightTick } from "./sight";
+import { shownOn } from "./recall";
+import { usable } from "./assets";
 import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
 import { hushTick, ownSound } from "./hush";
-import { besideIt, closedFor, coverOf, renderOf, repeatNote, repeats, whereabouts, type Closed } from "./covers";
+import { besideIt, closedFor, coverOf, freshWords, renderOf, repeatNote, repeats, whereabouts, type Closed } from "./covers";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
 import { tidy } from "./tidy";
@@ -36,7 +42,7 @@ export const localHHMM = (d = new Date()) => `${String(d.getHours()).padStart(2,
 
 // ---------------------------------------------------------------- notifications (the Telegram bot subscribes; the app works without it)
 type Note = { kind: "brief" | "ready" | "package" | "failed" | "changes" | "published" | "publish_failed" | "auto"; url?: string; error?: string; day: ContentDay; platform?: PlatformId; files?: string[]; captions?: { lang: string; name: string; text: string }[]; understood?: string[] };
-const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number; remake?: boolean } | null; __remade?: Set<string>; __covers?: Map<string, number>; __checking?: Set<string>; __insightsAt?: number; __binAt?: number; __sending?: Set<string>; __looking?: Set<string> };
+const g = globalThis as unknown as { __contentListeners?: ((n: Note) => void)[]; __contentJob?: { dayId: string; since: number; remake?: boolean; who?: string /* the expert at work, for the studio office */ } | null; __thinking?: Set<string>; __remade?: Set<string>; __covers?: Map<string, number>; __checking?: Set<string>; __insightsAt?: number; __binAt?: number; __sending?: Set<string>; __looking?: Set<string> };
 /** The way out, in one place so a test can stand in for the networks. */
 export const outlet = { connections: () => connections(), send: sendOut, look: lookOut, check: checkOut, now: () => Date.now() };
 export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= []).push(fn); };
@@ -51,7 +57,7 @@ export function ensureBrief(s: Store, date: string, o: { force?: boolean; line?:
   const days = (s.contentDays ??= []), old = dayFor(s, date, o.slot);
   if (old && !o.force) return old;
   if (old && !["brief", "failed", "skipped"].includes(old.status)) throw new Error("Editing has started; ask for changes instead");
-  const d = makeBrief(s, date, new Date().toISOString(), { line: o.line, angle: o.angle, slot: o.slot, extra: o.extra ?? (old?.extra ? localHHMM(new Date(outlet.now())) : undefined) });
+  const d = makeBrief(s, date, new Date().toISOString(), { line: o.line, angle: o.angle, slot: o.slot, extra: o.extra ?? (old?.extra ? localHHMM(new Date(outlet.now())) : undefined) }); if (o.line || o.angle) d.asked = true;
   if (old?.footage) d.footage = old.footage;                                   // the owner's footage stays with the day when the idea changes
   if (old) days.splice(days.indexOf(old), 1, d); else days.unshift(d);
   if (days.length > 240) days.length = 240;
@@ -71,7 +77,7 @@ export function extraPost(s: Store, o: { line?: ContentDay["line"]; angle?: Cont
 const product = (s: Store, d: ContentDay) => lineProduct(d.line, s.products);
 function reviews(s: Store, d: ContentDay, rs: Render[], variant: "A" | "B") {
   const lib = s.contentAssets ?? [], p = product(s, d), cfg = contentSettings(s);
-  return [editorReview(rs, variant, lib), assetReview(rs, variant, lib, d.date), marketingReview(rs, variant, d, p, cfg.lineLangs[d.line] ?? ["en"]), complianceReview(rs, variant, d, p, s.settings)];
+  return [editorReview(rs, variant, lib), assetReview(rs, variant, lib, d.date), marketingReview(rs, variant, d, p, cfg.lineLangs[d.line] ?? ["en"]), complianceReview(rs, variant, d, p, s.settings), pictureReview(rs, variant, lib, d.footage?.ids ?? [])];
 }
 /** The whole board on one version: the four checklists, then the Linguist, Brand and Visual check experts. The visual check first looks at
  *  any footage it has not seen (stored on the asset), and on the final cut also at frames of the finished video. */
@@ -88,6 +94,35 @@ async function version(d: ContentDay, id: string, variant: "A" | "B", round: num
 }
 export const MAX_REVISIONS = 2;
 
+const step = (who: string) => { if (g.__contentJob) g.__contentJob.who = who; };
+/** Before the first cut: the picture expert looks at what nobody has looked at, the idea maker decides (when it has not yet), the headline is checked against the
+ *  pictures, and the copywriter writes. Nothing here can stop an edit: whoever does not answer is replaced by the rules. */
+async function prepare(dayId: string) {
+  const day = () => load().contentDays!.find((x) => x.id === dayId)!, d = day(), tell = (who: string, text: string) => transact((s) => log(s.contentDays!.find((x) => x.id === dayId)!, who, text));
+  try {
+    step("eye"); const ids = [...new Set([...(d.footage?.ids ?? []), ...(d.footage?.mode === "only" ? [] : usable(load().contentAssets ?? [], { line: d.line }).map((a) => a.id))])], r = await see({ ids, max: 14 }); if (r.seen) tell("Picture expert", `Looked at ${r.seen} new ${r.seen === 1 ? "file" : "files"}`); else if (r.skipped && ids.some((id) => !load().contentAssets?.find((a) => a.id === id)?.sight)) tell("Picture expert", `Could not look at the new files (${r.skipped.slice(0, 120)}); your labels count`);
+    if (!d.versions.length || d.recheck) {
+      step("idea"); if (!d.idea && !d.versions.length) await think(dayId, { remake: other });
+      transact((s) => { let x = s.contentDays!.find((y) => y.id === dayId)!; delete x.recheck; const y = settle(s, x); if (y.to && x.versions.length) return; if (y.to) x = other(s, x, y.to); if (y.text) log(x, "Idea maker", y.text); });
+    }
+  } catch (e) { tell("Supervisor", `Went on with the rules (${(e as Error).message.slice(0, 120)})`); }
+  await words(dayId);
+}
+/** Another idea for the same post, made in place: its number, its times and its history stay. */
+function other(s: Store, d: ContentDay, to: { line: ContentDay["line"]; angle: ContentDay["angle"] }): ContentDay {
+  const n = makeBrief(s, d.date, d.createdAt, { ...to, slot: d.slot }); Object.assign(d, { line: n.line, angle: n.angle, title: n.title, why: n.why, needs: n.needs, langs: n.langs, params: { ...n.params, ...(d.params.hookSkip ? { hookSkip: d.params.hookSkip } : {}) } }); delete d.copy; return d;
+}
+/** The copywriter's sentences for the opening line a post has now. Asked again only when the opening line changed. */
+async function words(dayId: string) {
+  step("writer"); try {
+    const s = load(), d = s.contentDays!.find((x) => x.id === dayId)!, p = product(s, d); if (d.copy?.by === "model" && wordsOf(d, p).lines) return;
+    const v = planEdit(d, p, d.platforms.find((x) => platformById(x.platform).kind === "video")?.platform ?? d.platforms[0].platform, "A", s.contentAssets ?? []), shows = [...new Set(v.slots.map((x) => s.contentAssets?.find((a) => a.id === x.assetId)?.sight?.shows).filter((x): x is string => !!x))].slice(0, 4);
+    const copy = await writeCopy(d, p, s.settings, { shows, before: saidBefore(s.contentDays ?? [], d.id, (x) => product(s, x)) });
+    transact((st) => { const x = st.contentDays!.find((y) => y.id === dayId)!; x.copy = copy; log(x, "Copywriter", copy.by === "model" ? `Wrote the texts in ${langsOf(x).map((l) => LANGS.find((y) => y.id === l)?.name.replace(/.*\((.*)\)/, "$1") ?? l).join(", ")}${copy.notes.length ? ` (${copy.notes.join("; ").slice(0, 240)})` : ""}` : `Uses the fixed sentences (${copy.notes.at(-1)?.slice(0, 160) ?? ""})`); });
+  } catch { /* the fixed sentences are there */ }
+  step("editor");
+}
+
 /** Edits a day end to end. Safe to call when a job is running (returns false). */
 export async function runEdit(dayId: string): Promise<boolean> {
   if (g.__contentJob) return false;
@@ -95,13 +130,14 @@ export async function runEdit(dayId: string): Promise<boolean> {
   try {
     const start = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === dayId); if (!d || !["brief", "changes", "failed"].includes(d.status)) return null; d.status = "editing"; log(d, "Editor", "Editing started"); return { round: d.versions.length ? Math.max(...d.versions.map((v) => v.round)) + 1 : 1 }; });
     if (!start) return false;
+    await prepare(dayId);
     let s = load(); const d0 = s.contentDays!.find((x) => x.id === dayId)!, prod = product(s, d0), lib = seenToday(s, d0);
     // what is out already stays as it went out; only the rest is made (again)
     const gone = d0.platforms.map((p) => p.platform).filter((p) => whereabouts(d0, p, localDate(new Date(outlet.now()))) === "out").map((p) => renderOf(d0, p)).filter((r): r is Render => !!r), todo = d0.platforms.map((p) => p.platform).filter((p) => !gone.some((r) => r.platform === p));
     const vids = todo.filter((p) => platformById(p).kind === "video"), imgs = todo.filter((p) => platformById(p).kind === "image");
     // which files may not open a post in a place: they opened another one on the same social media, or open this idea there in another place
     const shut = new Map<PlatformId, Closed>(), closed = (p: PlatformId) => { let x = shut.get(p); if (!x) shut.set(p, x = closedFor(s, d0, p, d0.date)); return x; };
-    const bars = (p: PlatformId, made: Render[]) => { const hard = new Set<string>(), soft = new Set<string>(); for (const q of [p, ...todo.filter((x) => TWIN[x] === p)]) { const b = besideIt([...made, ...gone], q, lib); for (const id of [...closed(q).ids, ...b.never]) hard.add(id); for (const id of b.rather) soft.add(id); } return { hard, soft }; };
+    const bars = (p: PlatformId, made: Render[]) => { const hard = new Set<string>(), soft = new Set<string>(closed(p).before), seen = shownOn(s, d0, p); for (const q of [p, ...todo.filter((x) => TWIN[x] === p)]) { const b = besideIt([...made, ...gone], q, lib); for (const id of [...closed(q).ids, ...b.never]) hard.add(id); for (const id of b.rather) soft.add(id); } return { hard, soft, seen }; };
     const marked = (plan: EditPlan, p: PlatformId, made: Render[]): EditPlan => { const { repeat: _, ...rest } = plan, why = repeatNote(p, plan.slots[0]?.assetId, closed(p), besideIt([...made, ...gone], p, lib).never); return { ...rest, platform: p, ...(why ? { repeat: why } : {}) }; };
     const leads = [vids[0], imgs[0]].filter((x): x is PlatformId => !!x); if (!leads.length) throw new Error("No platforms chosen");
     let round = start.round; const base = path.join(dirs.renders, dayId);
@@ -182,7 +218,7 @@ export async function remake(dayId: string): Promise<number> {
       d.versions[i] = { ...next, createdAt: v0.createdAt }; log(d, "Editor", `Made again: ${names(good)}${good.length < bad.length ? `. Still not made: ${names([...made.values()].filter((r) => r.error || !r.file))}` : ""}`);
       const p = st.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending" && p.detail) p.detail = p.detail.replace(/^\d+ file\(s\) ready/, `${renders.filter((r) => r.file).length} file(s) ready`);
       if (d.status === "awaiting-owner") { if (p?.status === "pending") standingOk(st, d, next); return; }
-      if (d.auto) { const h = holds(next).held; for (const r of good) { if (h[r.platform]) (d.held ??= {})[r.platform] = h[r.platform]!; else if (d.held) delete d.held[r.platform]; } if (d.held && !Object.keys(d.held).length) delete d.held; }
+      if (d.auto) { const h = holds(next, langsOf(d)).held; for (const r of good) { if (h[r.platform]) (d.held ??= {})[r.platform] = h[r.platform]!; else if (d.held) delete d.held[r.platform]; } if (d.held && !Object.keys(d.held).length) delete d.held; }
       if (d.date === localDate(new Date(outlet.now()))) { for (const r of good) if (!d.published?.[r.platform] && !d.handed?.[r.platform]) delete d.packaged[r.platform]; if (d.status === "done" && d.platforms.some((x) => !d.packaged[x.platform] && !d.held?.[x.platform])) d.status = "approved"; }
     }); return good.length;
   } catch (e) { transact((s) => { const d = s.contentDays?.find((x) => x.id === dayId); if (d) log(d, "Editor", `Making it again did not work: ${(e as Error).message.slice(0, 200)}`); }); return 0; } finally { g.__contentJob = null; }
@@ -196,7 +232,7 @@ export function seenToday(s: Store, d: ContentDay): ContentAsset[] {
 /** Autopilot: the owner's standing OK. What passes every required check is approved here; a post that fails one is held back alone; when all fail, the owner is asked. */
 function standingOk(s: Store, d: ContentDay, final: Version) {
   if (!contentSettings(s).autopilot || d.test) return;
-  const h = holds(final); d.held = Object.keys(h.held).length ? h.held : undefined;
+  const h = holds(final, langsOf(d)); d.held = Object.keys(h.held).length ? h.held : undefined;
   if (h.all) { log(d, "Supervisor", `Autopilot: not posted by itself, please look at it (${h.all})`); return; }
   decide(s, d.proposalId!, "approved", "Autopilot (your standing OK)", { system: true }); d.auto = true; sync(s, d);
   for (const [p, why] of Object.entries(h.held)) log(d, "Supervisor", `${platformById(p as PlatformId).name}: held back (${why})`);
@@ -215,7 +251,9 @@ export function release(s: Store, id: string, platform: PlatformId, actor = "own
 export function requestChanges(s: Store, dayId: string, text: string, actor = "owner") {
   const d = (s.contentDays ?? []).find((x) => x.id === dayId); if (!d) throw new Error("No content for that day");
   if (!["awaiting-owner", "approved"].includes(d.status)) throw new Error("There is nothing waiting for your decision");
-  const before = d.params, f = applyFeedback(d.params, text); d.params = f.params; d.feedback.push(text.slice(0, 500));
+  const before = d.params, f = applyFeedback(d.params, text); d.params = f.params;
+  if (f.params.words !== before.words) { const p = product(s, d); d.params.words = freshWords(s, d.date, d.line, d.angle, d.slot ?? 1, d.platforms.map((x) => x.platform), [...new Set([hookFor(d.angle, p, d.date, before.words ?? 0), ...(d.turned ?? [])])]) || undefined; (d.turned ??= []).push(hookFor(d.angle, p, d.date, before.words ?? 0)); }      // other words, but only words a picture stands behind
+  d.feedback.push(text.slice(0, 500));
   // clip numbers ("tanpa klip 4", "pakai klip 2 untuk pembuka", "only clip 1 and 3") change the day's footage, not the standing taste
   const ft = footageChange(s, d, text, actor);
   if (ft.understood.length) { f.understood.push(...ft.understood); f.notUnderstood = false; } else if (ft.problems.length && f.notUnderstood) f.notUnderstood = false;
@@ -245,9 +283,23 @@ function sync(s: Store, d: ContentDay) {
   else { d.status = "skipped"; log(d, "Owner", "Rejected without change request: nothing will be posted today"); }
 }
 
-export const captionsFor = (s: Store, d: ContentDay, platform: PlatformId) => caps(s, d, platform);
-/** The first one is what KCMAS posts: English and Arabic in one text. The other languages of the product are there to copy. */
-const caps = (s: Store, d: ContentDay, platform: PlatformId) => [{ lang: "en-ar", name: "English and Arabic", text: postCaption(d, product(s, d), platformById(platform)) }, ...d.langs.filter((l) => !POSTED.includes(l)).map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(d, product(s, d), l, platformById(platform)) }))].filter((c) => c.text);
+export interface Words { lang: string; name: string; text: string; tags?: string[] /* TikTok: the hashtags to type by hand */ }
+export const captionsFor = (s: Store, d: ContentDay, platform: PlatformId): Words[] => caps(s, d, platform);
+const short = (l: string) => LANGS.find((x) => x.id === l)?.name.replace(/.*\((.*)\)/, "$1") ?? l;
+/** The first one is what goes out: all languages in one text (for YouTube the title, then the text below the video). After it every language alone, to copy. */
+const caps = (s: Store, d: ContentDay, platform: PlatformId): Words[] => {
+  const p = product(s, d), pl = platformById(platform), yt = platform.startsWith("yt-"), langs = langsOf(d), all = postCaption(d, p, pl); if (!all) return [];
+  return [{ lang: yt ? "title" : "all", name: yt ? "Title" : langs.length > 1 ? "All languages" : short(langs[0]), text: all, ...(platform === "tiktok" ? { tags: byHandTags(p, wordsOf(d, p)) } : {}) }, ...(yt && platform !== "yt-thumb" ? [{ lang: "description", name: "Description", text: belowVideo(s, d, platform) }] : []),
+    ...(yt ? [] : [...new Set([...(langs.length > 1 ? langs : []), ...d.langs.filter((l) => !langs.includes(l))])].map((l) => ({ lang: l as string, name: LANGS.find((x) => x.id === l)?.name ?? l, text: dayCaption(d, p, l, pl) })))].filter((c) => c.text);
+};
+/** The text under a YouTube video. */
+const belowVideo = (s: Store, d: ContentDay, platform: PlatformId) => { const p = product(s, d); return videoText(p, platformById(platform), wordsOf(d, p)); };
+/** The owner writes the caption of one place himself. Empty: the team's text again. */
+export function ownWords(s: Store, id: string, platform: PlatformId, text: string, actor = "owner") {
+  const d = (s.contentDays ?? []).find((x) => x.id === id), pl = platformById(platform); if (!d?.platforms.some((p) => p.platform === platform) || !pl?.maxCaption) throw new Error("There is no caption here"); if (d.published?.[platform] && !d.published[platform]!.error) throw new Error("This post is out already. Change its text in the app.");
+  const t = text.replace(/\r/g, "").trim(); if (t.length > pl.maxCaption) throw new Error(`${pl.name} takes ${pl.maxCaption} characters, this has ${t.length}`); if (t) (d.own ??= {})[platform] = t; else if (d.own) delete d.own[platform];
+  log(d, actor === "owner" ? "Owner" : actor, `${pl.name}: ${t ? "own caption" : "the team's caption again"}`); audit(s, actor, "content.caption", `${d.id} ${platform}: ${t ? `${t.length} characters` : "back to the team's"}`);
+}
 /** Writes the ready-to-post package for one platform: the file and one caption file per language. */
 function writePackage(s: Store, d: ContentDay, platform: PlatformId): string[] {
   const v = d.versions.find((x) => x.id === d.chosen), r = v?.renders.find((x) => x.platform === platform); if (!r?.file) return [];
@@ -372,7 +424,7 @@ async function readDue() {
 
 /** One scheduler pass. Makes the brief, starts editing, follows decisions, sends packages when their time comes. */
 export async function contentTick(now = new Date()) {
-  void hushTick(writePackage).catch(() => { /* next pass tries again */ });
+  void hushTick(writePackage).catch(() => { /* next pass tries again */ }); void sightTick().catch(() => { /* next pass tries again */ });
   if (Date.now() - (g.__binAt ?? 0) > 3600000) { g.__binAt = Date.now(); if (binDue(load()).length) transact((s) => eraseAssets(s, binDue(s), "Asset manager")); const mb = Math.round(tidy(load(), localDate(now)) / 1048576); if (mb > 0) transact((s) => audit(s, "Asset manager", "content.tidied", `${mb} MB of old drafts and copies removed`)); }   // the bin empties itself after 30 days, old drafts go too
   const date = localDate(now), hhmm = localHHMM(now); let start: string | null = null; const out: Note[] = [], posts: { dayId: string; platform: PlatformId; file: string; caption: string; long?: string }[] = [], looks: Parameters<typeof lookOne>[0][] = [], checks: Parameters<typeof checkOne>[0][] = [], ready = outlet.connections(), ms = now.getTime();
   update((s) => {
@@ -397,13 +449,13 @@ export async function contentTick(now = new Date()) {
     const lastOut = (p: PlatformId) => Math.max(0, ...(s.contentDays ?? []).slice(0, 12).map((x) => { const o = x.published?.[p]; return o && !o.error ? Date.parse(o.t) : 0; }));
     // the last time anything was sent to the same account
     const lastTry = (p: PlatformId, but: ContentDay) => (NET[p] !== "meta" ? 0 : Math.max(0, ...(s.contentDays ?? []).slice(0, 12).flatMap((x) => Object.entries(x.published ?? {}).filter(([q, o]) => o && !o.offline && q.slice(0, 3) === p.slice(0, 3) && !(x === but && q === p)).map(([, o]) => Date.parse(o!.t))))), crowded = (p: PlatformId, x: ContentDay) => ms - lastTry(p, x) < ACCOUNT_MIN * 60000;
-    const go = (x: ContentDay, p: PlatformId, file: string) => { (x.published ??= {})[p] = { t: now.toISOString(), sending: true, tries: x.published?.[p]?.tries }; posts.push({ dayId: x.id, platform: p, file, caption: caps(s, x, p)[0]?.text ?? "", long: NET[p] === "youtube" ? caps(s, x, "ig-reel")[0]?.text : undefined }); };
+    const go = (x: ContentDay, p: PlatformId, file: string) => { (x.published ??= {})[p] = { t: now.toISOString(), sending: true, tries: x.published?.[p]?.tries }; posts.push({ dayId: x.id, platform: p, file, caption: caps(s, x, p)[0]?.text ?? "", long: NET[p] === "youtube" ? belowVideo(s, x, p) : undefined }); };
     // the owner's rule: no picture opens two posts on one social media. A post that was made before it was used elsewhere is made again, once
     for (const x of daysOn(s, date)) {
       if (!["approved", "done", "awaiting-owner"].includes(x.status) || x.recuts || !x.chosen || (ms - (g.__covers?.get(`${x.id}:${x.chosen}`) ?? 0) >= 0 && ms - (g.__covers?.get(`${x.id}:${x.chosen}`) ?? 0) < 10 * 60000)) continue; const twice = repeats(s, x, date);
       if (!twice.length) { (g.__covers ??= new Map()).set(`${x.id}:${x.chosen}`, ms); continue; }
       const p = s.proposals.find((y) => y.id === x.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", "system (picture used before)", { system: true, reason: { code: "other", text: "Its opening picture was used before; it is made again with another one." } });
-      x.recuts = 1; x.status = "changes"; delete x.held; delete x.auto; log(x, "Supervisor", `Made again with another opening picture, the old one was used there before: ${twice.map((q) => platformById(q).name).join(", ")}`);
+      x.recuts = 1; x.recheck = true; x.status = "changes"; delete x.held; delete x.auto; log(x, "Supervisor", `Made again with another opening picture, the old one was used there before: ${twice.map((q) => platformById(q).name).join(", ")}`);
     }
     for (const x of (s.contentDays ?? []).filter((y) => y.status === "approved" || (y.status === "done" && y.date >= localDate(new Date(ms - 86400000))))) {
       const render = (p: PlatformId) => x.versions.find((v) => v.id === x.chosen)?.renders.find((v) => v.platform === p), used = (p: PlatformId) => { for (const id of new Set(render(p)?.plan.slots.map((sl) => sl.assetId).filter(Boolean) as string[])) s.contentAssets?.find((a) => a.id === id)?.used.push({ date: x.date, platform: p }); };
@@ -438,7 +490,9 @@ export async function contentTick(now = new Date()) {
   for (const p of looks) void lookOne(p);
   for (const p of checks) void checkOne(p);
   if (metaConfig() && Date.now() - (g.__insightsAt ?? 0) > 6 * 3600000) { g.__insightsAt = Date.now(); void readDue(); }
-  if (start && !g.__contentJob) void runEdit(start);
+  // the idea maker thinks right after the rules made the idea, well before the edit
+  for (const d of daysOn(load(), date)) if (!d.idea && d.status === "brief" && d.id !== start && !(g.__thinking ??= new Set()).has(d.id) && g.__thinking.size < 1) { g.__thinking.add(d.id); void think(d.id, { remake: other }).catch(() => undefined).finally(() => g.__thinking?.delete(d.id)); }
+  if (start && !g.__contentJob && !g.__thinking?.has(start)) void runEdit(start);
   // files that could not be made are tried once more by each start of KCMAS (an update may have repaired the cause)
   else if (!g.__contentJob) { const d = daysOn(load(), date).find((x) => brokenOf(x).length && !g.__remade?.has(x.id) && Date.now() - Date.parse(x.log.at(-1)?.t ?? x.createdAt) > 60000); if (d) { (g.__remade ??= new Set()).add(d.id); void remake(d.id); } }
   return { date, started: start };

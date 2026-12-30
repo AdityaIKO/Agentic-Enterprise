@@ -11,7 +11,7 @@ import { againOf, sendAgain, applyAutopilot, ensureBrief, extraPost, contentTick
 import { forOwner, handDue } from "./byhand";
 import { holds } from "./review";
 import { outcome } from "./learn";
-import { lookAtFinal } from "./board";
+import { lookAtFinal, visualReview } from "./board";
 import { usable, stock } from "./assets";
 import { canAuto, NET, TWIN } from "./channels";
 import { linkedinDaysLeft, littleText, postLinkedIn, postYouTube, PostError, readSocial, saveSocial, connections, SOCIAL_FILE, type Http } from "./social";
@@ -76,14 +76,14 @@ test("without the autopilot nothing goes out before the owner's OK", async () =>
 });
 
 test("held back: only the post with the problem waits, the owner can let it go; a problem in everything asks the owner", async () => {
-  const w = world(); transact((s) => { made(s, 1, [{ id: "ig-feed:contrast", note: "hard to read" }, { role: "Linguist", id: "tr:hard", note: "Turkish" }]); applyAutopilot(s, D); });
+  const w = world(); transact((s) => { made(s, 1, [{ id: "ig-feed:contrast", note: "hard to read" }, { role: "Linguist", id: "nl:hard", note: "Dutch" }]); applyAutopilot(s, D); });
   await w.run("17:45", "18:20"); assert.equal(w.count("ig-feed"), 0); assert.equal(w.count("fb-feed"), 1); let d = dayFor(load(), D)!; assert.deepEqual(d.held, { "ig-feed": "hard to read" }, "a caption in a language that is not posted holds nothing");
   transact((s) => release(s, d.id, "ig-feed")); await w.tick("18:40"); assert.equal(w.count("ig-feed"), 1); d = dayFor(load(), D)!; assert.equal(d.held, undefined); assert.throws(() => transact((s) => release(s, d.id, "ig-feed")), /not held/);
   const w2 = world(); transact((s) => { made(s, 1, [{ role: "Compliance", id: "prices", note: "A price appears" }]); applyAutopilot(s, D); }); await w2.tick("23:00"); assert.equal(w2.sent.length, 0); assert.equal(dayFor(load(), D)!.status, "awaiting-owner");
   const v = { renders: [render("ig-reel"), render("ig-feed"), { ...render("linkedin"), error: "boom" }], reviews: board({ role: "Visual check", id: "final:photo", platforms: ["ig-feed"], note: "photo contradicts the words" }, { role: "Visual check", id: "final:text", platforms: [], note: "a matter of taste" }) };
   assert.deepEqual(Object.keys(holds(v, ["en"]).held).sort(), ["ig-feed", "linkedin"]); assert.equal(holds(v, ["en"]).all, undefined);
   assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ role: "Brand", id: "p1:logo" }) }, ["en"]).held).length, 3, "a photo with a foreign logo holds every post that shows it"); assert.ok(holds({ ...v, reviews: board({ role: "Brand", id: "logo" }) }, ["en"]).all);
-  assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ id: "ig-feed:tr:caption" }) }).held), ["linkedin"]); assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ id: "ig-feed:post:caption" }) }).held).sort(), ["ig-feed", "linkedin"]); assert.ok(holds({ ...v, reviews: board({ role: "Linguist", id: "ar:hard", note: "Arabic says something else" }) }).held["ig-feed"], "Arabic goes out too, so a mistake in it holds the post");
+  assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ id: "ig-feed:nl:caption" }) }).held), ["linkedin"]); assert.deepEqual(Object.keys(holds({ ...v, reviews: board({ id: "ig-feed:post:caption" }) }).held).sort(), ["ig-feed", "linkedin"]); assert.ok(holds({ ...v, reviews: board({ role: "Linguist", id: "ar:hard", note: "Arabic says something else" }) }).held["ig-feed"], "Arabic goes out too, so a mistake in it holds the post");
 });
 
 test("an upload that fails: tried again only while nothing can have been published, never twice after a stop, by hand in the end", async () => {
@@ -122,7 +122,7 @@ test("after a yes KCMAS looks whether the post is really there; when it is not, 
 });
 
 test("a finished post whose picture was used before is made again once; what is out stays, and nothing of it goes out meanwhile", async () => {
-  const w = world(), P = () => dayFor(load(), D)!; transact((s) => { const old = made(s, 1, [], "2027-02-01"); old.status = "done"; old.versions[0].renders.forEach((r) => { r.plan.slots[0].assetId = "p1"; }); old.published = { "ig-reel": { t: "2027-02-01T09:00:00Z", id: "old" } }; const x = made(s, 1); x.platforms = x.platforms.filter((y) => ["ig-story-video", "ig-reel", "yt-short"].includes(y.platform)); x.status = "approved"; x.auto = true; s.proposals.find((p) => p.id === x.proposalId)!.status = "approved"; x.published = { "ig-story-video": { t: at("11:00").toISOString(), id: "S", seen: "yes" } }; x.packaged = { "ig-story-video": "x" }; });
+  const w = world(), P = () => dayFor(load(), D)!; transact((s) => { const old = made(s, 1, [], "2027-03-05"); old.status = "done"; old.versions[0].renders.forEach((r) => { r.plan.slots[0].assetId = "p1"; }); old.published = { "ig-reel": { t: "2027-03-05T09:00:00Z", id: "old" } }; const x = made(s, 1); x.platforms = x.platforms.filter((y) => ["ig-story-video", "ig-reel", "yt-short"].includes(y.platform)); x.status = "approved"; x.auto = true; s.proposals.find((p) => p.id === x.proposalId)!.status = "approved"; x.published = { "ig-story-video": { t: at("11:00").toISOString(), id: "S", seen: "yes" } }; x.packaged = { "ig-story-video": "x" }; });
   await w.tick("16:00"); const d = P(); assert.ok(["changes", "editing", "failed"].includes(d.status)); assert.equal(d.recuts, 1); assert.equal(w.count("ig-reel"), 0); assert.match(d.log.map((l) => l.text).join("|"), /Made again with another opening picture.*Instagram reel/); assert.equal(d.published!["ig-story-video"]!.id, "S");
   for (let i = 0; i < 100 && ["changes", "editing"].includes(P().status); i++) await new Promise((r) => setTimeout(r, 50));
 });
@@ -153,7 +153,8 @@ test("whose post it is: given to the owner before the connection it stays his, a
 
 test("the last look says what must not go out unseen; a matter of taste holds nothing, a missing answer counts as a stop", async () => {
   const ep = { baseUrl: "http://x", model: "m" } as never, rs = [render("ig-reel"), render("fb-reel"), render("ig-feed", "a.jpg"), render("linkedin", "b.jpg")], say = (issues: unknown[]) => ({ ep, grab: async () => Buffer.from("x"), fetch: (async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ issues }) } }], content: [{ type: "text", text: JSON.stringify({ issues }) }] }), { status: 200, headers: { "content-type": "application/json" } })) as never });
-  const a = await lookAtFinal(rs, say([{ frame: 2, problem: "photo does not fit", fix: "photo", stop: true }, { frame: 3, problem: "a bit dark", stop: false }])); assert.ok("stop" in a, JSON.stringify(a)); assert.deepEqual((a as { stop: string[] }).stop, ["ig-feed"]);
+  const a = await lookAtFinal(rs, say([{ frame: 2, problem: "photo does not fit", fix: "photo", stop: true }, { frame: 3, problem: "a bit dark", stop: false }])); assert.ok("swap" in a, JSON.stringify(a)); assert.deepEqual((a as { swap: { id: string; platforms: string[] }[] }).swap.map((x) => [x.id, x.platforms]), [["p1", ["ig-feed"]]], "a picture that does not show its words is swapped and waits"); assert.equal("stop" in a, false);
+  const h = holds({ renders: rs, reviews: [visualReview(rs, "A", [], null, a as never)] }); assert.deepEqual(Object.keys(h.held), ["ig-feed"]);
   const b = await lookAtFinal(rs, say([{ frame: 1, problem: "words cut off" }])); assert.deepEqual((b as { stop: string[] }).stop, ["ig-reel", "fb-reel"], "every video is cut from the same shots");
 });
 
@@ -161,7 +162,7 @@ test("for you to post: what KCMAS cannot upload is ready with its captions at on
   const w = world({ fail: (p) => (p === "fb-feed" ? new PostError("Meta said no") : null) }); outlet.connections = () => ({ meta: true, youtube: false, linkedin: false }); transact((s) => { made(s, 1); made(s, 2, [{ id: "tiktok:contrast", note: "hard to read" }]); }); assert.equal(handList(load(), at("10:00")).length, 0, "not before it is approved"); transact((s) => applyAutopilot(s, D));
   let l = handList(load(), at("10:00")); const by = (n: number) => l.filter((x) => x.slot === n).map((x) => x.platform).sort(); assert.deepEqual(by(1), ["linkedin", "tiktok", "wa-status", "yt-short"]); assert.deepEqual(by(2), ["linkedin", "wa-status", "yt-short"], "a post that is held back is not handed over"); assert.ok(l.every((x) => !x.due)); assert.deepEqual(l.map((x) => x.time), [...l.map((x) => x.time)].sort());
   await w.run("11:00", "16:45"); l = handList(load(), at("16:45")); assert.deepEqual(l.filter((x) => x.due).map((x) => x.platform), ["wa-status", "linkedin", "fb-feed"], "their time has come, and the upload that was refused is here too"); assert.match(l.find((x) => x.platform === "fb-feed")!.why!, /Meta said no/); assert.equal(handDue(dayFor(load(), D)!), 3); assert.equal(w.count("linkedin"), 0);
-  const z = handZip(load(), l).toString("latin1"); for (const n of [`${D} 14.00 LinkedIn post/KrakaCoal_linkedin_${D}_1.mp4`, `${D} 14.00 LinkedIn post/caption English and Arabic.txt`, `${D} 19.00 LinkedIn post/KrakaCoal_linkedin_${D}_2.mp4`]) assert.ok(z.includes(n), n);
+  const z = handZip(load(), l).toString("latin1"); for (const n of [`${D} 14.00 LinkedIn post/KrakaCoal_linkedin_${D}_1.mp4`, `${D} 14.00 LinkedIn post/caption All languages.txt`, `${D} 19.00 LinkedIn post/KrakaCoal_linkedin_${D}_2.mp4`]) assert.ok(z.includes(n), n);
   transact((s) => markPosted(s, `CD-${D}`, "linkedin", true)); l = handList(load(), at("16:45")); assert.ok(l.at(-1)!.done && l.at(-1)!.platform === "linkedin", "done goes to the end"); assert.equal(handDue(dayFor(load(), D)!), 2); transact((s) => markPosted(s, `CD-${D}`, "linkedin", false)); assert.equal(handDue(dayFor(load(), D)!), 3); transact((s) => markPosted(s, `CD-${D}`, "linkedin", true)); assert.throws(() => transact((s) => markPosted(s, `CD-${D}`, "x-post", true)), /not ready/);
   l = handList(load(), at("08:00", "2027-03-11")); assert.ok(l.length > 0 && l.every((x) => x.due && !x.done) && !l.some((x) => x.platform === "linkedin" && x.slot === 1)); assert.equal(handList(load(), at("08:00", "2027-03-12")).length, 0);
 });

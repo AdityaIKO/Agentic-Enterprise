@@ -42,7 +42,7 @@ export function claimsCheck(text: string, s: Settings) {
   const flags = RISKY.filter((r) => r.re.test(text)).map((r) => r.label);
   const unverifiedHits: string[] = [];
   const low = text.toLowerCase();
-  for (const w of ["fsc", "iso", "halal certified", "haccp", "organic"]) if (low.includes(w) && !s.verifiedClaims.some((c) => c.toLowerCase().includes(w))) unverifiedHits.push(w);
+  for (const w of ["fsc", "iso", "halal certified", "haccp", "organic"]) if (new RegExp(`\\b${w}`).test(low) && !(w === "iso" && !/\biso\b|\biso\s?\d/.test(low)) && !s.verifiedClaims.some((c) => c.toLowerCase().includes(w))) unverifiedHits.push(w);
   const ok = flags.length === 0 && unverifiedHits.length === 0;
   return { ok, flags: [...new Set([...flags, ...unverifiedHits.map((u) => `unverified: ${u}`)])] };
 }

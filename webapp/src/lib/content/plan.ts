@@ -6,6 +6,8 @@ import { PLATFORMS, POSTED, type PlatformId } from "../agents/content";
 import { LINES, lineById, lineProduct, type LineId } from "./lines";
 import { usable } from "./assets";
 import { closedNow, coverStock, freshWords } from "./covers";
+import { hooksFor } from "./copy";
+import { fit, GOES } from "./scenes";
 import { performance } from "./learn";
 import type { AngleId, ContentDay, ContentSettings, EditParams, ShotType } from "./types";
 
@@ -61,7 +63,7 @@ export function analyseTopics(s: Store, date: string, cfg = contentSettings(s), 
   const recentInq = s.inquiries.filter((i) => Date.parse(i.createdAt) >= Date.parse(date) - 14 * DAY && Date.parse(i.createdAt) < Date.parse(date) + DAY);
   const inqBy = (cat: string) => recentInq.filter((i) => i.parsed?.category === cat).length, maxInq = Math.max(1, ...["coconut", "sawdust", "hardwood"].map(inqBy));
   const trustRecent = hist.some((d) => days(date, d.date) <= 6 && angleById(d.angle)?.trust);
-  const out: Candidate[] = [], closed = closedNow(s, date, cfg.platforms, slot);
+  const out: Candidate[] = [], closed = closedNow(s, date, cfg.platforms, slot), known = closedNow(s, date, cfg.platforms, slot, true);
   for (const line of LINES) {
     const lastLine = hist.filter((d) => d.line === line.id).map((d) => d.date).sort().pop();
     const sinceLine = lastLine ? days(date, lastLine) : 14;
@@ -82,7 +84,8 @@ export function analyseTopics(s: Store, date: string, cfg = contentSettings(s), 
       const needs = angle.needs.flatMap((nd) => { const have = mine.filter((a) => nd.shots.includes(a.shot)).length; return [{ shot: nd.shots[0], min: nd.min, have }]; });
       const met = needs.filter((x) => x.have >= x.min).length;
       if (met === needs.length) { score += 1; why.push("Enough footage in the library"); } else if (met === 0) { score -= 1.5; why.push("Footage for this angle is missing"); } else why.push("Some footage for this angle is missing");
-      const covers = mine.length ? coverStock(s, date, line.id, angle.id, cfg.platforms, closed) : 1; if (covers < 1) { score -= 6 * (1 - covers); why.push(covers ? "Few of its pictures are still new" : "All its pictures have opened a post already"); }
+      const covers = mine.length ? coverStock(s, date, line.id, angle.id, cfg.platforms, closed) : 1; if (covers < 1) { score -= 6 * (1 - covers); why.push(covers ? "Few pictures that show it are free" : mine.some((a) => hooksFor(angle.id, lineProduct(line.id, s.products)).some((h) => fit(h, a) >= GOES)) ? "All its pictures have opened a post lately" : "No picture shows what its words say"); }
+      else if (mine.length && coverStock(s, date, line.id, angle.id, cfg.platforms, known) < 1) { score -= 1.5; why.push("Its pictures have opened a post before; new ones come first"); }
       out.push({ line: line.id, angle: angle.id, score: +(score + h32(`${date}|${line.id}|${angle.id}`) * 0.05).toFixed(3), why, needs });
     }
   }
@@ -124,10 +127,9 @@ export function makeBrief(s: Store, date: string, nowIso: string, o: { line?: Li
   const pick = ((slot > 1 || cfg.autopilot) && !o.angle ? able[0] : undefined) ?? fresh[0] ?? asked[0] ?? ranked[0], times = slot > 1 ? cfg.secondTimes : cfg.postTimes;
   const line = lineById(pick.line)!, angle = angleById(pick.angle)!;
   const platforms = o.extra ? extraTimes(s, date, o.extra, slot) : cfg.platforms.filter((p) => PLATFORMS.some((x) => x.id === p)).map((p) => ({ platform: p, time: times[p] ?? (slot > 1 ? "20:00" : "16:00") })).sort((a, b) => a.time.localeCompare(b.time));
-  void lineProduct;
   return {
     id: dayId(date, slot), date, ...(slot > 1 ? { slot } : {}), ...(o.extra ? { extra: true } : {}), line: line.id, angle: angle.id, title: `${angle.name}: ${line.name}`, why: [...pick.why, angle.what], platforms,
-    langs: [...new Set([...POSTED, ...(cfg.lineLangs[line.id] ?? [])])], screenLang: cfg.screenLang, seconds: cfg.seconds, needs: pick.needs, status: "brief", createdAt: nowIso,
-    log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS, ...(cfg.style?.params ?? {}), ...(slot > 1 ? { hookSkip: slot - 1 } : {}), ...((w) => (w ? { words: w } : {}))(freshWords(s, date, line.id, angle.id, slot - 1)) }, packaged: {}, test: o.test,
+    post: cfg.postLangs?.length ? cfg.postLangs : POSTED, langs: [...new Set([...(cfg.postLangs?.length ? cfg.postLangs : POSTED), ...(cfg.lineLangs[line.id] ?? [])])], screenLang: cfg.screenLang, seconds: cfg.seconds, needs: pick.needs, status: "brief", createdAt: nowIso,
+    log: [{ t: nowIso, who: "Marketing", text: `Brief: ${angle.name} for ${line.name} (score ${pick.score.toFixed(2)})` }], versions: [], feedback: [], params: { ...DEFAULT_PARAMS, ...(cfg.style?.params ?? {}), ...(slot > 1 ? { hookSkip: slot - 1 } : {}), ...((w) => (w ? { words: w } : {}))(freshWords(s, date, line.id, angle.id, slot, cfg.platforms)) }, packaged: {}, test: o.test,
   };
 }

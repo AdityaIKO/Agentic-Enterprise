@@ -1,6 +1,7 @@
 /** Data kept for the content studio. Media files live next to the data file (see media.ts); the store keeps only their names and facts. */
 import type { LangId, PlatformId } from "../agents/content";
 import type { LineId } from "./lines";
+import type { Sight } from "./scenes";
 
 export type ShotType = "product" | "ember" | "burn-test" | "process" | "packing" | "loading" | "lab" | "team" | "other";
 export const SHOT_TYPES: { id: ShotType; name: string; hint: string }[] = [
@@ -26,6 +27,7 @@ export interface ContentAsset {
   archived?: boolean;                               // not offered to the editor any more: in the bin (deletedAt), or hidden before there was a bin
   deletedAt?: string; gone?: boolean;               // when the owner deleted it; gone = the file itself is erased, only this record stays, so numbers and old posts keep their meaning
   vision?: { at: string; model: string; watermark: boolean; foreignLogo: boolean; blurry: boolean; notes: string; rule?: number };   // the visual check's look at this file, done once
+  sight?: Sight; shotFixed?: string;                // what the picture expert saw in it (sight.ts), and when the owner last corrected the label
   used: { date: string; platform: PlatformId }[];
 }
 
@@ -35,6 +37,7 @@ export type DayStatus = "brief" | "editing" | "in-review" | "awaiting-owner" | "
 /** One shot. text: a big line and a small one. "card" exists only in days made before the panel layout (a text scene without footage). */
 export interface EditSlot {
   role: "hook" | "body" | "proof" | "card" | "end"; assetId?: string; start: number; dur: number; text: string[]; still?: boolean;
+  about?: string;                                                                       // which word it stands for (burn, ash, lab ...): the picture has to show that
   panel?: boolean;                                                                      // video: a shot that says something (box look: on a panel below the footage, instead of on it)
   melt?: boolean;                                                                       // video, soft look: footage of another shape than the platform; it covers a part of the frame and melts into the ground
   layout?: "panel" | "paper" | "photo"; kicker?: string; facts?: [string, string][]; cta?: string;   // pictures: which layout, product name, numbers from the spec, reply line
@@ -48,6 +51,7 @@ export interface EditParams {
   cardSec?: number;                     // how long a shot with words stays on screen
   words?: number;                       // the owner asked for other words: the next opening line for this idea
   glow?: boolean;                       // false: leave pink embers as the camera saw them
+  say?: string[];                       // the order of the answers after the opening line, chosen by the idea maker
 }
 export interface Measured { duration?: number; loudness?: number; blackSec?: number; bytes: number; w: number; h: number; hasAudio?: boolean; contrast?: number; enlarged?: number }
 export interface Render {
@@ -56,7 +60,7 @@ export interface Render {
   polished?: { at: string; by: string; original: string; notes: string[] };   // the owner replaced the agents' cut with a file polished in CapCut; original = the agents' file
 }
 
-export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Linguist" | "Brand" | "Visual check" | "Supervisor";
+export type Role = "Editor" | "Asset manager" | "Marketing" | "Compliance" | "Linguist" | "Brand" | "Visual check" | "Picture expert" | "Supervisor";
 export interface Check { id: string; ok: boolean; level: "fail" | "warn"; note: string; platforms?: PlatformId[] }      // platforms: only these must not go out unseen because of it
 export interface Review { role: Role; variant: "A" | "B"; score: number; pass: boolean; checks: Check[]; notes: string[] }
 export interface Version { id: string; variant: "A" | "B"; round: number; renders: Render[]; reviews: Review[]; score: number; createdAt: string }
@@ -81,6 +85,13 @@ export interface ContentDay {
   published?: Partial<Record<PlatformId, Outcome>>;    // what KCMAS posted itself, or why it could not
   insights?: Partial<Record<PlatformId, { at: string; reach?: number; interactions?: number; error?: string }>>;   // how a post did, read back from Meta
   footage?: FootagePick;                               // footage the owner chose for this day; without it the editor chooses from the library
+  recheck?: boolean;                                   // look again whether a free picture stands behind the headline before the next cut
+  turned?: string[];                                   // opening lines the owner has turned down for this post
+  asked?: boolean;                                     // the owner chose the product or the topic: the idea maker keeps to it
+  idea?: { at: string; by: "model" | "rules"; why: string; note: string };                            // the idea maker's thoughts: why this one now, and what the post should tell
+  copy?: { at: string; by: "model" | "rules"; hook: string; lines: Partial<Record<LangId, string>>; notes: string[] };   // the copywriter's own sentences for this post, per language; they count only while the opening line is the same
+  post?: LangId[];                                     // the languages of its captions, as they were set when the idea was made
+  own?: Partial<Record<PlatformId, string>>;           // the owner's own caption for one place, used instead of the team's
 }
 
 /** Footage the owner chose. "only": the edit uses these files and nothing else; "plus": these first, gaps filled from the library.
@@ -96,6 +107,8 @@ export interface ContentSettings {
   perDay: number;                                      // how many different posts a day, 1 or 2; each goes to every platform
   autopilot?: { at: string; by: string };              // the owner's standing OK: what passes every required check is posted without asking
   lineLangs: Record<LineId, LangId[]>;
+  coverDays?: number;                                  // how many days a picture rests before it opens a post on the same social media again; 0 = never again (covers.ts)
+  postLangs?: LangId[];                                // the languages of every caption, one under the other, English first
   seasons: { name: string; lines: LineId[]; from: string; to: string }[];
   telegram?: { chatId?: number; pairCode?: string; pairedAt?: string; offset?: number };
   logo?: string;

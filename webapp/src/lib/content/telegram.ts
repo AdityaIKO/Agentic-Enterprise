@@ -28,6 +28,11 @@ const MAX_DOWNLOAD = 20 * 1024 * 1024, MAX_SEND = 49 * 1024 * 1024;
 const kb = (rows: Btn[][]) => ({ inline_keyboard: rows });
 const chunk = <T,>(a: T[], n: number) => a.reduce<T[][]>((r, x, i) => (i % n ? r[r.length - 1].push(x) : r.push([x]), r), []);
 
+/** Telegram takes 4,096 characters a message. A longer caption comes in several, cut at an empty line. */
+export function parts(text: string, max = 3900): string[] {
+  const out = [""]; for (const block of text.split("\n\n").flatMap((b) => b.match(new RegExp(`[\\s\\S]{1,${max}}`, "g")) ?? [])) { const now = out[out.length - 1], next = now ? `${now}\n\n${block}` : block; if (next.length <= max) out[out.length - 1] = next; else out.push(block); }
+  return out.filter(Boolean);
+}
 const nth = (d: ContentDay) => (d.slot ? `, post ${d.slot}` : "");
 export function briefText(d: ContentDay): string {
   return [`Content idea for ${d.date}${nth(d)}: ${d.title}`, "", ...d.why.map((w) => `- ${w}`), "", `Footage: ${d.needs.map((n) => `${n.shot} ${n.have}/${n.min}`).join(", ")}${d.needs.some((n) => n.have < n.min) ? " (send me clips or photos to fill the gaps)" : ""}`,
@@ -252,7 +257,7 @@ export function createBot(api: Api) {
     if (n.kind === "package" && n.platform) {
       const pl = platformById(n.platform), media = (n.files ?? []).find((f) => !f.endsWith(".txt"));
       if (media) await sendFile(chat, "sendDocument", media, `${pl.name}: post now (${n.day.platforms.find((p) => p.platform === n.platform)?.time})`).catch(() => send(chat, `${pl.name}: the file is on the Content page.`));
-      for (const c of n.captions ?? []) await send(chat, `${pl.name} caption, ${c.name}${c.lang !== "en" ? " (draft: have a native speaker check it)" : ""}:\n\n${c.text}`);
+      for (const c of n.captions ?? []) for (const part of parts(`${pl.name} caption, ${c.name}:\n\n${c.text}`)) await send(chat, part);
       if (!n.captions?.length) await send(chat, `${pl.name}: no caption field; the text is on the picture.`);
     }
   }
