@@ -10,12 +10,14 @@ import { Icon } from "./Icon";
 import { LINES } from "@/lib/content/lines";
 import { SHOT_TYPES, type ContentAsset, type FootagePick } from "@/lib/content/types";
 import { numbers, whyNotUsable, ownerOrder } from "@/lib/content/pick";
+import { mislabelled, saysOf } from "@/lib/content/scenes";
+import { stamped } from "@/lib/content/assets";
 
 const file = (p: string) => `/api/content/file?p=${encodeURIComponent(p)}`;
 const BIN_DAYS = 30, DAY = 86400000, many = (n: number) => `${n} ${n === 1 ? "file" : "files"}`, usedText = (n: number) => (n === 0 ? "not used yet" : n === 1 ? "used once" : `used ${n} times`);
 const lineName = (id: string) => LINES.find((l) => l.id === id)?.name ?? "All lines";
 
-export function ContentLibrary({ assets, posts = [{ slot: 1 }] }: { assets: ContentAsset[]; posts?: { slot: number; status?: string; picks?: FootagePick }[] }) {
+export function ContentLibrary({ assets, posts = [{ slot: 1 }], wishes = [] }: { wishes?: { name: string; missing: string[] }[]; assets: ContentAsset[]; posts?: { slot: number; status?: string; picks?: FootagePick }[] }) {
   const [slot, setSlot] = useState(posts.find((p) => p.picks)?.slot ?? 1), now = posts.find((p) => p.slot === slot), picks = now?.picks, dayStatus = now?.status;
   const r = useRouter(), input = useRef<HTMLInputElement>(null);
   const [line, setLine] = useState(""), [shot, setShot] = useState(""), [note, setNote] = useState(""), [rights, setRights] = useState(false), [busy, setBusy] = useState(false), [msg, setMsg] = useState<string[]>([]);
@@ -52,6 +54,7 @@ export function ContentLibrary({ assets, posts = [{ slot: 1 }] }: { assets: Cont
     if (input.current) input.current.value = ""; r.refresh();
   };
   const patch = async (id: string, body: Record<string, unknown>) => { if (await send(`/api/content/assets/${id}`, body, "PATCH")) r.refresh(); };
+  const again = async (ids: string[]) => { setBusy(true); const j = await send("/api/content/assets/look", { ids }); setBusy(false); if (j) { if (j.message) toast(j.message); r.refresh(); } };
   const live = assets.filter((a) => !a.archived), count = (l: string) => live.filter((a) => a.line === l && a.kind !== "music").length, [over, setOver] = useState(false), [names, setNames] = useState<string[]>([]);
   const drop = (l: FileList | null) => { if (!l?.length || !input.current) return; const d = new DataTransfer(); for (const x of Array.from(l)) d.items.add(x); input.current.files = d.files; setNames(Array.from(l).map((x) => x.name)); };
   return (
@@ -66,6 +69,9 @@ export function ContentLibrary({ assets, posts = [{ slot: 1 }] }: { assets: Cont
         {msg.length > 0 && <ul className="tight" style={{ marginTop: 12 }} role="status">{msg.map((m, i) => <li key={i}>{m}</li>)}</ul>}
         <p className="mute" style={{ margin: "14px 0 0" }}>What makes posts look good: daylight, a clean background, the charcoal filling the frame, held still. Film upright, 3 to 10 seconds per clip. The sound of a clip is taken out when you add it, so voices and wind never get into a post. Videos are silent. A music file is used only in a post where you tick it. At least 1080 pixels wide. On an iPhone choose Settings, Camera, Formats, Most Compatible.</p>
       </details>
+      {(wishes.length > 0 || live.some((a) => a.kind !== "music" && !a.sight && !whyNotUsable(a))) && <details className="card more"><summary>What the picture expert says</summary>
+        {live.some((a) => a.kind !== "music" && !a.sight && !whyNotUsable(a)) && <p style={{ margin: "10px 0 0" }}>{many(live.filter((a) => a.kind !== "music" && !a.sight && !whyNotUsable(a)).length)} not looked at yet. KCMAS looks at a few every minute, by itself. Until then your label counts.</p>}
+        {wishes.length > 0 && <><p style={{ margin: "10px 0 6px" }}>To make posts about these subjects, KCMAS needs at least two good pictures of each. Please film or photograph:</p><ul className="tight">{wishes.map((w) => <li key={w.name}><b>{w.name}:</b> {w.missing.join("; ")}</li>)}</ul></>}</details>}
       <div className="row"><button className="chip" aria-pressed={!fLine} onClick={() => setFLine("")}>All <i>{live.length}</i></button>{LINES.map((l) => <button key={l.id} className="chip" aria-pressed={fLine === l.id} onClick={() => setFLine(l.id)}>{l.name.replace(" charcoal", "").replace("Hardwood: ", "")} <i>{count(l.id)}</i></button>)}<button className="chip" aria-pressed={fLine === "all"} onClick={() => setFLine("all")}>Shared <i>{live.filter((a) => a.line === "all").length}</i></button>
         <select value={fKind} onChange={(e) => setFKind(e.target.value)} aria-label="Kind of file" style={{ marginInlineStart: "auto" }}><option value="">Everything</option><option value="video">Clips</option><option value="image">Photos</option><option value="music">Music</option></select>{(binned.length > 0 || bin) && <button className="chip" aria-pressed={bin} onClick={() => setBin(!bin)}><Icon name="bin" size={16} />Bin <i>{binned.length}</i></button>}</div>
       {undo && <div className="card" role="status" style={{ margin: "12px 0" }}><div className="row" style={{ margin: 0 }}><span><b>{many(undo.ids.length)} deleted.</b> {undo.ids.length === 1 ? "It stays" : "They stay"} in the bin for {BIN_DAYS} days.</span><button className="btn sm alt" disabled={busy} onClick={() => move("restore", undo.ids)}>Put back</button><button className="btn sm alt" onClick={() => setUndo(null)}>OK</button></div>{undo.note && <p className="warn" style={{ margin: "10px 0 0" }}>{undo.note}</p>}</div>}
@@ -85,8 +91,9 @@ export function ContentLibrary({ assets, posts = [{ slot: 1 }] }: { assets: Cont
           <div className="in"><div className="name"><b>#{nums.get(a.id)}</b><span className="mute small" title={a.original}>{a.original}</span><button type="button" className="binit" disabled={busy} onClick={() => move("delete", [a.id])} aria-label={`Delete ${a.original}`} title="Delete"><Icon name="bin" size={17} /></button></div>
             {a.kind === "music" && <label className="small"><input type="checkbox" disabled={!!no} checked={at >= 0} onChange={() => toggle(a.id)} /> Use it today</label>}
             {a.quality.level !== "good" && <p className={`small ${a.quality.level === "bad" ? "bad" : "warn"}`} style={{ margin: "6px 0 0" }}>{a.quality.level === "bad" ? "Not used. " : ""}{a.quality.flags[0]}</p>}
+            {a.kind !== "music" && !no && <p className="small mute" style={{ margin: "6px 0 0" }}>{a.sight ? a.sight.shows : "Not looked at yet"}{a.sight?.open === 0 ? <span className="warn"> Not clear enough to open a post.</span> : null}{stamped(a) && <span className="warn"> {a.vision?.watermark ? "A stamp or watermark" : "Another company's name"} is on it, so the team does not use it. Send the original without it.</span>}</p>}
             <details className="small" style={{ marginTop: 6 }}><summary className="mute">{lineName(a.line).replace(" charcoal", "")}, {usedText(a.used.length)}</summary>
-              {a.kind !== "music" && <div className="tags2"><select aria-label="Product" value={a.line} onChange={(e) => patch(a.id, { line: e.target.value })}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All products</option></select><select aria-label="What it shows" value={a.shot} onChange={(e) => patch(a.id, { shot: e.target.value })}>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>}
+              {a.kind !== "music" && <>{a.sight && <p className="mute" style={{ margin: "6px 0 0" }}>{saysOf(a)}{mislabelled(a) ? <span className="warn"> Your label says something else; the picture counts.</span> : null}</p>}<div className="tags2"><select aria-label="Product" value={a.line} onChange={(e) => patch(a.id, { line: e.target.value })}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="all">All products</option></select><select aria-label="What it shows" value={a.shot} onChange={(e) => patch(a.id, { shot: e.target.value })}>{SHOT_TYPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>{!no && <button type="button" className="btn sm alt" style={{ marginTop: 8 }} disabled={busy} onClick={() => void again([a.id])}>{a.sight ? "Look again" : "Look now"}</button>}</>}
               {a.quality.flags.length > 1 && <ul className="tight">{a.quality.flags.slice(1).map((f, i) => <li key={i}>{f}</li>)}</ul>}
               <div className="row" style={{ marginBottom: 0 }}>{!a.rights && <button className="btn sm" onClick={() => patch(a.id, { rights: true })}>I may use it</button>}</div></details></div>
         </article>); })}</div></>}
