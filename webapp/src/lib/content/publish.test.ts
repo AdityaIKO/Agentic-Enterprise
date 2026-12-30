@@ -8,7 +8,7 @@ import { checkMeta, plain, NEEDED } from "../meta/setup";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { fetchTransport } from "../meta/graph";
-import { linkState, lookFor, publishTo } from "./publish";
+import { isThere, linkState, lookFor, publishTo } from "./publish";
 import { shareUrl, checkShare } from "./share";
 import { dirs, ensureDirs, rel } from "./media";
 
@@ -158,4 +158,13 @@ test("what really goes over the line: the file arrives byte for byte, with its f
   } finally { srv.close(); }
   ensureDirs(); const f = path.join(dirs.renders, "link.jpg"); fs.writeFileSync(f, "x"); const was = process.env.PUBLIC_BASE_URL; process.env.PUBLIC_BASE_URL = "https://ops.example.com"; const say = (status: number, type: string) => linkState(rel(f), (async () => new Response(null, { status, headers: { "content-type": type } })) as never);
   try { assert.match(await say(200, "image/jpeg"), /ops\.example\.com works from this Mac/); assert.match(await say(530, "text/html; charset=UTF-8"), /answered 530 \(text\/html\) instead of the file: the tunnel to this Mac was not connected/); assert.match(await say(403, "text/html"), /Cloudflare stopped the visitor/); assert.match(await linkState(rel(f), (async () => { throw new Error("x"); }) as never), /did not answer/); } finally { if (was === undefined) delete process.env.PUBLIC_BASE_URL; else process.env.PUBLIC_BASE_URL = was; }
+});
+
+test("is it really there? asked per place, a story known by its container and never taken for another one", async () => {
+  const now = new Date().toISOString(), ask = (p: Parameters<typeof isThere>[1], o: { id: string; url?: string }, say: Record<string, unknown>) => { clearMetaCache(); return isThere(cfg, p, o, meta(say).t); }, gone = [400, { error: { message: "Object does not exist", code: 100, error_subcode: 33 } }];
+  assert.equal(await ask("ig-story-video", { id: "S1" }, { "GET IG1/stories": { data: [{ id: "S1" }] } }), "yes"); assert.equal(await ask("ig-story-video", { id: "S1" }, { "GET IG1/stories": { data: [{ id: "S0" }] } }), "no"); assert.equal(await ask("ig-reel", { id: "M" }, { "GET M": { id: "M", permalink: "x" } }), "yes"); assert.equal(await ask("ig-feed", { id: "M" }, { "GET M": gone }), "no"); assert.equal(await ask("ig-feed", { id: "M" }, { "GET M": [400, { error: { message: "limit", code: 4 } }] }), "unknown");
+  assert.equal(await ask("fb-feed", { id: "P" }, { "GET P": { id: "P", is_published: false } }), "no"); for (const [st, r] of [["ready", "yes"], ["processing", "wait"], ["error", "no"]]) assert.equal(await ask("fb-reel", { id: "PO", url: "https://www.facebook.com/reel/77" }, { "GET 77": { status: { video_status: st } } }), r); assert.equal(await ask("fb-story-video", { id: "P" }, { "GET PAGE1/stories": { data: [] } }), "unknown");
+  const look = (p: Parameters<typeof lookFor>[1], o: Partial<Parameters<typeof lookFor>[2]>, say: Record<string, unknown>) => { clearMetaCache(); return lookFor(cfg, p, { caption: "Hi  there", since: Date.now() - 1000, ...o }, meta(say).t); }, other = { data: [{ id: "OTHER", media_type: "VIDEO", timestamp: now, permalink: "o" }] };
+  assert.equal(await look("ig-story-video", { container: "C" }, { "GET IG1/stories": other, "GET C": { status_code: "FINISHED" } }), "not", "another story of the last hour is not this one"); assert.deepEqual(await look("ig-story-video", { container: "C" }, { "GET IG1/stories": other, "GET C": { status_code: "PUBLISHED" } }), { id: "OTHER", url: "o" }); assert.deepEqual(await look("ig-story-video", { container: "C", known: ["OTHER"] }, { "GET IG1/stories": other, "GET C": { status_code: "PUBLISHED" } }), { id: "C" });
+  assert.deepEqual(await look("fb-feed", { container: "feed" }, { "GET PAGE1/feed": { data: [{ id: "F", message: "Hi there", created_time: now, permalink_url: "l" }] } }), { id: "F", url: "l" }); assert.equal(await look("fb-feed", { known: ["F"] }, { "GET PAGE1/feed": { data: [{ id: "F", message: "Hi there", created_time: now }] } }), "not"); assert.equal(await look("fb-reel", { container: "77" }, { "GET 77": { status: { video_status: "upload_complete", publishing_phase: { status: "not_started" } } } }), "not"); assert.equal(await look("fb-story", {}, {}), "unknown");
 });

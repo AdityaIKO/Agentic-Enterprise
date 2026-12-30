@@ -1,5 +1,6 @@
 /** YouTube and LinkedIn through the owner's own small apps, server only. The keys come from npm run youtube:setup and npm run linkedin:setup and stay in
  *  data/social.json on this computer (readable for this user only, never in git, never in a log). Facebook and Instagram are in publish.ts. */
+import { netCode } from "../reach";
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./media";
@@ -21,14 +22,14 @@ export function connections(env: Record<string, string | undefined> = process.en
 export function linkedinDaysLeft(now = Date.now()): number | null { const l = readSocial().linkedin; return !l || l.refreshToken ? null : Math.floor((Date.parse(l.endsAt) - now) / 86400000); }
 
 /** A post that did not go out. retry: nothing can have been published yet, so trying again cannot post it twice. */
-export class PostError extends Error { constructor(message: string, public retry = false, public wait?: number /* minutes before the next try */, public look?: string /* it may be out although an error came back: look for it there first */) { super(message); } }
+export class PostError extends Error { constructor(message: string, public retry = false, public wait?: number /* minutes before the next try */, public look?: string /* it may be out although an error came back: look for it there first */, public offline = false /* the network was not reached at all, nothing went out */) { super(message); } }
 export type Http = (url: string, init: { method: string; headers?: Record<string, string>; body?: string | Uint8Array }) => Promise<{ status: number; headers: { get(n: string): string | null }; text(): Promise<string> }>;
 const net: Http = (url, init) => fetch(url, { ...init, body: init.body as BodyInit | undefined, signal: AbortSignal.timeout(10 * 60000) });
 const parse = (t: string): any => { try { return JSON.parse(t); } catch { return {}; } };
 const said = (j: any, t: string) => String(j?.error?.message ?? j?.error_description ?? j?.message ?? j?.error ?? t ?? "").replace(/\s+/g, " ").slice(0, 200);
 /** One call. before: nothing is published by this call, so a failure may be tried again (unless the service says the request itself is wrong). */
 async function call(http: Http, who: string, url: string, init: Parameters<Http>[1], before: boolean) {
-  let r: Awaited<ReturnType<Http>>; try { r = await http(url, init); } catch (e) { throw new PostError(`${who} could not be reached (${(e as Error).message.slice(0, 80)})`, before); }
+  let r: Awaited<ReturnType<Http>>; try { r = await http(url, init); } catch (e) { throw new PostError(`${who} could not be reached (${netCode(e) ?? (e as Error).message.slice(0, 80)})`, before, before ? 10 : undefined, undefined, before && !!netCode(e)); }
   const t = await r.text().catch(() => ""), j = parse(t); if (r.status >= 400) throw new PostError(`${who}: ${said(j, t) || `HTTP ${r.status}`}`, before && (r.status >= 500 || r.status === 429)); return { r, j };
 }
 const form = (o: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(o).toString() });

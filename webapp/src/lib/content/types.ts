@@ -39,7 +39,7 @@ export interface EditSlot {
   melt?: boolean;                                                                       // video, soft look: footage of another shape than the platform; it covers a part of the frame and melts into the ground
   layout?: "panel" | "paper" | "photo"; kicker?: string; facts?: [string, string][]; cta?: string;   // pictures: which layout, product name, numbers from the spec, reply line
 }
-export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams; look?: "soft" }   // look: without it, the plan was made in the box look
+export interface EditPlan { platform: PlatformId; variant: "A" | "B"; w: number; h: number; kind: "video" | "image"; slots: EditSlot[]; musicId?: string; lang: LangId; seconds: number; params: EditParams; look?: "soft"; repeat?: string /* why it must not go out: its opening picture was on this social media already */ }   // look: without it, the plan was made in the box look
 export interface EditParams {
   look?: "soft" | "box";                // soft (the standard): full pictures, words on a soft shade, pictures melt into each other. box: words on a plain panel beside the picture
   pace: number; brightness: number; textScale: number; music: boolean; maxSlots?: number; hookSkip?: number; avoid?: string[];
@@ -62,7 +62,8 @@ export interface Review { role: Role; variant: "A" | "B"; score: number; pass: b
 export interface Version { id: string; variant: "A" | "B"; round: number; renders: Render[]; reviews: Review[]; score: number; createdAt: string }
 
 /** One upload. sending: on its way now. tries and retry: it failed before anything was published, so KCMAS tries again by itself. */
-export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean; wait?: number; look?: string /* an error came back while publishing: KCMAS looks whether it is there before anything is sent again */; looks?: number }
+export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean; wait?: number; look?: string /* an error came back while publishing: KCMAS looks whether it is there before anything is sent again */; looks?: number;
+  offline?: boolean /* this computer could not reach the network: tried again all day, it does not count as a try */; queued?: boolean /* the owner let it be sent again and it waits for its turn */; seen?: "yes" | "no" /* looked for on the account afterwards */; seenAt?: string; checks?: number }
 export interface ContentDay {
   id: string; date: string; slot?: number;             // slot: 2 for the second post of a day; the first has none
   extra?: boolean;                                     // asked for by the owner on top of the plan
@@ -72,6 +73,7 @@ export interface ContentDay {
   status: DayStatus; createdAt: string; log: { t: string; who: string; text: string }[];
   versions: Version[]; chosen?: string; proposalId?: string; feedback: string[]; params: EditParams;
   packaged: Partial<Record<PlatformId, string>>;      // platform -> time the ready-to-post package went out
+  recuts?: number;                                     // made again because its opening picture was used before
   test?: boolean;                                      // made from test footage, not real assets
   auto?: boolean;                                      // approved by the owner's standing OK (autopilot), not looked at one by one
   held?: Partial<Record<PlatformId, string>>;          // autopilot: not posted there, and why; the owner can still let it go

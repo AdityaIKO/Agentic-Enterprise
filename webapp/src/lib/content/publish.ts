@@ -6,6 +6,7 @@ import fs from "node:fs";
 import { fetchTransport, graph, metaConfig, pageAccess, MetaError, type LocalFile, type MetaConfig, type Transport } from "../meta/graph";
 import { NET, type Connected } from "./channels";
 import { mediaPath } from "./media";
+import { netCode } from "../reach";
 import { shareUrl } from "./share";
 import { postLinkedIn, postYouTube, PostError } from "./social";
 
@@ -61,7 +62,7 @@ export async function publishTo(cfg: MetaConfig, platform: PlatformId, link: str
     return { id: pub.id, url: link.permalink };
   }
   const byLink = (q: Record<string, string | boolean>) => call<{ id: string; post_id?: string }>("POST", `${page}/photos`, { url: url(), ...q }), picture = (q: Record<string, string | boolean>) => first(local ? [() => photo(q), () => byLink(q)] : [() => byLink(q)]);
-  if (platform === "fb-feed") { o.last?.(); const r = await picture({ message: caption }); return { id: r.post_id ?? r.id, url: `https://www.facebook.com/${r.post_id ?? r.id}` }; }
+  if (platform === "fb-feed") { o.last?.(); const r = await picture({ message: caption }).catch((e) => { throw e instanceof MetaError ? e : Object.assign(e as Error, { look: "feed" }); }); return { id: r.post_id ?? r.id, url: `https://www.facebook.com/${r.post_id ?? r.id}` }; }
   if (platform === "fb-story") {
     const ph = await picture({ published: false });
     o.last?.(); const r = await call<{ post_id?: string; success?: boolean }>("POST", `${page}/photo_stories`, { photo_id: ph.id }); return { id: r.post_id ?? ph.id };
@@ -73,22 +74,39 @@ export async function publishTo(cfg: MetaConfig, platform: PlatformId, link: str
   }
   if (platform === "fb-reel") {
     const st = await video("video_reels");
-    o.last?.(); const r = await call<{ post_id?: string; success?: boolean }>("POST", `${page}/video_reels`, { upload_phase: "finish", video_id: st.video_id, video_state: "PUBLISHED", description: caption });
+    o.last?.(); const r = await call<{ post_id?: string; success?: boolean }>("POST", `${page}/video_reels`, { upload_phase: "finish", video_id: st.video_id, video_state: "PUBLISHED", description: caption }).catch((e) => { throw e instanceof MetaError ? e : Object.assign(e as Error, { look: st.video_id }); });
     return { id: r.post_id ?? st.video_id, url: `https://www.facebook.com/reel/${st.video_id}` };
   }
   throw new MetaError(`${platform} cannot be posted automatically`);
 }
 /** Is a post on Instagram after all? "not" only when Instagram was asked and it is not there; "unknown" when it did not answer. */
-export async function lookFor(cfg: MetaConfig, platform: PlatformId, o: { container?: string; caption: string; since: number }, transport?: Transport): Promise<Posted | "not" | "unknown"> {
+export async function lookFor(cfg: MetaConfig, platform: PlatformId, o: { container?: string; caption: string; since: number; known?: string[] /* posts that belong to something else */ }, transport?: Transport): Promise<Posted | "not" | "unknown"> {
   interface Item { id: string; caption?: string; media_type?: string; media_product_type?: string; permalink?: string; timestamp?: string }
   try {
-    const { pageToken, igId } = await pageAccess(cfg, transport), get = <T>(p: string, q: Record<string, string | number>) => graph<T>(cfg, "GET", p, q, { token: pageToken, transport }), story = platform.startsWith("ig-story"), video = platform === "ig-reel" || platform === "ig-story-video";
+    const { pageToken, igId } = await pageAccess(cfg, transport), get = <T>(p: string, q: Record<string, string | number>) => graph<T>(cfg, "GET", p, q, { token: pageToken, transport }), mine = (id: string) => !o.known?.includes(id);
+    if (platform === "fb-feed") { const same = (t?: string) => (t ?? "").replace(/\s+/g, " ").trim().slice(0, 80), it = ((await get<{ data?: { id: string; message?: string; created_time?: string; permalink_url?: string }[] }>(`${cfg.pageId}/feed`, { fields: "id,message,created_time,permalink_url", limit: 15 })).data ?? []).find((m) => mine(m.id) && Date.parse(m.created_time ?? "") >= o.since - 60_000 && same(m.message) === same(o.caption)); return it ? { id: it.id, url: it.permalink_url } : "not"; }
+    if (platform === "fb-reel" && o.container) { const v = await get<{ status?: { video_status?: string; publishing_phase?: { status?: string } } }>(o.container, { fields: "status" }), st = v.status; return st?.publishing_phase?.status === "complete" || st?.video_status === "ready" ? { id: o.container, url: `https://www.facebook.com/reel/${o.container}` } : st ? "not" : "unknown"; }
+    if (!platform.startsWith("ig-")) return "unknown";
+    const story = platform.startsWith("ig-story"), video = platform === "ig-reel" || platform === "ig-story-video";
     const list = (await get<{ data?: Item[] }>(`${igId}/${story ? "stories" : "media"}`, { fields: "id,caption,media_type,media_product_type,permalink,timestamp", limit: 25 })).data ?? [], same = (t?: string) => (t ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-    const it = list.find((m) => Date.parse(m.timestamp ?? "") >= o.since - 60_000 && (m.media_type === "VIDEO") === video && (story || same(m.caption) === same(o.caption))); if (it) return { id: it.id, url: it.permalink };
-    if (!o.container) return "not"; const st = (await get<{ status_code?: string }>(o.container, { fields: "status_code" })).status_code; return st === "PUBLISHED" ? { id: o.container } : st ? "not" : "unknown";
+    const it = list.find((m) => mine(m.id) && Date.parse(m.timestamp ?? "") >= o.since - 60_000 && (m.media_type === "VIDEO") === video && (story || same(m.caption) === same(o.caption)));
+    // a story has no words to know it by: with a container, only Instagram's own answer about that container counts
+    if (it && !(story && o.container)) return { id: it.id, url: it.permalink };
+    if (!o.container) return "not"; const st = (await get<{ status_code?: string }>(o.container, { fields: "status_code" })).status_code; if (st === "PUBLISHED" && it) return { id: it.id, url: it.permalink }; return st === "PUBLISHED" ? { id: o.container } : st ? "not" : "unknown";
   } catch { return "unknown"; }
 }
-export const lookOut = async (p: { platform: PlatformId; container?: string; caption: string; since: number }): Promise<Posted | "not" | "unknown"> => { const cfg = metaConfig(); return cfg ? lookFor(cfg, p.platform, p) : "unknown"; };
+/** Is a post really on the account, some minutes after Meta said yes? "no" only when Meta was asked and it is not there. */
+export async function isThere(cfg: MetaConfig, platform: PlatformId, o: Posted, transport?: Transport): Promise<"yes" | "no" | "wait" | "unknown"> {
+  try {
+    const { pageToken, igId } = await pageAccess(cfg, transport), get = <T>(p: string, q: Record<string, string | number>) => graph<T>(cfg, "GET", p, q, { token: pageToken, transport });
+    if (platform === "ig-story" || platform === "ig-story-video") return ((await get<{ data?: { id: string }[] }>(`${igId}/stories`, { fields: "id", limit: 50 })).data ?? []).some((x) => x.id === o.id) ? "yes" : "no";
+    if (platform === "fb-story" || platform === "fb-story-video") return ((await get<{ data?: { post_id?: string; media_id?: string }[] }>(`${cfg.pageId}/stories`, { fields: "post_id,media_id,status", limit: 50 })).data ?? []).some((x) => x.post_id === o.id || x.media_id === o.id) ? "yes" : "unknown";
+    if (platform === "fb-reel") { const id = o.url?.match(/reel\/(\d+)/)?.[1] ?? o.id, st = (await get<{ status?: { video_status?: string } }>(id, { fields: "status" })).status?.video_status; return st === "ready" ? "yes" : st === "error" || st === "expired" || st === "upload_failed" ? "no" : st ? "wait" : "unknown"; }
+    const x = await get<{ id?: string; is_published?: boolean }>(o.id, { fields: platform === "fb-feed" ? "id,is_published" : "id,permalink" }); return x.is_published === false ? "no" : x.id ? "yes" : "unknown";
+  } catch (e) { const m = e as MetaError; return m instanceof MetaError && m.code === 100 && m.subcode === 33 ? "no" : "unknown"; }      // 100/33: Meta knows no such post
+}
+export const checkOut = async (p: { platform: PlatformId; id: string; url?: string }): Promise<"yes" | "no" | "wait" | "unknown"> => { const cfg = metaConfig(); return cfg && NET[p.platform] === "meta" ? isThere(cfg, p.platform, p) : "unknown"; };
+export const lookOut = async (p: { platform: PlatformId; container?: string; caption: string; since: number; known?: string[] }): Promise<Posted | "not" | "unknown"> => { const cfg = metaConfig(); return cfg ? lookFor(cfg, p.platform, p) : "unknown"; };
 
 /** Sends a whole video to Meta's upload address in one go. */
 async function handOver(t: Transport | undefined, to: string, token: string, data: Buffer, who: string) {
@@ -110,9 +128,13 @@ export async function sendOut(p: { platform: PlatformId; file: string; caption: 
   if (n === "linkedin") return postLinkedIn(mediaPath(p.file), p.caption);
   if (n !== "meta") throw new PostError(`${p.platform} cannot be posted automatically`);
   const cfg = metaConfig(); if (!cfg) throw new PostError("Facebook and Instagram are not connected (npm run meta:setup)"); let last = false;
+  // first a small question: when even that gets no answer, nothing is sent and nothing can be out
+  const away = (e: unknown) => { const code = netCode(e); return code ? new PostError(`This internet connection does not reach Facebook and Instagram now (${code}).`, true, 10, undefined, true) : null; };
+  await graph(cfg, "GET", cfg.pageId ?? "me", { fields: "id" }).catch((e) => { const x = e instanceof MetaError ? null : away(e); if (x) throw x; });
   const abs = mediaPath(p.file), ext = p.file.split(".").pop()!.toLowerCase(), local = { data: fs.readFileSync(abs), name: `krakacoal.${ext}`, type: ext === "mp4" ? "video/mp4" : ext === "png" ? "image/png" : "image/jpeg" };
   try { return await publishTo(cfg, p.platform, () => shareUrl(p.file), p.caption, { local, last: () => { last = true; } }); }
   catch (e) { const m = e as MetaError, passing = !(e instanceof MetaError) || !m.status || m.status >= 500 || m.status === 429 || [1, 2, 4, 17, 32, 341].includes(m.code ?? 0); const look = (e as { look?: string }).look, busy = [4, 17, 32, 613].includes(m.code ?? 0) || m.status === 429 || m.subcode === 2207051;
+    if (!(e instanceof MetaError) && !look && !last) { const x = away(e); if (x) throw x; }
     if (!busy && !look && noFile(m)) throw new PostError(`${p.platform.startsWith("ig-") ? "Instagram" : "Facebook"} did not get the file ("${m.message}"). ${await linkState(p.file)}`, true);
     throw new PostError(busy ? `${p.platform.startsWith("ig-") ? "Instagram" : "Facebook"} stopped it for now: too many posts or requests in a short time ("${m.message}")` : m.message, !!look || (!last && passing), busy ? 30 : undefined, look); }
 }

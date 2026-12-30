@@ -61,6 +61,7 @@ export function assetReview(rs: Render[], variant: "A" | "B", library: ContentAs
   for (const r of rs) {
     const tag = platformById(r.platform).name, used = [...new Set(ids(r))].map((id) => library.find((a) => a.id === id));
     out.push(c(`${r.platform}:exists`, used.every((a) => !!a && !a.archived), "fail", `${tag}: uses an asset that is missing or archived`));
+    out.push(c(`${r.platform}:cover`, !r.plan.repeat, "fail", `${tag}: ${r.plan.repeat}`));
     out.push(c(`${r.platform}:rights`, used.every((a) => !a || a.rights), "fail", `${tag}: uses an asset whose rights are not confirmed`));
     const weak = used.filter((a) => a && a.quality.level === "warn"); out.push(c(`${r.platform}:quality`, !weak.length, "warn", `${tag}: uses ${weak.map((a) => `${a!.original} (${a!.quality.flags.join(", ")})`).join("; ")}`));
     const recent = used.filter((a) => a && a.kind !== "music" && daysSinceUse(a, r.platform, today) < 14); out.push(c(`${r.platform}:fresh`, !recent.length, "warn", `${tag}: ${recent.length} asset(s) already posted on this platform in the last 14 days`));

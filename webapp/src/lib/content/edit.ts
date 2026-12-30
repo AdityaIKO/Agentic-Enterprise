@@ -19,12 +19,12 @@ class Picker {
   private usedAt = new Map<string, number>(); private uses = new Map<string, number>(); private stills = new Set<string>(); private last = "";
   /** owner: the owner's picks in their order. They come before anything else, in that order, whatever the shot type. */
   constructor(private pool: ContentAsset[], private owner: string[] = []) {}
-  take(shots: ShotType[], dur: number, skip = 0): Choice | null {
+  take(shots: ShotType[], dur: number, skip = 0, only?: (a: ContentAsset) => boolean): Choice | null {
     const fits = (a: ContentAsset) => shots.includes(a.shot), n = (a: ContentAsset) => this.uses.get(a.id) ?? 0, mine = (a: ContentAsset) => this.owner.indexOf(a.id);
     // the owner's picks first, in their order, the least used first (so each pick appears before any repeats); then the library:
     // wanted shot types first; among them the least used so far, a moving clip before a photo; never the clip that was just on screen while another one fits
     const rank = (a: ContentAsset) => (mine(a) >= 0 ? n(a) * 100 + mine(a) : 10000 + (fits(a) ? 0 : 100) + n(a) * 10 + (a.kind === "image" ? 5 : 0)) + (a.id === this.last ? 20000 : 0);     // a different clip, even of another shot type, beats a jump cut within the same clip
-    const order = [...this.pool].sort((a, b) => rank(a) - rank(b) || this.pool.indexOf(a) - this.pool.indexOf(b));
+    const order = (only ? this.pool.filter(only) : [...this.pool]).sort((a, b) => rank(a) - rank(b) || this.pool.indexOf(a) - this.pool.indexOf(b));
     let seen = 0;
     for (const a of order) {
       let pick: Choice | null = null;
@@ -52,7 +52,7 @@ const LAYOUTS: Looks = { "ig-feed": ["photo", "panel", "paper"], "fb-feed": ["pa
 const dayNo = (date: string) => Math.round(Date.parse(`${date}T00:00:00Z`) / 86400000) || 0;
 
 /** One edit plan for one platform. Variant B opens on a different shot, cuts a little faster and changes the order of the middle shots. */
-export function planEdit(day: DayFields, product: Product, platform: PlatformId, variant: "A" | "B", library: ContentAsset[], params: EditParams = day.params): EditPlan {
+export function planEdit(day: DayFields, product: Product, platform: PlatformId, variant: "A" | "B", library: ContentAsset[], params: EditParams = day.params, bar: { hard: Set<string>; soft: Set<string> } = { hard: new Set(), soft: new Set() } /* may not, and should not, open this post */): EditPlan {
   const soft = params.look !== "box", as = soft ? { look: "soft" as const } : {}, plat = platformById(platform), angle = angleById(day.angle)!, lang: LangId = day.screenLang, tx = dayTexts(day.angle, product, lang, day.date, params.words ?? 0);
   const avoid = new Set(params.avoid ?? []), all = usable(library, { line: day.line, today: day.date }).filter((a) => a.kind !== "music");
   // footage the owner chose: used as chosen (never swapped for "avoid"), in the owner's order with the opening shot first
@@ -67,8 +67,10 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   if (plat.kind === "image") {
     // a real photo first, of a fitting shot type and a similar shape (less cropping); a frame from a clip only when there is no photo
     const fits = showsFor(tx.hookId), shots = pool.some((a) => fits.includes(a.shot)) ? fits : [...angle.hook, ...angle.body], tall = plat.h > plat.w * 1.5, wide = plat.w > plat.h, ratio = wide ? (plat.w * 0.55) / plat.h : plat.w / (plat.h * (tall ? 0.6 : 0.62));
-    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 12) + (a.line === "all" && !fits.includes(a.shot) ? 6 : 0) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 3 : 2) + (a.quality.level === "warn" ? 1 : 0) + (!owner.length && justUsed(a, day.date) ? 6 : 0) + Math.max(0, shape(a, plat.w, plat.h * 0.6) - 1.2) * 3;
-    const ranked = [...pool].sort((a, b) => cost(a) - cost(b) || pool.indexOf(a) - pool.indexOf(b));
+    const cost = (a: ContentAsset) => (owner.includes(a.id) ? 0 : 100) + (a.kind === "video" ? 20 : 0) + (shots.includes(a.shot) ? 0 : 12) + (a.line === "all" && !fits.includes(a.shot) ? 6 : 0) + (a.w && a.h ? Math.abs(Math.log(a.w / a.h / ratio)) * 3 : 2) + (a.quality.level === "warn" ? 1 : 0) + (bar.soft.has(a.id) ? 9 : 0) + (!owner.length && justUsed(a, day.date) ? 6 : 0) + Math.max(0, shape(a, plat.w, plat.h * 0.6) - 1.2) * 3;
+    // a picture that opened another post on this social media is not taken again, as long as one is left that goes with the words
+    const goes = (a: ContentAsset) => owner.includes(a.id) || fits.includes(a.shot) || angle.hook.includes(a.shot) || a.shot === "product", open = pool.filter((a) => !bar.hard.has(a.id) && goes(a)), from = open.length ? open : pool;
+    const ranked = [...from].sort((a, b) => cost(a) - cost(b) || from.indexOf(a) - from.indexOf(b));
     // the photos good enough to choose from: same kind and shot type as the best one; every platform takes another of them
     // among the owner's picks, too, the photo has to show what the headline talks about, as long as one of the photos does
     const shows = (a: ContentAsset) => a.kind === "image" && owner.includes(a.id) && fits.includes(a.shot), apt = ranked.some(shows), good = ranked.filter((a) => (apt ? shows(a) : cost(a) - cost(ranked[0]) < (owner.length ? 60 : 5))), seat = (IMAGE_SEAT[platform] ?? 0) + (variant === "B" ? 1 : 0) + (params.hookSkip ?? 0) + (owner.length || good.length < 3 ? 0 : dayNo(day.date)), pick = good.length ? good[seat % good.length] : undefined;
@@ -91,7 +93,8 @@ export function planEdit(day: DayFields, product: Product, platform: PlatformId,
   const apart = (id?: string) => { const a = id ? byId.get(id) : undefined; return soft && landscape ? !!a?.w && !!a.h && a.w / a.h < 1.2 : wideIn(id); };      // covers only a part of the frame: too wide for a tall video, or too tall for a wide one
   // the owner's opening shot opens both versions; otherwise version B opens on a different shot
   const hookSkip = fp?.first && owner[0] === fp.first ? 0 : variant === "B" ? 1 : params.hookSkip ?? 0;
-  const open = pool.some((a) => showsFor(tx.hookId).includes(a.shot)) ? showsFor(tx.hookId) : angle.hook, hook = pk.take(open, STYLE.hookSec, hookSkip) ?? pk.take(open, STYLE.hookSec);
+  const open = pool.some((a) => showsFor(tx.hookId).includes(a.shot)) ? showsFor(tx.hookId) : angle.hook, own = !!fp?.first && owner[0] === fp.first, may = (soft: boolean) => (a: ContentAsset) => !bar.hard.has(a.id) && !(soft && bar.soft.has(a.id)) && (owner.includes(a.id) || open.includes(a.shot) || angle.hook.includes(a.shot) || a.shot === "product"),
+    fresh = own || (!bar.hard.size && !bar.soft.size) ? null : pk.take(open, STYLE.hookSec, hookSkip, may(true)) ?? pk.take(open, STYLE.hookSec, 0, may(true)) ?? pk.take(open, STYLE.hookSec, hookSkip, may(false)) ?? pk.take(open, STYLE.hookSec, 0, may(false)), hook = fresh ?? pk.take(open, STYLE.hookSec, hookSkip) ?? pk.take(open, STYLE.hookSec);
   slots.push({ role: "hook", assetId: hook?.asset.id, start: hook?.start ?? 0, dur: hook?.dur ?? STYLE.hookSec, still: hook?.still, text: [tx.hook, tx.kicker], panel: !hook || wideIn(hook.asset.id) || undefined });
   const bodyShots = variant === "B" && !owner.length ? [...angle.body].reverse() : angle.body;
   beats.forEach((bt, i) => {
