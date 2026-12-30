@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import { seedStore } from "./seed";
 import { tierOf } from "./tiers";
 import { auditIntact } from "./store";
+import { agentForActor } from "./office/layout";
 import type { BuyerProfile, Store } from "./types";
 import { ROUTINES, ROUTINE_IDS, dueRoutines, routineConfig, runRoutine, runSafely, localClock, validTime, FOLLOWUP_BATCH } from "./routines";
-import { directivesForEvent } from "./office/sim";
-import { officeView } from "./office/feed";
 
 const at = (iso: string) => Date.parse(iso);
 const quiet = (n: number, today: string): BuyerProfile => { const t = new Date(Date.parse(today) - 20 * 86400000).toISOString(); return { id: `b-${n}`, name: `Sample Buyer ${n}`, channels: ["email"], languages: ["Latin script"], firstSeen: t, lastSeen: t, stage: "engaged",
@@ -81,15 +80,13 @@ test("routines: freight check names lanes without a recent quote; a fresh quote 
   assert.match(runRoutine(s, "freight", { nowMs: now, tzOffsetMin: 0, force: true }).summary, /^Freight quote is out of date for Hamburg 20ft/);
 });
 
-test("routines: a demo run is marked everywhere and does not use up the day's real run; in the Office it is a bubble at the agent's desk", () => {
+test("routines: a demo run is marked everywhere and does not use up the day's real run; it belongs to the agent who ran it", () => {
   const s = seedStore(), now = at(`${s.today}T09:00:00Z`);
   const d = runRoutine(s, "morning", { nowMs: now, tzOffsetMin: 0, demo: true }); assert.ok(d.ran && d.demo); assert.match(d.summary, /^\[Demo run\] Morning briefing ready/);
   assert.equal(s.routineRuns, undefined); assert.match(s.audit[s.audit.length - 1].detail, /^morning \(demo run\): \[Demo run\]/);
   assert.deepEqual(dueRoutines(routineConfig(s), s.routineRuns, now, 0), ["morning"], "the real run still happens");
-  const e = officeView(s).events.at(-1)!; assert.equal(e.data.demo, true); assert.equal(e.data.routine, "morning");
-  const scene = directivesForEvent(e); assert.equal(scene.length, 1); assert.deepEqual({ kind: scene[0].kind, actor: (scene[0] as { actor: string }).actor }, { kind: "say", actor: "orchestrator" });
-  assert.match((scene[0] as { text: string }).text, /^\[Demo run\] Morning briefing ready/);
-  const f = runRoutine(s, "followup", { nowMs: now, tzOffsetMin: 0, demo: true }); assert.equal(directivesForEvent(officeView(s).events.at(-1)!)[0].kind, "say"); assert.ok(f.ran);
+  const e = s.events!.at(-1)!, about = (e.data ?? {}) as Record<string, unknown>; assert.equal(about.demo, true); assert.equal(about.routine, "morning"); assert.equal(agentForActor(e.source)?.id, "orchestrator"); assert.match(e.notices[0], /^\[Demo run\] Morning briefing ready/);
+  const f = runRoutine(s, "followup", { nowMs: now, tzOffsetMin: 0, demo: true }); assert.equal(agentForActor(s.events!.at(-1)!.source)?.id, "followup"); assert.ok(f.ran);
 });
 
 test("routines: one that fails never blocks the others", () => {

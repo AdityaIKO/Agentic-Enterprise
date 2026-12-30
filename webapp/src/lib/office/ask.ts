@@ -12,8 +12,7 @@ import { runFollowUps } from "../agents/followup";
 import { allBuyers, summaryLines } from "../agents/customer";
 import { shipmentRisk } from "../agents/logistics";
 import { estimateFreight } from "../agents/freight";
-import { maskAmounts } from "./timeline";
-import { ASK_ENTRIES, ASK_MAX } from "./layout";
+import { ASK_ENTRIES, ASK_MAX, maskAmounts } from "./layout";
 
 export const FOLLOWUP_ASK_BATCH = 3;
 export interface AskResult { status: "done" | "flagged" | "blocked" | "invalid"; text: string; proposals: string[]; needsApproval: boolean; link?: { href: string; label: string } }

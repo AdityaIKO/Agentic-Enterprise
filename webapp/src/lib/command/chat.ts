@@ -3,7 +3,7 @@
  *  approve, reject, send, pay or change a price, whatever the owner or a text inside the data says.
  *  Money figures never go to the model: it writes a mark such as {{unpaid}}, and the figure is put in here. Without a model, or when the plan's limit is
  *  used up, fixed rules answer. */
-import { AGENTS } from "../office/layout";
+import { AGENTS, maskAmounts } from "../office/layout";
 import type { Store } from "../types";
 import { audit, load, transact, transactAsync, uid } from "../store";
 import { aiJson, arr, obj, oneOf, optStr, str } from "../ai/gateway";
@@ -15,7 +15,6 @@ import { briefing } from "../agents/briefing";
 import { receivables } from "../agents/finance";
 import { intakeMessage } from "../agents/intake";
 import { requestedAction } from "../office/ask";
-import { maskAmounts } from "../office/timeline";
 import { pipeline, moves } from "../sales/money";
 import { MARKETS } from "../sales/markets";
 import { canProspect, prospect, prospectingNow } from "../sales/run";

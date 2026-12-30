@@ -8,7 +8,10 @@ import { useRouter } from "next/navigation";
 import { Icon } from "./Icon";
 import { toast } from "./Shell";
 import type { ChatLine, CommandState, Meter, TeamRow } from "@/lib/command/state";
+import { AGENTS, actionLabel, actionTiers } from "@/lib/office/layout";
 
+/** What an agent does alone and what it asks first, from the rules (tiers.ts). */
+const MAY = Object.fromEntries(AGENTS.map((a) => { const t = actionTiers(a), say = (w: string) => t.filter((x) => x.tier === w).map((x) => actionLabel(x.action).toLowerCase()), ask = say("approval"); return [a.id, ask.length ? [`Asks you first: ${ask.join(", ")}`] : ["Works alone; it commits you to nothing"]]; }));
 const Stage = dynamic(() => import("./Stage"), { ssr: false, loading: () => <div className="stage wait" /> });
 const EVERY = 4000, IDEAS = ["What should I do first?", "What is missing for today's posts?", "Which buyers wait for an answer?", "Look for new buyers"];
 const hm = (t: string) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -39,7 +42,8 @@ export function Command({ start, ask }: { start: CommandState; ask?: string }) {
   const post = async (url: string, body: unknown) => { const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? "That did not work. Try again."); return j; };
   const send = async (t: string) => { const q = t.trim(); if (!q || busy) return; setBusy(q); setText(""); try { take((await post("/api/command/chat", { text: q })).state); } catch (e) { setText(q); toast((e as Error).message, "bad"); } finally { setBusy(null); box.current?.focus(); } };
   const act = async (action: string) => { setFlip(true); try { take(await post("/api/command", { action })); } catch (e) { toast((e as Error).message, "bad"); } finally { setFlip(false); } };
-  const crew = useMemo(() => (busy ? s.agents.map((a) => (a.id === "orchestrator" ? { ...a, mood: "working" as const, note: "Answering you" } : a)) : s.agents), [s.agents, busy]);   // known here before the server says it
+  const crew = useMemo(() => s.agents.map((a) => ({ ...a, more: MAY[a.id], ...(busy && a.id === "orchestrator" ? { mood: "working" as const, note: "Answering you" } : {}) })), [s.agents, busy]);   // known here before the server says it
+  const wall = useMemo(() => { const b = s.board; return [{ n: String(b.decide), label: b.decide === 1 ? "decision for you" : "decisions for you", hot: b.decide > 0 }, { n: `${b.posts[0]}/${b.posts[1]}`, label: "posts today", bar: b.posts[1] ? b.posts[0] / b.posts[1] : 0 }, { n: `${b.quotes[0]}/${b.quotes[1]}`, label: "inquiries answered", bar: b.quotes[1] ? b.quotes[0] / b.quotes[1] : 0 }]; }, [s.board]);
   return (
     <div className="command">
       <header className="cmd-head"><h2>KrakaCoal team</h2><span className={`live${s.paused ? " held" : live ? "" : " gone"}`} role="status"><i aria-hidden />{s.paused ? "Paused" : live ? "Live" : "No connection"}</span>
@@ -54,7 +58,7 @@ export function Command({ start, ask }: { start: CommandState; ask?: string }) {
         </div>
         <form onSubmit={(e) => { e.preventDefault(); void send(text); }}><textarea ref={box} rows={1} maxLength={1500} value={text} placeholder="Tell the orchestrator what to do, or ask what is going on" aria-label="Message to the orchestrator" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} /><button className="btn go" disabled={!!busy || !text.trim()}>Send</button></form>
       </section>
-      <Stage agents={crew} board={s.board} />
+      <div id="office" style={{ scrollMarginTop: 72 }}><Stage agents={crew} board={wall} /></div>
       {s.ticker.length > 0 && <ul className="ticker">{s.ticker.map((x, i) => <li key={i} title={x.text}><b>{x.who}</b> {x.text}</li>)}</ul>}
       <div className="sec"><h3>Today</h3><span className="mute">{s.day}</span></div>
       <div className="day" role="table" aria-label="Today per team">
