@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { load, transact } from "@/lib/store";
-import { ensureBrief, extraPost, runEdit, decideDay, requestChanges, release, remake, brokenOf, markPosted, localDate, dayFor, jobRunning } from "@/lib/content/day";
+import { ensureBrief, extraPost, runEdit, decideDay, requestChanges, release, remake, brokenOf, markPosted, sendAgain, localDate, dayFor, jobRunning } from "@/lib/content/day";
 import { limited, clientKey } from "@/lib/office/limit";
 import { isLine } from "@/lib/content/lines";
 import { angleById, dayId, MAX_POSTS } from "@/lib/content/plan";
@@ -30,6 +30,7 @@ export async function POST(req: Request) {
       case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. It goes out at the posting times." });
       case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Stopped. Nothing more of this post goes out." });
       case "release": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => release(s, id, pl.id)); return NextResponse.json({ ok: true, message: `${pl.name}: it goes out at its time, or in a minute if that has passed.` }); }
+      case "again": { const pl = b.platform ? platformById(String(b.platform) as PlatformId) : undefined; if (b.platform && !pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); const n = transact((s) => sendAgain(s, id, pl?.id)); return NextResponse.json({ ok: true, message: n === 1 ? "KCMAS sends it again within a minute, unless something else just went out there: then 15 minutes later." : `KCMAS sends ${n} posts again. On one account they go out 15 minutes apart.` }); }
       case "posted": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => markPosted(s, id, pl.id, b.on !== false)); return NextResponse.json({ ok: true }); }
       case "changes": {
         const text = (b.text ?? "").trim().slice(0, 500); if (text.length < 3) return NextResponse.json({ error: "Say what should change" }, { status: 400 });

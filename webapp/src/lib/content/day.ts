@@ -268,13 +268,20 @@ export function handZip(s: Store, list: HandPost[]): Buffer {
   for (const x of list) { const d = (s.contentDays ?? []).find((y) => y.id === x.dayId); if (!d || !fs.existsSync(mediaPath(x.file))) continue; const dir = `${x.date} ${x.time.replace(":", ".")} ${x.name.replace(/[^\w ]+/g, "").trim()}`; files.push({ name: `${dir}/KrakaCoal_${x.platform}_${x.date}_${x.slot}.${x.file.split(".").pop()}`, data: fs.readFileSync(mediaPath(x.file)) }); for (const c of caps(s, d, x.platform)) files.push({ name: `${dir}/caption ${c.name.replace(/[^\w ]+/g, "").trim() || c.lang}.txt`, data: Buffer.from(c.text + "\n") }); }
   return zip(files);
 }
+/** Posts of yesterday and today that did not go out and may be sent again: it is certain that they are not there. */
+export const againOf = (d: ContentDay, now = outlet.now()): PlatformId[] => (["approved", "done"].includes(d.status) && d.date >= localDate(new Date(now - 86400000)) ? d.platforms.map((p) => p.platform).filter((p) => { const o = d.published?.[p], r = d.versions.find((v) => v.id === d.chosen)?.renders.find((x) => x.platform === p); return !!o?.error && !o.retry && !o.sending && !o.look && !d.handed?.[p] && !!r?.file && !r.error && !!outlet.connections()[NET[p]!] && !/not known whether|look there/i.test(o.error); }) : []);
+/** The owner lets KCMAS try again what did not go out. Returns how many posts that are. */
+export function sendAgain(s: Store, id: string, only?: PlatformId, actor = "owner"): number {
+  const d = (s.contentDays ?? []).find((x) => x.id === id), list = d ? againOf(d).filter((p) => !only || p === only) : []; if (!d || !list.length) throw new Error("There is nothing here that KCMAS can send again");
+  for (const p of list) { d.published![p] = { t: d.published![p]!.t, error: d.published![p]!.error, tries: 0, retry: true }; log(d, actor === "owner" ? "Owner" : actor, `${platformById(p).name}: try again`); } return list.length;
+}
 /** The owner ticks a post he sent himself, or takes the tick back. */
 export function markPosted(s: Store, id: string, platform: PlatformId, on: boolean, actor = "owner") {
   const d = (s.contentDays ?? []).find((x) => x.id === id); if (!d?.platforms.some((p) => p.platform === platform) || !["approved", "done"].includes(d.status)) throw new Error("This post is not ready yet");
   if (on) (d.handed ??= {})[platform] = new Date(outlet.now()).toISOString(); else if (d.handed) delete d.handed[platform]; log(d, actor === "owner" ? "Owner" : actor, `${platformById(platform).name}: ${on ? "posted by hand" : "not posted yet"}`);
 }
 /** Everything the owner has to post himself, today and what is left from yesterday. */
-export function handList(s: Store, now = new Date()): HandPost[] { const cfg = contentSettings(s), ready = outlet.connections(); return handPosts(s, localDate(now), localHHMM(now), (p, d) => wayOut(p, { autoPost: cfg.autoPost, ready, test: d.test })); }
+export function handList(s: Store, now = new Date()): HandPost[] { const cfg = contentSettings(s), ready = outlet.connections(); return handPosts(s, localDate(now), localHHMM(now), (p, d) => wayOut(p, { autoPost: cfg.autoPost, ready, test: d.test })).map((x) => (x.why && againOf(s.contentDays!.find((d) => d.id === x.dayId)!, now.getTime()).includes(x.platform) ? { ...x, again: true } : x)); }
 
 /** What approving the final edit will do, said plainly in the proposal: which platforms KCMAS posts itself and which come to the owner to post. */
 export function autoText(s: Store, d: ContentDay): string {

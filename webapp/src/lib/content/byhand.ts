@@ -5,7 +5,7 @@ import { platformById, type PlatformId } from "../agents/content";
 import type { ContentDay, Render } from "./types";
 import type { WayOut } from "./publish";
 
-export interface HandPost { dayId: string; date: string; slot: number; title: string; platform: PlatformId; name: string; time: string; due: boolean; file: string; thumb?: string; kind: "video" | "image"; w: number; h: number; done?: string; why?: string }
+export interface HandPost { dayId: string; date: string; slot: number; title: string; platform: PlatformId; name: string; time: string; due: boolean; file: string; thumb?: string; kind: "video" | "image"; w: number; h: number; done?: string; why?: string; again?: boolean /* KCMAS may send it again */ }
 /** KCMAS sends this one itself, or has sent it. A file that was given to the owner before the network was connected stays his. */
 const own = (d: ContentDay, p: PlatformId, way: WayOut) => { const o = d.published?.[p]; return o ? !o.error || !!o.retry : way === "auto" && !d.packaged[p]; };
 /** Is this file for the owner to post (or has he ticked it)? */

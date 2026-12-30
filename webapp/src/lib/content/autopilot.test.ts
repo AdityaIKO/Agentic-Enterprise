@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { seedStore } from "../seed";
 import { load, save, transact, propose } from "../store";
 import { makeBrief, contentSettings, defaultContentSettings } from "./plan";
-import { applyAutopilot, ensureBrief, extraPost, contentTick, dayFor, daysOn, dayNow, decideDay, handList, handZip, localDate, markPosted, outlet, release, seenToday } from "./day";
+import { againOf, sendAgain, applyAutopilot, ensureBrief, extraPost, contentTick, dayFor, daysOn, dayNow, decideDay, handList, handZip, localDate, markPosted, outlet, release, seenToday } from "./day";
 import { forOwner, handDue } from "./byhand";
 import { holds } from "./review";
 import { outcome } from "./learn";
@@ -91,6 +91,19 @@ test("an upload that fails: tried again only while nothing can have been publish
   await w.tick("17:45"); let d = dayFor(load(), D)!; assert.equal(d.published!["ig-reel"]!.retry, true); assert.equal(d.published!["fb-feed"]!.retry, undefined); assert.ok(fs.existsSync(path.join(process.env.MEDIA_DIR!, "packages", D, "fb-feed")), "handed over");
   await w.tick("17:50"); assert.equal(dayFor(load(), D)!.published!["ig-reel"]!.tries, 1, "not at once"); await w.tick("17:56"); assert.equal(w.count("ig-reel"), 0); await w.tick("18:10"); assert.equal(w.count("ig-reel"), 0, "the second wait is longer"); await w.tick("18:20"); assert.equal(w.count("ig-reel"), 1); d = dayFor(load(), D)!; assert.equal(d.published!["ig-reel"]!.error, undefined); assert.equal(d.published!.linkedin!.retry, undefined, "three times, then by hand"); assert.ok(fs.existsSync(path.join(process.env.MEDIA_DIR!, "packages", D, "linkedin")));
   transact((s) => { dayFor(s, D)!.published!["ig-story-video"] = { t: new Date().toISOString(), sending: true }; }); const before = w.sent.length; await w.tick("19:30"); d = dayFor(load(), D)!; assert.match(d.published!["ig-story-video"]!.error!, /Look there whether it arrived/); assert.equal(d.published!["ig-story-video"]!.retry, undefined); assert.equal(w.sent.length, before);
+});
+
+test("the owner lets KCMAS try again: only what is surely not out, at once, 15 minutes apart on one account; a file Meta did not get is tried again by itself", async () => {
+  let ok = false; const no = (p: PlatformId) => (!ok && ["ig-feed", "ig-reel", "fb-feed"].includes(p) ? new PostError("Only photo or video can be accepted as media type.") : null), w = world({ fail: no }), P = () => dayFor(load(), D)!; transact((s) => { const x = made(s, 1); x.platforms = x.platforms.filter((y) => ["ig-reel", "ig-feed", "fb-feed", "yt-short", "tiktok"].includes(y.platform)); applyAutopilot(s, D); });
+  await w.run("16:00", "19:30"); assert.deepEqual(againOf(P()).sort(), ["fb-feed", "ig-feed", "ig-reel"]); assert.deepEqual(handList(load(), at("19:30")).filter((x) => x.again).map((x) => x.platform).sort(), ["fb-feed", "ig-feed", "ig-reel"]); assert.equal(w.count("yt-short"), 1); const n = w.sent.length;
+  transact((s) => { const x = dayFor(s, D)!; x.published!["ig-reel"]!.error = "KCMAS was stopped while sending it. Look there whether it arrived before you post it by hand."; }); assert.deepEqual(againOf(P()).sort(), ["fb-feed", "ig-feed"], "perhaps it is there: never offered"); assert.throws(() => transact((s) => sendAgain(s, P().id, "ig-reel")), /nothing here/); transact((s) => markPosted(s, P().id, "fb-feed", true)); assert.deepEqual(againOf(P()), ["ig-feed"], "posted by hand"); transact((s) => markPosted(s, P().id, "fb-feed", false));
+  ok = true; assert.equal(transact((s) => sendAgain(s, P().id)), 2); assert.equal(againOf(P()).length, 0, "pressed twice changes nothing"); assert.equal(handList(load(), at("19:31")).some((x) => x.platform === "ig-feed"), false, "no longer the owner's"); await w.tick("19:32"); await w.tick("19:33"); assert.equal(w.sent.length, n + 2); assert.equal(P().published!["ig-feed"]!.error, undefined); assert.equal(w.count("ig-feed"), 1); await w.run("19:35", "21:00"); assert.equal(w.sent.length, n + 2, "once");
+  assert.deepEqual(againOf({ ...P(), date: "2027-03-01", published: { "ig-feed": { t: "", error: "x" } } }), [], "old posts stay as they are");
+  // the real sender: Meta gets no file on any way
+  const f0 = globalThis.fetch, env = { ...process.env }; Object.assign(process.env, { META_TOKEN: "T-again", META_PAGE_ID: "PG", PUBLIC_BASE_URL: "https://ops.example.com" });
+  try { globalThis.fetch = (async (u: string) => { const h = new URL(u).host; return h === "ops.example.com" ? new Response("x", { status: 530, headers: { "content-type": "text/html" } }) : /\/PG\?/.test(u) ? Response.json({ access_token: "PT", instagram_business_account: { id: "IG" } }) : Response.json({ error: { message: "Only photo or video can be accepted as media type.", code: 9004 } }, { status: 400 }); }) as never;
+    await assert.rejects(sendOut({ platform: "ig-feed", file: "renders/x/ig-feed.mp4", caption: "x" }), (e: PostError) => e.retry && /^Instagram did not get the file/.test(e.message) && /ops\.example\.com answered 530 .*the tunnel to this Mac was not connected/.test(e.message));
+  } finally { globalThis.fetch = f0; for (const k of ["META_TOKEN", "META_PAGE_ID", "PUBLIC_BASE_URL"]) if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
 });
 
 test("Instagram answers with an error: KCMAS looks whether the post is there before it sends anything again", async () => {

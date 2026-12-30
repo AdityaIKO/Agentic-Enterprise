@@ -2,7 +2,8 @@
  *  on the Schedule tab, only for an edit the owner approved (one by one, or with the standing OK of the autopilot), and only at the posting time.
  *  Otherwise the ready-to-post package goes to the owner. */
 import type { PlatformId } from "../agents/content";
-import { graph, metaConfig, pageAccess, MetaError, type MetaConfig, type Transport } from "../meta/graph";
+import fs from "node:fs";
+import { fetchTransport, graph, metaConfig, pageAccess, MetaError, type LocalFile, type MetaConfig, type Transport } from "../meta/graph";
 import { NET, type Connected } from "./channels";
 import { mediaPath } from "./media";
 import { shareUrl } from "./share";
@@ -25,40 +26,53 @@ export function whyFailed(log: { text: string }[]): string {
 export interface Posted { id: string; url?: string }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Posts one file (reachable at fileUrl) with its caption. Throws MetaError with Meta's own message when Meta refuses. */
-export async function publishTo(cfg: MetaConfig, platform: PlatformId, fileUrl: string, caption: string, o: { transport?: Transport; wait?: (ms: number) => Promise<unknown>; pollMs?: number; maxPolls?: number; last?: () => void } = {}): Promise<Posted> {      // last: called right before the call that publishes
+/** Too many posts or requests, or a key that no longer works: another way for the file does not help. */
+const stop = (e: unknown) => !(e instanceof MetaError) || !e.status && !e.code && !/could not process the file/.test(e.message) || (e.status ?? 0) >= 500 || e.status === 429 || [1, 2, 4, 17, 32, 102, 190, 341, 613].includes(e.code ?? 0) || e.subcode === 2207051;
+/** Meta got no usable file. Nothing is published then, so it may be tried again. */
+const noFile = (e: unknown) => { const x = e as MetaError; return [324, 9004].includes(x?.code ?? 0) || [2069019, 2207001, 2207003, 2207032, 2207052, 2207053, 2207077].includes(x?.subcode ?? 0) || /\b2207(?:001|003|032|052|053|077)\b|could not fetch|did not take the file/i.test(x?.message ?? ""); };
+
+/** Posts one file with its caption. The file goes to Meta straight from this computer (local); when Meta refuses that, Meta fetches it from our own signed link
+ *  (link). Instagram takes pictures only from a link: ours, or, when it cannot open ours, one of the Page's own unpublished copy. Throws MetaError with Meta's own
+ *  message when Meta refuses. */
+export async function publishTo(cfg: MetaConfig, platform: PlatformId, link: string | (() => string), caption: string, o: { local?: LocalFile; transport?: Transport; wait?: (ms: number) => Promise<unknown>; pollMs?: number; maxPolls?: number; last?: () => void } = {}): Promise<Posted> {      // last: called right before the call that publishes
   const { pageToken, igId } = await pageAccess(cfg, o.transport), call = <T>(m: "GET" | "POST", p: string, q: Record<string, string | number | boolean | undefined> = {}) => graph<T>(cfg, m, p, q, { token: pageToken, transport: o.transport });
-  const wait = o.wait ?? sleep, page = cfg.pageId!;
+  const wait = o.wait ?? sleep, page = cfg.pageId!, url = () => (typeof link === "function" ? link() : link), local = o.local, photo = (q: Record<string, string | boolean>) => graph<{ id: string; post_id?: string }>(cfg, "POST", `${page}/photos`, q, { token: pageToken, transport: o.transport, file: local });
+  /** The first way that works. A refusal moves on to the next way, anything else ends it. */
+  const first = async <T>(ways: (() => Promise<T>)[]): Promise<T> => { const no: unknown[] = []; for (const w of ways) { try { return await w(); } catch (e) { if (stop(e)) throw e; no.push(e); } } throw no.find(noFile) ?? no[0]; };
   if (platform.startsWith("ig-")) {
     if (!igId) throw new MetaError("No Instagram business account is linked to the Page. Link it in Meta Business Suite, Settings, Linked accounts.");
     const video = platform === "ig-reel" || platform === "ig-story-video", story = platform === "ig-story" || platform === "ig-story-video";
-    const c = await call<{ id: string }>("POST", `${igId}/media`, { [video ? "video_url" : "image_url"]: fileUrl, media_type: story ? "STORIES" : video ? "REELS" : undefined, caption: story ? undefined : caption, share_to_feed: platform === "ig-reel" ? true : undefined });
-    // Instagram fetches and processes the file first; videos take a while
-    for (let i = 0; i < (o.maxPolls ?? 20); i++) {
+    const about = { media_type: story ? "STORIES" : video ? "REELS" : undefined, caption: story ? undefined : caption, share_to_feed: platform === "ig-reel" ? true : undefined }, from = (at: string) => call<{ id: string }>("POST", `${igId}/media`, { [video ? "video_url" : "image_url"]: at, ...about });
+    // Instagram takes the file in and processes it first; videos take a while
+    const ready = async (c: { id: string }) => { for (let i = 0; i < (o.maxPolls ?? 20); i++) {
       const st = await call<{ status_code?: string; status?: string }>("GET", c.id, { fields: "status_code,status" });
       if (st.status_code === "FINISHED") break;
       if (st.status_code === "ERROR" || st.status_code === "EXPIRED") throw new MetaError(`Instagram could not process the file: ${st.status ?? st.status_code}`);
       if (i === (o.maxPolls ?? 20) - 1) throw new MetaError("Instagram is still processing the file after 8 minutes; nothing was posted. Try again later.");
       await wait(o.pollMs ?? Math.min(30_000, 5000 * (i + 1)));                                        // every question counts against the app's limit at Meta
-    }
+    } return c; };
+    const sent = async () => { const c = await call<{ id: string; uri?: string }>("POST", `${igId}/media`, { upload_type: "resumable", ...about }); await handOver(o.transport, c.uri ?? `https://rupload.facebook.com/ig-api-upload/${cfg.version}/${c.id}`, pageToken, local!.data, "Instagram"); return ready(c); };
+    const viaPage = async () => { const ph = await photo({ published: false }), at = (await call<{ images?: { source: string; width?: number }[] }>("GET", ph.id, { fields: "images" })).images?.sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]?.source; try { if (!at) throw new MetaError("Facebook gave no link to the picture: could not fetch", 9004, 400); return await ready(await from(at)); } finally { await call("POST", ph.id, { method: "delete" }).catch(() => undefined); } };      // only the copy made a moment ago is removed again
+    const c = await first(!local ? [async () => ready(await from(url()))] : video ? [sent, async () => ready(await from(url()))] : [async () => ready(await from(url())), viaPage]);
     o.last?.(); const began = Date.now(); let pub: { id: string };
     try { pub = await call<{ id: string }>("POST", `${igId}/media_publish`, { creation_id: c.id }); }
     catch (e) { await wait(5000); const seen = await lookFor(cfg, platform, { container: c.id, caption, since: began }, o.transport); if (typeof seen === "object") return seen; throw Object.assign(e as Error, { look: c.id }); }   // Instagram can publish and still answer with an error
     const link = await call<{ permalink?: string }>("GET", pub.id, { fields: "permalink" }).catch(() => ({ permalink: undefined }));
     return { id: pub.id, url: link.permalink };
   }
-  if (platform === "fb-feed") { o.last?.(); const r = await call<{ id: string; post_id?: string }>("POST", `${page}/photos`, { url: fileUrl, message: caption }); return { id: r.post_id ?? r.id, url: `https://www.facebook.com/${r.post_id ?? r.id}` }; }
+  const byLink = (q: Record<string, string | boolean>) => call<{ id: string; post_id?: string }>("POST", `${page}/photos`, { url: url(), ...q }), picture = (q: Record<string, string | boolean>) => first(local ? [() => photo(q), () => byLink(q)] : [() => byLink(q)]);
+  if (platform === "fb-feed") { o.last?.(); const r = await picture({ message: caption }); return { id: r.post_id ?? r.id, url: `https://www.facebook.com/${r.post_id ?? r.id}` }; }
   if (platform === "fb-story") {
-    const ph = await call<{ id: string }>("POST", `${page}/photos`, { url: fileUrl, published: false });
+    const ph = await picture({ published: false });
     o.last?.(); const r = await call<{ post_id?: string; success?: boolean }>("POST", `${page}/photo_stories`, { photo_id: ph.id }); return { id: r.post_id ?? ph.id };
   }
+  const video = (kind: "video_stories" | "video_reels") => { const begin = () => call<{ video_id: string; upload_url: string }>("POST", `${page}/${kind}`, { upload_phase: "start" }); return first([...(local ? [async () => { const st = await begin(); await handOver(o.transport, st.upload_url, pageToken, local.data, "Facebook"); return st; }] : []), async () => { const st = await begin(); await hosted(o.transport, st.upload_url, pageToken, url()); return st; }]); };
   if (platform === "fb-story-video") {
-    const st = await call<{ video_id: string; upload_url: string }>("POST", `${page}/video_stories`, { upload_phase: "start" });
-    await hosted(o.transport, st.upload_url, pageToken, fileUrl);
+    const st = await video("video_stories");
     o.last?.(); const r = await call<{ post_id?: string; success?: boolean }>("POST", `${page}/video_stories`, { upload_phase: "finish", video_id: st.video_id }); return { id: r.post_id ?? st.video_id };
   }
   if (platform === "fb-reel") {
-    const st = await call<{ video_id: string; upload_url: string }>("POST", `${page}/video_reels`, { upload_phase: "start" }); await hosted(o.transport, st.upload_url, pageToken, fileUrl);
+    const st = await video("video_reels");
     o.last?.(); const r = await call<{ post_id?: string; success?: boolean }>("POST", `${page}/video_reels`, { upload_phase: "finish", video_id: st.video_id, video_state: "PUBLISHED", description: caption });
     return { id: r.post_id ?? st.video_id, url: `https://www.facebook.com/reel/${st.video_id}` };
   }
@@ -76,9 +90,16 @@ export async function lookFor(cfg: MetaConfig, platform: PlatformId, o: { contai
 }
 export const lookOut = async (p: { platform: PlatformId; container?: string; caption: string; since: number }): Promise<Posted | "not" | "unknown"> => { const cfg = metaConfig(); return cfg ? lookFor(cfg, p.platform, p) : "unknown"; };
 
+/** Sends a whole video to Meta's upload address in one go. */
+async function handOver(t: Transport | undefined, to: string, token: string, data: Buffer, who: string) {
+  if (!/^https:\/\/rupload\.facebook\.com\//.test(to)) throw new MetaError(`${who} did not take the file (unknown upload address)`, undefined, 400);
+  const no = (why: string) => new MetaError(`${who} did not take the file (${why.slice(0, 160)})`, undefined, 400);          // nothing is published yet: the next way may be tried
+  const r = await (t ?? fetchTransport)(to, { method: "POST", headers: { Authorization: `OAuth ${token}`, offset: "0", file_size: String(data.length), "content-type": "application/octet-stream" }, body: new Uint8Array(data), timeoutMs: 10 * 60_000 }).catch((e) => { throw no(`the upload broke off: ${(e as Error).message}`); }), j = (r.json ?? {}) as { success?: boolean; error?: { message?: string }; debug_info?: { message?: string } };
+  if (r.status >= 400 || j.success === false || j.error || j.debug_info?.message) throw no(j.error?.message ?? j.debug_info?.message ?? `HTTP ${r.status}`);
+}
 /** Facebook fetches a video from a link of ours. */
 async function hosted(t: Transport | undefined, to: string, token: string, fileUrl: string) {
-  const send: Transport = t ?? (async (url, init) => { const r = await fetch(url, init); return { status: r.status, json: await r.json().catch(() => null) }; }), r = await send(to, { method: "POST", headers: { Authorization: `OAuth ${token}`, file_url: fileUrl } });
+  const r = await (t ?? fetchTransport)(to, { method: "POST", headers: { Authorization: `OAuth ${token}`, file_url: fileUrl } });
   if (r.status >= 400) throw new MetaError(`Facebook could not fetch the video (HTTP ${r.status})`, undefined, r.status);
 }
 
@@ -89,9 +110,19 @@ export async function sendOut(p: { platform: PlatformId; file: string; caption: 
   if (n === "linkedin") return postLinkedIn(mediaPath(p.file), p.caption);
   if (n !== "meta") throw new PostError(`${p.platform} cannot be posted automatically`);
   const cfg = metaConfig(); if (!cfg) throw new PostError("Facebook and Instagram are not connected (npm run meta:setup)"); let last = false;
-  try { return await publishTo(cfg, p.platform, shareUrl(p.file), p.caption, { last: () => { last = true; } }); }
+  const abs = mediaPath(p.file), ext = p.file.split(".").pop()!.toLowerCase(), local = { data: fs.readFileSync(abs), name: `krakacoal.${ext}`, type: ext === "mp4" ? "video/mp4" : ext === "png" ? "image/png" : "image/jpeg" };
+  try { return await publishTo(cfg, p.platform, () => shareUrl(p.file), p.caption, { local, last: () => { last = true; } }); }
   catch (e) { const m = e as MetaError, passing = !(e instanceof MetaError) || !m.status || m.status >= 500 || m.status === 429 || [1, 2, 4, 17, 32, 341].includes(m.code ?? 0); const look = (e as { look?: string }).look, busy = [4, 17, 32, 613].includes(m.code ?? 0) || m.status === 429 || m.subcode === 2207051;
+    if (!busy && !look && noFile(m)) throw new PostError(`${p.platform.startsWith("ig-") ? "Instagram" : "Facebook"} did not get the file ("${m.message}"). ${await linkState(p.file)}`, true);
     throw new PostError(busy ? `${p.platform.startsWith("ig-") ? "Instagram" : "Facebook"} stopped it for now: too many posts or requests in a short time ("${m.message}")` : m.message, !!look || (!last && passing), busy ? 30 : undefined, look); }
+}
+
+/** What the outside world gets from our link to this file, in one sentence: the answer shows whether the tunnel, Cloudflare or Meta is the problem. */
+export async function linkState(file: string, get: typeof fetch = fetch): Promise<string> {
+  let u: string; try { u = shareUrl(file, 300); } catch { return "There is no web address for the files (PUBLIC_BASE_URL)."; } const host = new URL(u).host;
+  try { const r = await get(u, { redirect: "manual", headers: { "user-agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)" }, signal: AbortSignal.timeout(15_000) }), type = r.headers.get("content-type") ?? "nothing"; void r.body?.cancel().catch(() => undefined);
+    return r.status === 200 && /^(image|video)\//.test(type) ? `The link on ${host} works from this Mac.` : `${host} answered ${r.status} (${type.split(";")[0]}) instead of the file${r.status >= 520 || r.status === 502 ? ": the tunnel to this Mac was not connected" : r.status === 403 || r.status === 503 ? ": Cloudflare stopped the visitor" : ""}.`; }
+  catch { return `${host} did not answer from this Mac.`; }
 }
 
 /** Reach and interactions of one Instagram post or reel, with the Page token. Needs the instagram_manage_insights permission on the token;

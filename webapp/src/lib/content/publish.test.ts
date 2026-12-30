@@ -5,7 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { graph, proof, metaConfig, clearMetaCache, MetaError, type Transport } from "../meta/graph";
 import { checkMeta, plain, NEEDED } from "../meta/setup";
-import { lookFor, publishTo } from "./publish";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { fetchTransport } from "../meta/graph";
+import { linkState, lookFor, publishTo } from "./publish";
 import { shareUrl, checkShare } from "./share";
 import { dirs, ensureDirs, rel } from "./media";
 
@@ -14,7 +17,7 @@ const cfg = { token: "TOKEN", secret: "SECRET", pageId: "PAGE1", version: "v25.0
 function fake(answers: Record<string, unknown | ((q: URLSearchParams) => unknown)>) {
   const calls: { method: string; path: string; q: URLSearchParams; headers?: Record<string, string> }[] = [];
   const t: Transport = async (url, init) => {
-    const u = new URL(url), q = init.method === "GET" ? u.searchParams : new URLSearchParams(init.body ?? "");
+    const u = new URL(url), q = init.method === "GET" ? u.searchParams : new URLSearchParams(init.body instanceof FormData ? [...init.body].filter((x): x is [string, string] => typeof x[1] === "string") : typeof init.body === "string" ? init.body : "");
     const p = u.pathname.replace(/^\/v25\.0\//, ""), key = `${init.method} ${p}`; calls.push({ method: init.method, path: p, q, headers: init.headers });
     const a = answers[key] ?? answers[`${init.method} *${p.slice(p.lastIndexOf("/"))}`];
     if (a === undefined) return { status: 400, json: { error: { message: `unexpected ${key}`, code: 100 } } };
@@ -113,4 +116,46 @@ test("where a post goes: by itself only when connected and switched on, by hand 
   assert.deepEqual([wayOut("ig-reel", on), wayOut("ig-reel", { ...on, ready: { ...on.ready, meta: false } }), wayOut("ig-reel", { ...on, test: true }), wayOut("fb-feed", on)], ["auto", "could", "could", "could"]);
   for (const p of ["tiktok", "wa-status", "x-post"] as const) assert.equal(wayOut(p, on), "hand", p); assert.equal(wayOut("yt-short", on), "could", "switched on, not connected"); assert.equal(wayOut("linkedin", on), "could", "connected, not switched on");
   const f = (t: string) => whyFailed([{ text: "Editing started" }, { text: `Failed: ${t}` }]); assert.match(f("ffmpeg failed: [in#0 @ 0x1f] Error opening input: No such file or directory"), /could not open one of its files/); assert.match(f("spawn /x/ffmpeg ENOENT"), /did not start/); assert.match(f("ENOSPC: no space left on device"), /disk/); assert.doesNotMatch(f("ffmpeg failed: [abc @ 0x1] strange thing"), /0x1/); assert.match(whyFailed([]), /did not write down/);
+});
+
+const LOCAL = { data: Buffer.from("the file itself"), name: "krakacoal.mp4", type: "video/mp4" }, ACCESS = { "GET PAGE1": { access_token: "PT", instagram_business_account: { id: "IG1" } } }, never = () => { throw new Error("the link is not needed"); };
+/** A pretend Meta that also takes files. say: answer per "METHOD path"; a [status, json] answers with an error. */
+function meta(say: Record<string, unknown | ((x: { q: URLSearchParams; file?: string; headers?: Record<string, string> }) => unknown)>) {
+  const log: string[] = [], t: Transport = async (url, init) => {
+    const u = new URL(url), f = init.body instanceof FormData ? init.body : undefined, src = f?.get("source"), file = src instanceof Blob ? await src.text() : init.body instanceof Uint8Array ? Buffer.from(init.body).toString() : undefined, q = f ? new URLSearchParams([...f].filter((x): x is [string, string] => typeof x[1] === "string")) : init.method === "GET" ? u.searchParams : new URLSearchParams(typeof init.body === "string" ? init.body : "");
+    const key = `${init.method} ${u.host.startsWith("rupload") ? "UP" : u.pathname.replace("/v25.0/", "")}${q.get("method") === "delete" ? " delete" : ""}`; log.push(`${key}${file ? " +file" : ""}`); let a = ({ ...ACCESS, ...say } as Record<string, unknown>)[key]; if (typeof a === "function") a = (a as (x: object) => unknown)({ q, file, headers: init.headers });
+    if (a === undefined) return { status: 400, json: { error: { message: `unexpected ${key}`, code: 100 } } }; return Array.isArray(a) ? { status: a[0] as number, json: a[1] } : { status: 200, json: a };
+  }; return { t, log };
+}
+const go = (m: ReturnType<typeof meta>, p: Parameters<typeof publishTo>[1], link: Parameters<typeof publishTo>[2], more = {}) => { clearMetaCache(); return publishTo(cfg, p, link, "Hello", { local: LOCAL, transport: m.t, wait: async () => undefined, ...more }); };
+const NOFILE = [400, { error: { message: "Only photo or video can be accepted as media type.", code: 9004, error_subcode: 2207052 } }];
+
+test("videos go to Instagram and Facebook straight from this computer; our web address is only the second way", async () => {
+  const up = (x: { file?: string; headers?: Record<string, string> }) => { assert.equal(x.file, "the file itself"); assert.equal(x.headers!.offset, "0"); assert.equal(x.headers!.file_size, "15"); assert.equal(x.headers!.Authorization, "OAuth PT"); return { success: true }; };
+  const ig = { "POST IG1/media": (x: { q: URLSearchParams }) => { if (x.q.get("video_url")) return { id: "C2" }; assert.equal(x.q.get("upload_type"), "resumable"); assert.equal(x.q.get("media_type"), "REELS"); assert.equal(x.q.get("caption"), "Hello"); return { id: "C1", uri: "https://rupload.facebook.com/ig-api-upload/v25.0/C1" }; }, "POST UP": up, "GET C1": { status_code: "FINISHED" }, "GET C2": { status_code: "FINISHED" }, "POST IG1/media_publish": (x: { q: URLSearchParams }) => ({ id: `M-${x.q.get("creation_id")}` }), "GET M-C1": { permalink: "https://i/1" }, "GET M-C2": {} };
+  let m = meta(ig); assert.deepEqual(await go(m, "ig-reel", never), { id: "M-C1", url: "https://i/1" }); assert.equal(m.log.filter((x) => x.includes("+file")).length, 1);
+  for (const no of [{ "POST UP": [400, { debug_info: { message: "ProcessingFailedError" } }] }, { "GET C1": { status_code: "ERROR", status: "Error: Media upload has failed with error code 2207077" } }, { "POST UP": () => { throw new TypeError("fetch failed"); } }]) { m = meta({ ...ig, ...no }); assert.equal((await go(m, "ig-reel", "https://ops/x.mp4")).id, "M-C2", "the link is tried when the direct way is refused"); }
+  m = meta({ ...ig, "GET C1": { status_code: "ERROR", status: "error code 2207077" }, "GET C2": { status_code: "ERROR", status: "error code 2207077" } }); await assert.rejects(go(m, "ig-reel", "https://ops/x.mp4"), /2207077/); assert.ok(!m.log.includes("POST IG1/media_publish"));
+  m = meta({ ...ig, "POST IG1/media": [400, { error: { message: "Application request limit reached", code: 4 } }] }); await assert.rejects(go(m, "ig-reel", never), /limit reached/); assert.equal(m.log.filter((x) => x === "POST IG1/media").length, 1, "no second way when Meta says stop");
+  const fb = { "POST PAGE1/video_reels": (x: { q: URLSearchParams }) => (x.q.get("upload_phase") === "start" ? { video_id: "V1", upload_url: "https://rupload.facebook.com/video-upload/v25.0/V1" } : { success: true, post_id: "P1" }), "POST UP": up };
+  assert.equal((await go(meta(fb), "fb-reel", never)).id, "P1"); m = meta({ ...fb, "POST UP": (x: { file?: string; headers?: Record<string, string> }) => (x.file ? [500, {}] : (assert.equal(x.headers!.file_url, "https://ops/x.mp4"), { success: true })) }); assert.equal((await go(m, "fb-reel", "https://ops/x.mp4")).id, "P1"); assert.equal(m.log.filter((x) => x.startsWith("POST UP")).length, 2);
+});
+
+test("pictures: Facebook takes the file itself; Instagram takes our link, and when it cannot open it, the Page's own unpublished copy, which is removed again", async () => {
+  let m = meta({ "POST PAGE1/photos": (x: { q: URLSearchParams; file?: string }) => { assert.equal(x.file, "the file itself"); assert.equal(x.q.get("message"), "Hello"); return { id: "1", post_id: "PAGE1_1" }; } }); assert.equal((await go(m, "fb-feed", never)).id, "PAGE1_1");
+  m = meta({ "POST PAGE1/photos": (x: { q: URLSearchParams; file?: string }) => (x.file ? [400, { error: { message: "Missing or invalid image file", code: 324 } }] : { id: "2", post_id: x.q.get("url") }) }); assert.equal((await go(m, "fb-feed", "https://ops/x.jpg")).id, "https://ops/x.jpg");
+  m = meta({ "POST PAGE1/photos": () => { throw new TypeError("connection broke"); } }); await assert.rejects(go(m, "fb-feed", "https://ops/x.jpg"), /connection broke/); assert.equal(m.log.filter((x) => x.startsWith("POST PAGE1/photos")).length, 1, "it may be there already: never sent twice");
+  const ig = { "POST IG1/media": (x: { q: URLSearchParams }) => (x.q.get("image_url") === "https://ops/x.jpg" ? NOFILE : { id: `C-${x.q.get("image_url")!.split("/").pop()}` }), "GET C-big": { status_code: "FINISHED" }, "POST IG1/media_publish": { id: "M1" }, "GET M1": {}, "POST PAGE1/photos": (x: { q: URLSearchParams; file?: string }) => (assert.equal(x.q.get("published"), "false"), assert.ok(x.file), { id: "PH" }), "GET PH": { images: [{ source: "https://fb/small", width: 320 }, { source: "https://fb/big", width: 1080 }] }, "POST PH delete": { success: true } };
+  m = meta(ig); assert.equal((await go(m, "ig-feed", "https://ops/x.jpg")).id, "M1"); assert.ok(m.log.indexOf("POST PH delete") > m.log.indexOf("GET C-big") && m.log.indexOf("POST PH delete") < m.log.indexOf("POST IG1/media_publish"));
+  m = meta({ ...ig, "POST IG1/media": NOFILE }); await assert.rejects(go(m, "ig-feed", "https://ops/x.jpg"), (e: MetaError) => e.code === 9004); assert.ok(m.log.includes("POST PH delete"), "the copy goes also then"); m = meta({ ...ig, "POST IG1/media": { id: "C-big" } }); await go(m, "ig-feed", "https://ops/x.jpg"); assert.ok(!m.log.some((x) => x.includes("photos")), "no copy when our link works");
+});
+
+test("what really goes over the line: the file arrives byte for byte, with its fields; and what our own link answers is said in plain words", async () => {
+  const got: { type: string; body: Buffer }[] = [], srv = http.createServer((q, s) => { const c: Buffer[] = []; q.on("data", (d) => c.push(d)); q.on("end", () => { got.push({ type: q.headers["content-type"] ?? "", body: Buffer.concat(c) }); s.setHeader("content-type", "application/json"); s.end("{\"id\":\"1\"}"); }); }); await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok)); const at = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/`, data = Buffer.from(Array.from({ length: 70000 }, (_, i) => i % 256));
+  try {
+    await fetchTransport(at, { method: "POST", body: new Uint8Array(data), headers: { "content-type": "application/octet-stream" } }); assert.ok(got[0].body.equals(data));
+    await graph(cfg, "POST", "PAGE1/photos", { message: "Größe, عربي" }, { transport: (_u, i) => fetchTransport(at, i), file: { data, name: "k.jpg", type: "image/jpeg" } }); assert.match(got[1].type, /^multipart\/form-data; boundary=/); assert.ok(got[1].body.includes(data)); const head = got[1].body.toString("utf8"); for (const x of ['name="source"; filename="k.jpg"', "Content-Type: image/jpeg", "Größe, عربي", 'name="appsecret_proof"']) assert.ok(head.includes(x), x);
+  } finally { srv.close(); }
+  ensureDirs(); const f = path.join(dirs.renders, "link.jpg"); fs.writeFileSync(f, "x"); const was = process.env.PUBLIC_BASE_URL; process.env.PUBLIC_BASE_URL = "https://ops.example.com"; const say = (status: number, type: string) => linkState(rel(f), (async () => new Response(null, { status, headers: { "content-type": type } })) as never);
+  try { assert.match(await say(200, "image/jpeg"), /ops\.example\.com works from this Mac/); assert.match(await say(530, "text/html; charset=UTF-8"), /answered 530 \(text\/html\) instead of the file: the tunnel to this Mac was not connected/); assert.match(await say(403, "text/html"), /Cloudflare stopped the visitor/); assert.match(await linkState(rel(f), (async () => { throw new Error("x"); }) as never), /did not answer/); } finally { if (was === undefined) delete process.env.PUBLIC_BASE_URL; else process.env.PUBLIC_BASE_URL = was; }
 });
