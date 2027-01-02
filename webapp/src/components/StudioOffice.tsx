@@ -4,10 +4,21 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import type { StudioState } from "@/lib/content/studio";
+import type { ChatLine } from "@/lib/command/state";
+import Link from "next/link";
 
 const Stage = dynamic(() => import("./Stage"), { ssr: false, loading: () => <div className="stage studio wait" /> });
 const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
+/** The same conversation as on the first page: what is said here is answered by the Orchestrator and passed to the team. */
+function Tell() {
+  const [text, setText] = useState(""), [busy, setBusy] = useState(""), [a, setA] = useState<{ q: string; m?: ChatLine; bad?: string } | null>(null), r = useRouter();
+  const go = async () => { const q = text.trim(); if (!q || busy) return; setBusy(q); setText(""); setA(null); try { const x = await fetch("/api/command/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: q }) }), j = await x.json().catch(() => ({})); setA(x.ok ? { q, m: j.answer } : { q, bad: j.error ?? "That did not work. Try again." }); if (!x.ok) setText(q); r.refresh(); } catch { setA({ q, bad: "No connection to KCMAS. Try again." }); setText(q); } finally { setBusy(""); } };
+  return <div className="desk-talk" style={{ margin: "12px 0 0" }}>
+    {(busy || a) && <div className="log" role="log"><div className="say owner"><p>{busy || a!.q}</p></div>{busy ? <div className="say team thinking" aria-label="Thinking"><i /><i /><i /></div> : a!.bad ? <div className="say team"><p className="bad">{a!.bad}</p></div> : <div className="say team"><p>{a!.m!.text}</p>{a!.m!.did?.map((d) => <p key={d} className={`did${/^Not /.test(d) ? " no" : ""}`}>{d}</p>)}{!!a!.m!.links?.length && <div className="chips">{a!.m!.links.map((l) => <Link key={l.href} className="chip" href={l.href}>{l.label}</Link>)}</div>}</div>}</div>}
+    <form onSubmit={(e) => { e.preventDefault(); void go(); }}><textarea rows={1} maxLength={1500} value={text} placeholder="Tell the team what to do, for example: upload the posts now" aria-label="Message to the content team" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(); } }} /><button className="btn go" disabled={!!busy || !text.trim()}>Send</button></form>
+  </div>;
+}
 export function StudioOffice({ start }: { start: StudioState }) {
   const [s, setS] = useState(start), [live, setLive] = useState(true), r = useRouter(); useEffect(() => setS(start), [start]);
   useEffect(() => {
@@ -19,6 +30,7 @@ export function StudioOffice({ start }: { start: StudioState }) {
   return <section aria-label="The content team" style={{ marginBottom: 22 }}>
     <div className="row" style={{ margin: "0 0 10px" }}><b style={{ fontSize: 19 }}>The content team</b><span className={`live${live ? "" : " gone"}`} role="status"><i aria-hidden />{live ? "Live" : "No connection"}</span><span className="mute" style={{ flex: "1 1 240px" }}>{s.line}</span></div>
     <Stage agents={s.agents} board={s.board} room="studio" />
+    <Tell />
     <details className="card more" id="memory" style={{ marginTop: 12, scrollMarginTop: 80 }}><summary>What the team remembers</summary>
       <ul className="tight" style={{ marginTop: 10 }}>
         <li>{m.rest ? `A picture that opened a post rests ${again} before it may open another one on the same social media. Pictures that never opened a post come first.` : "A picture opens only one post on each social media, ever."}</li>

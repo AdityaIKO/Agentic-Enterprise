@@ -9,6 +9,7 @@ import { runway, wishes, restDays, NETWORK, network } from "./covers";
 import { contentSettings, daysOn } from "./plan";
 import { recentPosts, SHOT_DAYS, type Past } from "./recall";
 import { mislabelled } from "./scenes";
+import { atClock, type Planned } from "./late";
 import type { ContentDay } from "./types";
 
 export interface Expert { id: string; name: string; role: string; ai: boolean; logs: string[]; href: string }
@@ -27,7 +28,7 @@ export interface ExpertNow { id: string; name: string; role: string; mood: Mood;
 export interface Remembered { posts: Past[]; rest: number; shotDays: number; left: { net: string; left: number; days: number; rest: number } | null; wishes: { name: string; missing: string[] }[]; differs: number; unseen: number; seen: number }
 export interface StudioState { at: string; line: string; busy: boolean; agents: ExpertNow[]; board: { n: string; label: string; bar?: number | null; hot?: boolean }[]; memory: Remembered }
 /** What is running, from outside the store. who: the expert the edit is with now. */
-export interface Running { now: Date; jobs: Job[]; edit: { dayId: string; since: number; who?: string } | null; canSee: boolean; canWrite: boolean }
+export interface Running { now: Date; jobs: Job[]; edit: { dayId: string; since: number; who?: string } | null; canSee: boolean; canWrite: boolean; plan?: Planned[] /* what goes out by itself, and when (late.ts) */ }
 
 const n_ = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`, cut = (t: string, n = 110) => (t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, "")} …` : t), postNo = (d: ContentDay) => `Post ${d.slot ?? 1}`;
 export function remembered(s: Store, date: string): Remembered {
@@ -44,7 +45,7 @@ export function studioState(s: Store, date: string, r: Running): StudioState {
     director: wait.length ? { mood: "waiting", note: `${wait.map(postNo).join(" and ")} ${wait.length === 1 ? "waits" : "wait"} for your OK` } : held ? { mood: "waiting", note: `${n_(held, "post")} held back: please look` } : { note: last(["Supervisor"]) || "Nothing to judge yet" },
     writer: { note: r.canWrite ? last(["Copywriter"]) || "Writes as soon as an idea is chosen" : "Uses the fixed sentences: no language model is on" }, linguist: { note: langs ? `Reads ${langs}` : "Reads every caption before it goes out" },
     memory: { note: m.posts.length ? `Remembers ${n_(m.posts.length, "post")} of the last two weeks${m.left ? `, ${m.left.left} pictures were never first on ${m.left.net}` : ""}` : "Nothing posted yet" },
-    editor: { note: last(["Editor"]) || `Starts at ${cfg.editTime}` }, guard: { note: guardNote(days) }, publisher: hand ? { mood: "waiting", note: `${n_(hand, "post")} for you to upload by hand` } : { note: nextOut(days, r.now) || last(["Asset manager"]) || "Nothing to send yet" },
+    editor: { note: last(["Editor"]) || `Starts at ${cfg.editTime}` }, guard: { note: guardNote(days) }, publisher: hand ? { mood: "waiting", note: `${n_(hand, "post")} for you to upload by hand` } : { note: nextOut(days, r.now, r.plan) || last(["Asset manager"]) || "Nothing to send yet" },
   };
   const agents = CREW.map((x): ExpertNow => {
     const base = { id: x.id, name: x.name, role: x.role, href: x.href, more: [x.ai ? "Thinks with your AI plan" : "Works by fixed rules"] }, j = job(x.id); if (j) return { ...base, mood: "working", note: j.what };
@@ -60,7 +61,8 @@ function guardNote(days: ContentDay[]): string {
   const v = days.map((d) => d.versions.find((x) => x.id === d.chosen)).filter((x) => !!x), bad = v.flatMap((x) => x!.reviews.filter((r) => ["Compliance", "Marketing", "Brand"].includes(r.role)).flatMap((r) => r.checks.filter((c) => !c.ok && c.level === "fail").map((c) => c.note)));
   return !v.length ? "Checks every post before it goes out" : bad.length ? bad[0] : `${n_(v.length, "post")} of today checked, nothing wrong`;
 }
-function nextOut(days: ContentDay[], now: Date): string {
+export function nextOut(days: ContentDay[], now: Date, plan?: Planned[]): string {
+  if (plan?.length) return `Next: ${platformById(plan[0].platform).name} ${plan[0].at - now.getTime() < 90000 ? "in a minute" : `at ${atClock(plan[0].at, now.getTime())}`}${plan.length > 1 ? `, then ${plan.length - 1} more until ${atClock(plan.at(-1)!.at, now.getTime())}` : ""}`;
   const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`, x = days.filter((d) => d.status === "approved").flatMap((d) => d.platforms.filter((p) => !d.packaged[p.platform] && !d.held?.[p.platform]).map((p) => ({ ...p, d }))).sort((a, b) => a.time.localeCompare(b.time))[0];
   return x ? `Next: ${platformById(x.platform).name} at ${x.time}${x.time < hm ? " (in a few minutes)" : ""}` : "";
 }

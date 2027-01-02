@@ -7,6 +7,8 @@ import { contentSettings, daysOn } from "../content/plan";
 import type { ContentDay } from "../content/types";
 import { NET, type Connected } from "../content/channels";
 import { handDue } from "../content/byhand";
+import { nextOut } from "../content/studio";
+import { atClock, type Planned } from "../content/late";
 import { briefing, type BriefItem } from "../agents/briefing";
 import { receivables } from "../agents/finance";
 import { followUpCandidates } from "../agents/followup";
@@ -33,7 +35,7 @@ export interface CommandState {
   board: { decide: number; posts: [number, number]; quotes: [number, number] }; ticker: { who: string; text: string }[]; teams: TeamRow[]; approvePosts: number; chat: ChatLine[];
 }
 /** What the pure builder cannot know from the store. */
-export interface Around { now: Date; memory: Memory; jobs: Job[]; edit: { dayId: string; since: number } | null; searching: boolean; canSearch: boolean; metaReady: boolean; nets?: Connected; plan: { on: boolean; limits: PlanLimits | null; saving?: boolean /* hard work goes to a smaller model until the limit starts again */; paused: { until: string; why: string } | null; calls: number; cap: number; model: string | null } }
+export interface Around { now: Date; memory: Memory; jobs: Job[]; edit: { dayId: string; since: number } | null; searching: boolean; canSearch: boolean; metaReady: boolean; nets?: Connected; posts?: Planned[] /* what the content studio uploads by itself, and when */; plan: { on: boolean; limits: PlanLimits | null; saving?: boolean /* hard work goes to a smaller model until the limit starts again */; paused: { until: string; why: string } | null; calls: number; cap: number; model: string | null } }
 
 const PAGE: Record<string, string> = { rfq: "/inquiries", memory: "/customers", followup: "/followups", quote: "/inquiries", negotiation: "/inquiries", procurement: "/suppliers", logistics: "/orders", docs: "/orders", finance: "/finance", leads: "/leads", content: "/content", marketing: "/marketing", orchestrator: "/activity", registry: "/registry" };
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -81,7 +83,7 @@ function one(s: Store, day: ContentDay | undefined, a: Around): TeamRow {
     if (day.status === "brief") { const short = day.needs.filter((n) => n.have < n.min); missing.push(...short.map((n) => ({ text: `${s_(n.min - n.have, "more photo or clip", "more photos or clips")}: ${n.shot}`, href: "/content?tab=library" }))); if (!short.length) missing.push({ text: now < cfg.editTime ? `Editing starts at ${cfg.editTime}` : "Editing starts within a minute", href }); }
     const wrong = plats.filter((p) => day.published?.[p]?.error && !day.published[p]?.retry); if (wrong.length) missing.push({ text: `${wrong.map((p) => platformById(p).name).join(", ")}: could not be posted`, href: "/content?tab=post", hot: true });
     const mine = handDue(day); if (mine) missing.push({ text: `${s_(mine, "post")} for you to upload by hand`, href: "/content?tab=post" });
-    const next = day.status === "approved" ? day.platforms.filter((p) => !day.packaged[p.platform]).sort((x, y) => x.time.localeCompare(y.time))[0] : undefined; if (next) missing.push({ text: `Next: ${platformById(next.platform).name} at ${next.time}`, href });
+    const next = day.status === "approved" ? day.platforms.filter((p) => !day.packaged[p.platform]).sort((x, y) => x.time.localeCompare(y.time))[0] : undefined; const due = a.posts?.find((x) => x.dayId === day.id); if (due) missing.push({ text: `Next: ${platformById(due.platform).name} at ${atClock(due.at, a.now.getTime())}`, href }); else if (next) missing.push({ text: `Next: ${platformById(next.platform).name} at ${next.time}`, href });
   }
   return { id: "content", name: "Content", sub: "Posts and videos", href, done, total: day?.status === "skipped" ? 0 : plats.length, part: made ? plats.length - done : 0, unit: "posts", none: cfg.on ? "Skipped today" : "Switched off", work: day ? { text: day.title, sub: DAY_STATE[day.status] ?? day.status, href } : null, missing };
 }
@@ -123,6 +125,7 @@ export function agentsNow(s: Store, a: Around): AgentNow[] {
     if (x.id === "leads" && a.searching) return { ...base, mood: "working" as const, note: "Looking for buyers" };
     const w = mine(x); if (w.length) return { ...base, mood: "waiting" as const, note: w.length === 1 ? `${actionLabel(w[0].action.type)} waits for your OK` : `${w.length} wait for your OK` };
     if (s.settings.paused) return { ...base, mood: "paused" as const, note: "Paused by you" };
+    if (x.id === "content") { const n = nextOut([], a.now, a.posts); if (n) return { ...base, mood: "idle" as const, note: n }; }
     const t = seen.get(x.id); return { ...base, mood: "idle" as const, note: t ? `Last work ${ago(t, now)}` : "Nothing to do yet" };
   });
 }

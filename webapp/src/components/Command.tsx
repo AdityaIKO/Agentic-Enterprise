@@ -13,7 +13,7 @@ import { AGENTS, actionLabel, actionTiers } from "@/lib/office/layout";
 /** What an agent does alone and what it asks first, from the rules (tiers.ts). */
 const MAY = Object.fromEntries(AGENTS.map((a) => { const t = actionTiers(a), say = (w: string) => t.filter((x) => x.tier === w).map((x) => actionLabel(x.action).toLowerCase()), ask = say("approval"); return [a.id, ask.length ? [`Asks you first: ${ask.join(", ")}`] : ["Works alone; it commits you to nothing"]]; }));
 const Stage = dynamic(() => import("./Stage"), { ssr: false, loading: () => <div className="stage wait" /> });
-const EVERY = 4000, IDEAS = ["What should I do first?", "What is missing for today's posts?", "Which buyers wait for an answer?", "Look for new buyers"];
+const EVERY = 4000, IDEAS = ["What should I do first?", "What is missing for today's posts?", "Upload today's posts", "Which buyers wait for an answer?", "Look for new buyers"];
 const hm = (t: string) => new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function Strip({ list }: { list: Meter[] }) {
@@ -52,7 +52,7 @@ export function Command({ start, ask }: { start: CommandState; ask?: string }) {
       <section className="desk-talk" id="ask" aria-label="Orchestrator">
         <div className="talk-head"><h3>Orchestrator</h3><p>{s.line}</p>{s.chat.length > 0 && <button type="button" className="quiet" disabled={flip} onClick={() => act("clear")}>Clear</button>}<button type="button" className="btn sm alt" disabled={flip} onClick={() => act(s.paused ? "go_on" : "pause")}>{s.paused ? "Go on" : "Pause"}</button></div>
         <div className="log" ref={log} role="log" aria-live="polite">
-          {!s.chat.length && !busy && <div className="hello"><p>Ask what is going on, or say what the team should do. You still approve every quote, order and post yourself.</p><div className="chips">{IDEAS.map((i) => <button key={i} type="button" className="chip" onClick={() => send(i)}>{i}</button>)}</div></div>}
+          {!s.chat.length && !busy && <div className="hello"><p>Ask what is going on, or say what the team should do. Your word is enough for the posts. Quotes, orders, letters and money you approve yourself.</p><div className="chips">{IDEAS.map((i) => <button key={i} type="button" className="chip" onClick={() => send(i)}>{i}</button>)}</div></div>}
           {s.chat.map((m) => <Bubble key={m.id} m={m} />)}
           {busy && <>{s.chat.at(-1)?.text !== busy && <div className="say owner"><p>{busy}</p></div>}<div className="say team thinking" aria-label="Thinking"><i /><i /><i /></div></>}
         </div>

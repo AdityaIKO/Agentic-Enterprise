@@ -51,7 +51,7 @@ export const onContent = (fn: (n: Note) => void) => { (g.__contentListeners ??= 
 const notify = (n: Note) => { for (const fn of g.__contentListeners ?? []) { try { fn(n); } catch { /* a listener must never break the pipeline */ } } };
 export const jobRunning = () => g.__contentJob ?? null;
 
-const log = (d: ContentDay, who: string, text: string) => d.log.push({ t: new Date().toISOString(), who, text });
+export const log = (d: ContentDay, who: string, text: string) => d.log.push({ t: new Date().toISOString(), who, text });
 export { dayFor, daysOn, dayNow };
 
 /** Today's brief, made once (or again on request, before editing starts). */
