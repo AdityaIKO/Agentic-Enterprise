@@ -8,7 +8,7 @@ import { platformById } from "../agents/content";
 import { LINES, lineById, isLine } from "./lines";
 import { SHOT_TYPES, isShot, type ContentDay } from "./types";
 import { contentSettings, angleById } from "./plan";
-import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, dayNow, daysOn, onContent, jobRunning, autoText } from "./day";
+import { ensureBrief, runEdit, decideDay, requestChanges, localDate, dayFor, dayNow, daysOn, onContent, jobRunning, autoText, planWords } from "./day";
 import { prepare, commit } from "./library";
 import { saveLogo, useLogo } from "./brand";
 import { mediaPath } from "./media";
@@ -144,7 +144,7 @@ export function createBot(api: Api) {
       } catch (e) { return send(chat, (e as Error).message); }
     }
     if (!d) return send(chat, status());
-    if (what === "ok") { try { transact((s) => decideDay(s, d.id, "approved", "owner (Telegram)")); return send(chat, `Approved${nth(d)}. ${autoText(load(), d)} Times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`); } catch (e) { return send(chat, (e as Error).message); } }
+    if (what === "ok") { try { transact((s) => decideDay(s, d.id, "approved", "owner (Telegram)")); return send(chat, `Approved${nth(d)}. ${autoText(load(), d)} ${planWords(load(), [d.id])} Planned times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`); } catch (e) { return send(chat, (e as Error).message); } }
     if (what === "skip") { try { transact((s) => decideDay(s, d.id, "skip", "owner (Telegram)")); return send(chat, `Stopped${nth(d)}. Nothing more of it goes out.`); } catch (e) { return send(chat, (e as Error).message); } }
     if (what === "chg") { chats.set(chat, { ...chats.get(chat), change: d.id }); return send(chat, "What should change? For example: shorter, brighter, no music, bigger text, different opening shot."); }
     return send(chat, status(d), kb(dayButtons(d)));
@@ -249,7 +249,7 @@ export function createBot(api: Api) {
       const v = n.day.versions.find((x) => x.id === n.day.chosen); const vid = v?.renders.find((r) => r.kind === "video" && r.file), img = v?.renders.find((r) => r.kind === "image" && r.file);
       if (vid) await sendFile(chat, "sendVideo", vid.file, `${platformById(vid.platform).name}: final edit`).catch(() => undefined);
       if (img) await sendFile(chat, "sendPhoto", img.file, `${platformById(img.platform).name}: final picture`).catch(() => undefined);
-      if (n.kind === "auto") return send(chat, [`Autopilot${nth(n.day)}: ${n.day.title}. ${autoText(load(), n.day)}`, `Times: ${n.day.platforms.filter((p) => !n.day.held?.[p.platform]).map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`, ...Object.entries(n.day.held ?? {}).map(([p, why]) => `Held back, ${platformById(p as never).name}: ${why}`), "You need to do nothing. To stop or change it, press a button."].join("\n"), kb(dayButtons(n.day)));
+      if (n.kind === "auto") return send(chat, [n.day.auto ? "" : "Made again with another opening picture. Your OK from before counts.", `${n.day.auto ? "Autopilot" : "Goes out"}${nth(n.day)}: ${n.day.title}. ${autoText(load(), n.day)}`, `Times: ${n.day.platforms.filter((p) => !n.day.held?.[p.platform]).map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}.`, ...Object.entries(n.day.held ?? {}).map(([p, why]) => `Held back, ${platformById(p as never).name}: ${why}`), "You need to do nothing. To stop or change it, press a button."].filter(Boolean).join("\n"), kb(dayButtons(n.day)));
       return send(chat, readyText(n.day), kb(dayButtons(n.day)));
     }
     if (n.kind === "published" && n.platform) return send(chat, `${platformById(n.platform).name}: posted.${n.url ? `\n${n.url}` : ""}`);

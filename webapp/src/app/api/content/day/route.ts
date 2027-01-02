@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { load, transact } from "@/lib/store";
-import { ensureBrief, extraPost, runEdit, decideDay, requestChanges, release, remake, brokenOf, markPosted, ownWords, sendAgain, localDate, dayFor, jobRunning } from "@/lib/content/day";
+import { ensureBrief, extraPost, runEdit, decideDay, requestChanges, release, remake, brokenOf, markPosted, ownWords, planWords, sendAgain, localDate, dayFor, jobRunning } from "@/lib/content/day";
 import { limited, clientKey } from "@/lib/office/limit";
 import { isLine } from "@/lib/content/lines";
 import { angleById, dayId, MAX_POSTS } from "@/lib/content/plan";
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
       case "extra": { const d = transact((s) => extraPost(s, { line: isLine(b.line) ? b.line : undefined, angle: angleById(b.angle ?? "")?.id })), busy = !!jobRunning(); if (!busy) void runEdit(d.id); return NextResponse.json({ ok: true, slot: d.slot, message: busy ? `Post ${d.slot} is planned. It is made as soon as the other edit is ready.` : `Post ${d.slot} is being made. It takes a few minutes.` }); }
       case "edit": { const d = transact((s) => ensureBrief(s, date, { slot })); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running; it will continue after it." }); void runEdit(d.id); return NextResponse.json({ ok: true, message: "Editing started. It takes a few minutes." }); }
       case "remake": { const d = dayFor(load(), date, slot); if (!d || !brokenOf(d).length) return NextResponse.json({ error: "Nothing is broken here" }, { status: 400 }); if (jobRunning()) return NextResponse.json({ ok: false, error: "Another edit is running. Try again in a few minutes." }); void remake(d.id); return NextResponse.json({ ok: true, message: "Making them again. It takes a few minutes." }); }
-      case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: "Approved. It goes out at the posting times." });
+      case "approve": transact((s) => decideDay(s, id, "approved")); return NextResponse.json({ ok: true, message: `Approved. ${planWords(load(), [id]) || "The files are under \"For you to post\"."}` });
       case "skip": transact((s) => decideDay(s, id, "skip")); return NextResponse.json({ ok: true, message: "Stopped. Nothing more of this post goes out." });
       case "release": { const pl = platformById(String(b.platform) as PlatformId); if (!pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); transact((s) => release(s, id, pl.id)); return NextResponse.json({ ok: true, message: `${pl.name}: it goes out at its time, or in a minute if that has passed.` }); }
       case "again": { const pl = b.platform ? platformById(String(b.platform) as PlatformId) : undefined; if (b.platform && !pl) return NextResponse.json({ error: "unknown platform" }, { status: 400 }); const n = transact((s) => sendAgain(s, id, pl?.id)); return NextResponse.json({ ok: true, message: n === 1 ? "KCMAS sends it again within a minute, unless something else just went out there: then 15 minutes later." : `KCMAS sends ${n} posts again. On one account they go out 15 minutes apart.` }); }
