@@ -30,6 +30,8 @@ import { usable } from "./assets";
 import { linguistReview, brandReview, visualReview, lookAtAssets, lookAtFinal, type CaptionCache } from "./board";
 import { hushTick, ownSound } from "./hush";
 import { besideIt, closedFor, coverOf, freshWords, renderOf, repeatNote, repeats, whereabouts, type Closed } from "./covers";
+import { ACCOUNT_MIN, apart, daysBack, dueAt, inOrder, stillGoes, timetable, whenOut, type Planned } from "./late";
+import { stayAwake } from "./awake";
 import { dirs, mediaPath, rel, ensureDirs } from "./media";
 import { zip } from "./zip";
 import { tidy } from "./tidy";
@@ -189,7 +191,7 @@ export async function runEdit(dayId: string): Promise<boolean> {
         summary: `${pass ? "All required checks pass." : "Some required checks FAIL, see the notes."} Posting times: ${d.platforms.map((p) => `${platformById(p.platform).name} ${p.time}`).join(", ")}. Captions in ${d.langs.map((l) => LANGS.find((x) => x.id === l)?.name ?? l).join(", ")}. ${d.test ? "Made from TEST footage." : ""}`.trim(),
         detail: `${files} file(s) ready. ${autoText(st, d)}\n${said[0] ?? pick.notes[0]} ${boardLine(final.reviews)}.`, action: { type: "publish_content", data: { dayId: d.id, versionId: final.id } } });
       d.proposalId = prop.id; d.status = "awaiting-owner"; log(d, "Supervisor", `Sent to the owner for approval (${prop.id})`);
-      emit(st, "content.ready", "Content studio agent", { date: d.date, proposalId: prop.id }); standingOk(st, d, final);
+      emit(st, "content.ready", "Content studio agent", { date: d.date, proposalId: prop.id }); standingOk(st, d, final); earlierYes(st, d, final);
     });
     const done = load().contentDays!.find((x) => x.id === dayId)!; notify({ kind: done.status === "approved" ? "auto" : "ready", day: done });
     return true;
@@ -237,6 +239,11 @@ function standingOk(s: Store, d: ContentDay, final: Version) {
   decide(s, d.proposalId!, "approved", "Autopilot (your standing OK)", { system: true }); d.auto = true; sync(s, d);
   for (const [p, why] of Object.entries(h.held)) log(d, "Supervisor", `${platformById(p as PlatformId).name}: held back (${why})`);
 }
+/** He had said OK, then only the opening picture was changed because of his own rule: the OK counts on, unless a required check fails now. */
+export function earlierYes(s: Store, d: ContentDay, final: Version) {
+  if (!d.yes) return; delete d.yes; if (d.status !== "awaiting-owner") return; const h = holds(final, langsOf(d)), why = h.all ?? Object.values(h.held)[0];
+  if (why) { log(d, "Supervisor", `Needs your OK once more: ${why}`); return; } decide(s, d.proposalId!, "approved", "owner (the OK from before)", { system: true }); sync(s, d);
+}
 /** The owner has just switched the autopilot on: what waits today and passes goes out too. */
 export function applyAutopilot(s: Store, date = localDate()) { for (const d of daysOn(s, date)) { const v = d.versions.find((x) => x.id === d.chosen); if (d.status === "awaiting-owner" && v && s.proposals.find((p) => p.id === d.proposalId)?.status === "pending") standingOk(s, d, v); } }
 /** The owner lets a held post go after all. */
@@ -263,7 +270,7 @@ export function requestChanges(s: Store, dayId: string, text: string, actor = "o
   const cfg = contentSettings(s), style = learnTaste(cfg.style, before, { ...f.params, avoid: before.avoid }, text, f.understood.filter((u) => !ft.understood.includes(u)));
   if (style.notes.length !== (cfg.style?.notes.length ?? 0)) { s.settings.content = { ...cfg, style }; log(d, "Supervisor", `Remembered for the next days: ${f.understood.join(", ")}`); }
   const p = s.proposals.find((x) => x.id === d.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", actor, { reason: { code: "other", text: text.slice(0, 600) } });
-  d.status = "changes"; delete d.held; delete d.auto; log(d, actor === "owner" ? "Owner" : actor, `Change request: ${text.slice(0, 200)}${f.understood.length ? ` (understood: ${f.understood.join(", ")})` : " (not turned into an edit; the editor tries a different cut)"}`);
+  d.status = "changes"; delete d.held; delete d.auto; delete d.yes; delete d.rush; log(d, actor === "owner" ? "Owner" : actor, `Change request: ${text.slice(0, 200)}${f.understood.length ? ` (understood: ${f.understood.join(", ")})` : " (not turned into an edit; the editor tries a different cut)"}`);
   if (f.notUnderstood) d.params = { ...d.params, hookSkip: (d.params.hookSkip ?? 0) + 1 };
   return f as typeof f & { problems?: string[] };
 }
@@ -279,7 +286,8 @@ export function decideDay(s: Store, dayId: string, decision: "approved" | "rejec
 function sync(s: Store, d: ContentDay) {
   if (d.status !== "awaiting-owner") return;
   const p = s.proposals.find((x) => x.id === d.proposalId); if (!p || p.status === "pending") return;
-  if (p.status === "approved") { d.status = "approved"; log(d, d.auto ? "Supervisor" : "Owner", d.auto ? "Approved by your standing OK (autopilot). It goes out at the posting times." : "Approved. It goes out at the posting times."); }
+  if (p.status === "approved") { d.status = "approved"; if (!d.auto && d.held) { const rs = d.versions.find((v) => v.id === d.chosen)?.renders ?? []; for (const q of Object.keys(d.held) as PlatformId[]) if (!rs.find((r) => r.platform === q)?.plan.repeat) delete d.held[q]; if (!Object.keys(d.held).length) delete d.held; }
+    log(d, d.auto ? "Supervisor" : "Owner", d.auto ? "Approved by your standing OK (autopilot). It goes out at the posting times." : "Approved. It goes out at the posting times."); }
   else { d.status = "skipped"; log(d, "Owner", "Rejected without change request: nothing will be posted today"); }
 }
 
@@ -339,6 +347,10 @@ export function markPosted(s: Store, id: string, platform: PlatformId, on: boole
   const d = (s.contentDays ?? []).find((x) => x.id === id); if (!d?.platforms.some((p) => p.platform === platform) || !["approved", "done"].includes(d.status)) throw new Error("This post is not ready yet");
   if (on) (d.handed ??= {})[platform] = new Date(outlet.now()).toISOString(); else if (d.handed) delete d.handed[platform]; log(d, actor === "owner" ? "Owner" : actor, `${platformById(platform).name}: ${on ? "posted by hand" : "not posted yet"}`);
 }
+/** When KCMAS uploads what is approved, if the computer stays open. */
+export function plannedOut(s: Store, now = outlet.now()): Planned[] { const cfg = contentSettings(s), ready = outlet.connections(); return timetable(s, now, (p, d) => wayOut(p, { autoPost: cfg.autoPost, ready, test: d.test }) === "auto" && !!renderOf(d, p)?.file); }
+/** After an OK: what goes out when. */
+export const planWords = (s: Store, ids?: string[], now = outlet.now()) => whenOut(plannedOut(s, now).filter((x) => !ids || ids.includes(x.dayId)), now);
 /** Everything the owner has to post himself, today and what is left from yesterday. */
 export function handList(s: Store, now = new Date()): HandPost[] { const cfg = contentSettings(s), ready = outlet.connections(); return handPosts(s, localDate(now), localHHMM(now), (p, d) => wayOut(p, { autoPost: cfg.autoPost, ready, test: d.test })).map((x) => (x.why && againOf(s.contentDays!.find((d) => d.id === x.dayId)!, now.getTime()).includes(x.platform) ? { ...x, again: true } : x)); }
 
@@ -369,8 +381,8 @@ function isOut(p: { dayId: string; platform: PlatformId }, posted: Posted) {
 function notOut(p: { dayId: string; platform: PlatformId }, error: string, o: { again: boolean; wait?: number; look?: string; offline?: boolean }) {
   const name = platformById(p.platform).name;
   const r = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!, tries = (d.published?.[p.platform]?.tries ?? 0) + 1, base = { t: new Date(outlet.now()).toISOString(), error, tries }; d.published ??= {};
-    // no connection: it does not count, and KCMAS goes on trying until the day is over
-    if (o.offline && d.date === localDate(new Date(outlet.now()))) { if (!d.log.some((l) => l.text.startsWith(`${name}: no connection`))) log(d, "Asset manager", `${name}: no connection (${error}); KCMAS keeps trying today`); d.published[p.platform] = { t: base.t, error, tries: Math.max(1, tries - 1), retry: true, offline: true, wait: 10 }; return null; }
+    // no connection: it does not count, and KCMAS goes on trying, today and the day after
+    if (o.offline && d.date >= daysBack(localDate(new Date(outlet.now())))) { if (!d.log.some((l) => l.text.startsWith(`${name}: no connection`))) log(d, "Asset manager", `${name}: no connection (${error}); KCMAS keeps trying`); d.published[p.platform] = { t: base.t, error, tries: Math.max(1, tries - 1), retry: true, offline: true, wait: 10 }; return null; }
     if (o.look) { d.published[p.platform] = { ...base, retry: true, look: o.look }; log(d, "Asset manager", `${name}: an error came back (${error}); KCMAS looks in ${LOOK_MIN} minutes whether it is there`); return null; }
     if (o.again && tries < TRIES) { d.published[p.platform] = { ...base, retry: true, ...(o.wait ? { wait: o.wait } : {}) }; log(d, "Asset manager", `${name}: did not go out yet (${error}); KCMAS tries again in ${(o.wait ?? WAIT_MIN) * tries} minutes`); return null; }
     d.published[p.platform] = { ...base, looks: d.published[p.platform]?.looks ?? 0 }; return giveUp(s, d, p.platform, error); });
@@ -389,7 +401,7 @@ async function lookOne(p: { dayId: string; platform: PlatformId; container?: str
   try {
     const seen = await outlet.look(p); if (typeof seen === "object") return isOut(p, seen);
     const r = transact((s) => { const d = (s.contentDays ?? []).find((x) => x.id === p.dayId)!, o = d.published?.[p.platform]; if (!o?.look) return null; const name = platformById(p.platform).name, looks = (o.looks ?? 0) + 1, t = new Date(outlet.now()).toISOString();
-      if (seen === "not" && d.date === localDate(new Date(outlet.now())) && (o.tries ?? 1) < TRIES) { d.published![p.platform] = { t: o.t, error: o.error, tries: o.tries, retry: true, wait: 1, looks }; log(d, "Asset manager", `${name}: it is not there; KCMAS sends it again`); return null; }
+      if (seen === "not" && d.date >= daysBack(localDate(new Date(outlet.now()))) && (o.tries ?? 1) < TRIES) { d.published![p.platform] = { t: o.t, error: o.error, tries: o.tries, retry: true, wait: 1, looks }; log(d, "Asset manager", `${name}: it is not there; KCMAS sends it again`); return null; }
       if (seen === "unknown" && looks < 3) { d.published![p.platform] = { ...o, t, looks }; return null; }
       const error = seen === "not" ? o.error! : `${o.error} It is not known whether it arrived: look there before you post it by hand.`; d.published![p.platform] = { t: o.t, error, tries: o.tries, looks }; return { ...giveUp(s, d, p.platform, error), error }; });
     if (r) handedOver(r, p.platform, r.error);
@@ -407,9 +419,9 @@ async function checkOne(p: { dayId: string; platform: PlatformId; id: string; ur
       o.checks = n; });
   } finally { g.__checking?.delete(key); }
 }
-/** How often an upload is tried, the minutes between tries, and the minutes between two posts in one place (two at once look like spam). On one
+/** How often an upload is tried and the minutes between tries. The minutes between two posts are in late.ts: two at once in one place look like spam, and on one
  *  Instagram or Facebook account anything needs 15 minutes after the last thing, also a story after a reel: three in the same minute made Instagram stop one. */
-const TRIES = 3, WAIT_MIN = 10, APART_MIN = 90, ACCOUNT_MIN = 15, LOOK_MIN = 15, CHECK_MIN = 5;
+const TRIES = 3, WAIT_MIN = 10, LOOK_MIN = 15, CHECK_MIN = 5;
 
 /** Reads back reach and interactions of recent Instagram posts, a few at a time, for the topic analysis. Failures are kept so they are not retried for 3 days. */
 async function readDue() {
@@ -445,19 +457,21 @@ export async function contentTick(now = new Date()) {
       if (d.status === "brief") { const was = JSON.stringify(d.needs); d.needs = needsNow(s, d); if (JSON.stringify(d.needs) !== was) log(d, "Asset manager", `Footage now: ${d.needs.map((n) => `${n.shot} ${n.have}/${n.min}`).join(", ")}`); }
       if (!start && ((d.status === "brief" && hhmm >= cfg.editTime && d.needs.every((n) => n.have >= n.min)) || d.status === "changes")) start = d.id;
     }
+    if (!start) start = inOrder(s.contentDays ?? []).find((x) => x.date === daysBack(date) && x.status === "changes")?.id ?? null;      // asked for yesterday, and the computer was closed
     // the last time something went out by itself, per place
     const lastOut = (p: PlatformId) => Math.max(0, ...(s.contentDays ?? []).slice(0, 12).map((x) => { const o = x.published?.[p]; return o && !o.error ? Date.parse(o.t) : 0; }));
     // the last time anything was sent to the same account
     const lastTry = (p: PlatformId, but: ContentDay) => (NET[p] !== "meta" ? 0 : Math.max(0, ...(s.contentDays ?? []).slice(0, 12).flatMap((x) => Object.entries(x.published ?? {}).filter(([q, o]) => o && !o.offline && q.slice(0, 3) === p.slice(0, 3) && !(x === but && q === p)).map(([, o]) => Date.parse(o!.t))))), crowded = (p: PlatformId, x: ContentDay) => ms - lastTry(p, x) < ACCOUNT_MIN * 60000;
     const go = (x: ContentDay, p: PlatformId, file: string) => { (x.published ??= {})[p] = { t: now.toISOString(), sending: true, tries: x.published?.[p]?.tries }; posts.push({ dayId: x.id, platform: p, file, caption: caps(s, x, p)[0]?.text ?? "", long: NET[p] === "youtube" ? belowVideo(s, x, p) : undefined }); };
     // the owner's rule: no picture opens two posts on one social media. A post that was made before it was used elsewhere is made again, once
-    for (const x of daysOn(s, date)) {
+    for (const x of [...inOrder(s.contentDays ?? []).filter((y) => y.date === daysBack(date) && y.status === "approved"), ...daysOn(s, date)]) {
       if (!["approved", "done", "awaiting-owner"].includes(x.status) || x.recuts || !x.chosen || (ms - (g.__covers?.get(`${x.id}:${x.chosen}`) ?? 0) >= 0 && ms - (g.__covers?.get(`${x.id}:${x.chosen}`) ?? 0) < 10 * 60000)) continue; const twice = repeats(s, x, date);
       if (!twice.length) { (g.__covers ??= new Map()).set(`${x.id}:${x.chosen}`, ms); continue; }
       const p = s.proposals.find((y) => y.id === x.proposalId); if (p?.status === "pending") decide(s, p.id, "rejected", "system (picture used before)", { system: true, reason: { code: "other", text: "Its opening picture was used before; it is made again with another one." } });
+      if (x.status !== "awaiting-owner" && !x.auto) x.yes = true;      // he said OK to it: that counts for the new cut too
       x.recuts = 1; x.recheck = true; x.status = "changes"; delete x.held; delete x.auto; log(x, "Supervisor", `Made again with another opening picture, the old one was used there before: ${twice.map((q) => platformById(q).name).join(", ")}`);
     }
-    for (const x of (s.contentDays ?? []).filter((y) => y.status === "approved" || (y.status === "done" && y.date >= localDate(new Date(ms - 86400000))))) {
+    for (const x of inOrder(s.contentDays ?? []).filter((y) => y.status === "approved" || (y.status === "done" && y.date >= localDate(new Date(ms - 86400000))))) {
       const render = (p: PlatformId) => x.versions.find((v) => v.id === x.chosen)?.renders.find((v) => v.platform === p), used = (p: PlatformId) => { for (const id of new Set(render(p)?.plan.slots.map((sl) => sl.assetId).filter(Boolean) as string[])) s.contentAssets?.find((a) => a.id === id)?.used.push({ date: x.date, platform: p }); };
       for (const p of x.platforms) {
         const r0 = render(p.platform), was = x.published?.[p.platform], name = platformById(p.platform).name;
@@ -468,13 +482,14 @@ export async function contentTick(now = new Date()) {
         if (o?.look) { if (ready.meta && ms - Date.parse(o.t) >= LOOK_MIN * 60000) looks.push({ dayId: x.id, platform: p.platform, container: o.look === "?" ? undefined : o.look, caption: caps(s, x, p.platform)[0]?.text ?? "", since: Date.parse(o.t) - 60 * 60000, known: (s.contentDays ?? []).slice(0, 12).flatMap((y) => Object.values(y.published ?? {}).map((z) => (z && !z.error ? z.id : undefined)).filter((z): z is string => !!z)) }); continue; }
         // some minutes after a yes, KCMAS looks whether the post is really there
         if (o && !o.error && !o.sending && o.id && !o.seen && ready.meta && NET[p.platform] === "meta" && (o.checks ?? 0) < 4 && ms - Date.parse(o.t) >= CHECK_MIN * 60000 * ((o.checks ?? 0) + 1) && ms - Date.parse(o.t) < 20 * 3600000) checks.push({ dayId: x.id, platform: p.platform, id: o.id, url: o.url });
-        // a day without a connection is over: it goes to the owner, yesterday's posts do not pour out this morning
-        if (was?.retry && was.offline && x.date < date) { x.published![p.platform] = { t: was.t, error: was.error, tries: was.tries }; const r = giveUp(s, x, p.platform, was.error ?? "no connection"); out.push({ kind: "publish_failed", day: r.day, platform: p.platform, error: was.error ?? "" }); continue; }
+        // two days without a connection: it goes to the owner
+        if (was?.retry && was.offline && x.date < daysBack(date)) { x.published![p.platform] = { t: was.t, error: was.error, tries: was.tries }; const r = giveUp(s, x, p.platform, was.error ?? "no connection"); out.push({ kind: "publish_failed", day: r.day, platform: p.platform, error: was.error ?? "" }); continue; }
         if (was?.retry && r0?.file && ready[NET[p.platform]!] && ms - Date.parse(was.t) >= (was.wait ?? WAIT_MIN) * 60000 * (was.tries ?? 1) && !crowded(p.platform, x)) { go(x, p.platform, r0.file); continue; }
-        if (x.status !== "approved" || x.packaged[p.platform] || x.held?.[p.platform] || (x.date === date && hhmm < p.time)) continue;
+        if (x.status !== "approved" || x.packaged[p.platform] || x.held?.[p.platform] || ms < dueAt(x, p.time)) continue;
+        if (x.handed?.[p.platform]) { x.packaged[p.platform] = x.handed[p.platform]; used(p.platform); continue; }               // the owner has posted it himself meanwhile
         const auto = !!NET[p.platform] && !!cfg.autoPost?.includes(p.platform) && ready[NET[p.platform]!] && !!r0?.file && !x.test;
-        if (x.auto && x.date < date) { (x.held ??= {})[p.platform] = "KCMAS was not running at the posting time"; log(x, "Asset manager", `${name}: missed, KCMAS was not running at the posting time`); continue; }      // yesterday's posts do not pour out this morning
-        if (auto && (ms - lastOut(p.platform) < APART_MIN * 60000 || crowded(p.platform, x))) continue;               // two posts in one place at the same time look like spam: the second waits
+        if (!stillGoes(s, x, date)) { (x.held ??= {})[p.platform] = "KCMAS was not running at the posting time"; log(x, "Asset manager", `${name}: missed, KCMAS was not running at the posting time`); continue; }      // late posts go out today and the day after; older ones do not pour out
+        if (auto && (ms - lastOut(p.platform) < apart(x, p.time, ms) || crowded(p.platform, x))) continue;               // two posts in one place at the same time look like spam: the second waits
         x.packaged[p.platform] = new Date().toISOString(); used(p.platform);
         if (auto) { log(x, "Asset manager", `${name}: posting it now`); go(x, p.platform, r0!.file); continue; }
         const files = writePackage(s, x, p.platform);
@@ -485,7 +500,7 @@ export async function contentTick(now = new Date()) {
     }
     return { result: null, changed: JSON.stringify([s.contentDays, s.contentAssets?.map((a) => a.used.length)]) !== before };
   });
-  out.forEach(notify);
+  out.forEach(notify); stayAwake(!!g.__contentJob || posts.length > 0 || plannedOut(load(), ms).some((x) => x.late || x.at - ms < 20 * 60000));
   for (const p of posts) void postOne(p);
   for (const p of looks) void lookOne(p);
   for (const p of checks) void checkOne(p);

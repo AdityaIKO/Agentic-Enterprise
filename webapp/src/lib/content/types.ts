@@ -67,7 +67,7 @@ export interface Version { id: string; variant: "A" | "B"; round: number; render
 
 /** One upload. sending: on its way now. tries and retry: it failed before anything was published, so KCMAS tries again by itself. */
 export interface Outcome { t: string; id?: string; url?: string; error?: string; sending?: boolean; tries?: number; retry?: boolean; wait?: number; look?: string /* an error came back while publishing: KCMAS looks whether it is there before anything is sent again */; looks?: number;
-  offline?: boolean /* this computer could not reach the network: tried again all day, it does not count as a try */; queued?: boolean /* the owner let it be sent again and it waits for its turn */; seen?: "yes" | "no" /* looked for on the account afterwards */; seenAt?: string; checks?: number }
+  offline?: boolean /* this computer could not reach the network: tried again today and the day after, it does not count as a try */; queued?: boolean /* the owner let it be sent again and it waits for its turn */; seen?: "yes" | "no" /* looked for on the account afterwards */; seenAt?: string; checks?: number }
 export interface ContentDay {
   id: string; date: string; slot?: number;             // slot: 2 for the second post of a day; the first has none
   extra?: boolean;                                     // asked for by the owner on top of the plan
@@ -80,6 +80,8 @@ export interface ContentDay {
   recuts?: number;                                     // made again because its opening picture was used before
   test?: boolean;                                      // made from test footage, not real assets
   auto?: boolean;                                      // approved by the owner's standing OK (autopilot), not looked at one by one
+  yes?: boolean;                                       // the owner had said OK before it was made again with another opening picture: no second OK is needed
+  rush?: boolean;                                      // the owner wants it out now, not at the planned times
   held?: Partial<Record<PlatformId, string>>;          // autopilot: not posted there, and why; the owner can still let it go
   handed?: Partial<Record<PlatformId, string>>;        // when the owner ticked "I posted it"
   published?: Partial<Record<PlatformId, Outcome>>;    // what KCMAS posted itself, or why it could not

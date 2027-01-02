@@ -7,7 +7,9 @@ import { spawn } from "node:child_process";
 import { seedStore } from "../seed";
 import { load, save, transact, propose } from "../store";
 import { makeBrief, contentSettings, defaultContentSettings } from "./plan";
-import { againOf, sendAgain, applyAutopilot, ensureBrief, extraPost, contentTick, dayFor, daysOn, dayNow, decideDay, handList, handZip, localDate, markPosted, outlet, release, seenToday } from "./day";
+import { againOf, sendAgain, applyAutopilot, ensureBrief, extraPost, contentTick, dayFor, daysOn, dayNow, decideDay, handList, handZip, localDate, markPosted, outlet, plannedOut, planWords, earlierYes, release, seenToday } from "./day";
+import { atClock, whenOut } from "./late";
+import { mac, stayAwake } from "./awake";
 import { forOwner, handDue } from "./byhand";
 import { holds } from "./review";
 import { outcome } from "./learn";
@@ -63,11 +65,43 @@ test("autopilot: a normal day posts each channel exactly twice, at least 90 minu
   for (let m = 0; m < 60; m += 10) await w.tick(hhmm(m), "2027-03-11"); assert.equal(w.sent.length, contentSettings(s).platforms.filter(canAuto).length * 2, "nothing is sent again");
 });
 
-test("lid closed: what was slept through today goes out on waking, the second post keeps its distance, yesterday's posts stay unsent", async () => {
+test("lid closed: what was slept through goes out on waking, also yesterday's, the second post keeps its distance; older posts stay unsent", async () => {
   const w = world(); transact((s) => { made(s, 1); made(s, 2); applyAutopilot(s, D); }); await w.tick("09:00"); assert.equal(w.sent.length, 0);
   await w.tick("20:10"); const acc = (a: string) => w.sent.filter((x) => x.p.startsWith(a)).length; assert.deepEqual([acc("ig-"), acc("fb-"), w.count("linkedin")], [1, 1, 1], "one per account at once"); await w.tick("20:20"); assert.equal(acc("ig-"), 1); await w.run("20:25", "20:55"); assert.deepEqual([w.count("ig-reel"), w.count("fb-feed"), w.count("ig-feed")], [1, 1, 1]); await w.run("21:00", "23:55"); assert.equal(w.count("ig-reel"), 2);
   for (const a of ["ig-", "fb-"]) { const l = w.sent.filter((x) => x.p.startsWith(a)).map((x) => mins(x.t)); assert.ok(l.every((m, i) => !i || m - l[i - 1] >= 15), `${a} ${l}`); }
   const w2 = world(); transact((s) => { made(s, 1); made(s, 2); applyAutopilot(s, D); }); await w2.tick("08:00", "2027-03-12"); assert.equal(w2.sent.length, 0, "old posts do not pour out"); const d = dayFor(load(), D)!; assert.match(d.held!["ig-reel"]!, /was not running/); assert.equal(d.status, "done");
+});
+
+test("approved late: both posts are out the same evening, and the page says beforehand at what time", async () => {
+  const w = world({ autopilot: false }); transact((s) => { made(s, 1); made(s, 2); }); await w.run("15:00", "18:45", 15); assert.equal(w.sent.length, 0); transact((s) => { decideDay(s, `CD-${D}`, "approved"); decideDay(s, `CD-${D}-2`, "approved"); });
+  const plan = plannedOut(load(), at("18:47").getTime()), auto = contentSettings(load()).platforms.filter(canAuto).length * 2; assert.equal(plan.length, auto); assert.equal(atClock(at("08:15", "2027-03-11").getTime(), at("18:47").getTime()), "tomorrow 08:15");
+  await w.run("18:47", "23:00", 1); assert.equal(w.sent.length, auto, "everything, the same evening"); assert.deepEqual(w.sent.map((x) => `${x.p} ${x.day} ${x.t}`).sort(), plan.map((x) => `${x.platform} ${x.dayId} ${hhmm(new Date(x.at).getHours() * 60 + new Date(x.at).getMinutes())}`).sort(), "the times on the page are the times they go out");
+  for (const p of ["ig-reel", "linkedin"] as const) { const t = w.sent.filter((x) => x.p === p).map((x) => mins(x.t)); assert.ok(t[1] - t[0] >= 45, `${p} ${t}`); } assert.equal(w.sent[0].day, `CD-${D}`, "the first post of the day goes first");
+  assert.match(planWords(load(), undefined, at("23:00").getTime()), /^$/); assert.match(whenOut(plan, at("18:47").getTime()), /^The first one goes out within a minute, the last one at about \d\d:\d\d\. Keep the computer open until then\.$/);
+});
+
+test("the next morning: yesterday's pack goes out after a late OK, also what the autopilot could not send; what the owner posted himself and old posts stay", async () => {
+  const N = "2027-03-11", morning = async (w: ReturnType<typeof world>, date = N) => { for (let m = 480; m <= 660; m += 5) await w.tick(hhmm(m), date); }, autos = () => contentSettings(load()).platforms.filter(canAuto);
+  let w = world({ autopilot: false }); transact((s) => made(s, 1)); await w.tick("20:00"); await w.tick("08:00", N); transact((s) => decideDay(s, `CD-${D}`, "approved")); await morning(w); assert.equal(w.sent.length, autos().length);
+  w = world(); transact((s) => { made(s, 1); applyAutopilot(s, D); }); await w.tick("09:00"); transact((s) => markPosted(s, `CD-${D}`, "linkedin", true)); await morning(w); assert.equal(w.sent.length, autos().length - 1); assert.equal(w.count("linkedin"), 0, "he posted that one"); assert.equal(dayFor(load(), D)!.held, undefined);
+  w = world({ autopilot: false }); transact((s) => { made(s, 1); decideDay(s, `CD-${D}`, "approved"); s.proposals[0].decidedAt = at("20:00").toISOString(); }); await morning(w, "2027-03-20"); assert.equal(w.sent.length, 0, "ten days later nothing pours out"); assert.match(dayFor(load(), D)!.held!["ig-reel"]!, /was not running/);
+  w = world({ autopilot: false }); transact((s) => { made(s, 1); decideDay(s, `CD-${D}`, "approved"); s.proposals[0].decidedAt = at("08:00", "2027-03-14").toISOString(); }); await morning(w, "2027-03-14"); assert.equal(w.sent.length, autos().length, "an OK given today counts, whatever the age of the post");
+});
+
+test("the owner's OK covers what the autopilot had held back, but never a picture that was used before; 'now' does not wait for the planned times", async () => {
+  const w = world(); transact((s) => { const x = made(s, 1, [{ role: "Compliance", id: "prices", note: "A price appears" }, { id: "ig-feed:contrast", note: "hard to read" }]); x.versions[0].renders.find((r) => r.platform === "linkedin")!.plan.repeat = "seen before"; applyAutopilot(s, D); x.held!.linkedin = "seen before"; }); assert.ok(dayFor(load(), D)!.held!["ig-feed"]);
+  transact((s) => decideDay(s, `CD-${D}`, "approved")); assert.deepEqual(dayFor(load(), D)!.held, { linkedin: "seen before" }); await w.run("20:00", "21:00"); assert.equal(w.count("ig-feed"), 1); assert.equal(w.count("linkedin"), 0);
+  const w2 = world(); transact((s) => { const x = made(s, 1); applyAutopilot(s, D); x.rush = true; }); await w2.run("08:00", "08:50"); assert.equal(w2.sent.length, contentSettings(load()).platforms.filter(canAuto).length, "all before nine, although the plan says afternoon");
+});
+
+test("made again with another opening picture: the OK he gave counts on, unless a required check fails now", () => {
+  const go = (bad: Parameters<typeof board>[0][]) => { world({ autopilot: false }); return transact((s) => { const d = made(s, 1, bad); d.yes = true; earlierYes(s, d, d.versions[0]); return structuredClone(d); }); };
+  const ok = go([]); assert.deepEqual([ok.status, ok.yes, ok.auto], ["approved", undefined, undefined]); assert.equal(load().proposals[0].status, "approved"); const no = go([{ role: "Compliance", id: "prices", note: "A price appears" }]); assert.equal(no.status, "awaiting-owner"); assert.match(no.log.at(-1)!.text, /Needs your OK once more: A price appears/);
+});
+
+test("an open Mac stays awake while posts wait, ten minutes at a time; never on another computer or when it is switched off", () => {
+  const was = { ...mac }, calls: string[][] = []; mac.run = (a) => { calls.push(a); }; const t = Date.now() + 3600000;
+  try { mac.platform = "linux"; assert.equal(stayAwake(true, t), false); mac.platform = "darwin"; assert.equal(stayAwake(false, t), false); assert.equal(stayAwake(true, t), true); assert.equal(stayAwake(true, t + 60000), false, "still awake"); assert.equal(stayAwake(true, t + 10 * 60000), true); process.env.KCMAS_AWAKE = "off"; assert.equal(stayAwake(true, t + 3600000), false); assert.deepEqual(calls, [["-i", "-t", "600"], ["-i", "-t", "600"]]); } finally { Object.assign(mac, was); delete process.env.KCMAS_AWAKE; }
 });
 
 test("without the autopilot nothing goes out before the owner's OK", async () => {
@@ -106,11 +140,11 @@ test("the owner lets KCMAS try again: only what is surely not out, at once, 15 m
   } finally { globalThis.fetch = f0; for (const k of ["META_TOKEN", "META_PAGE_ID", "PUBLIC_BASE_URL"]) if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
 });
 
-test("a Wi-Fi that blocks Facebook: KCMAS keeps trying all day without giving up, others go on, and it does not pour out the next morning", async () => {
+test("a Wi-Fi that blocks Facebook: KCMAS keeps trying, today and the day after, without giving up; others go on, and on the third day it is the owner's", async () => {
   let blocked = true; const w = world({ fail: (p) => (blocked && ["ig-reel", "ig-feed"].includes(p) ? new PostError("This internet connection does not reach Facebook and Instagram now (ETIMEDOUT).", true, 10, undefined, true) : null) }), P = () => dayFor(load(), D)!; const only = () => transact((s) => { const x = made(s, 1); x.platforms = x.platforms.filter((y) => ["ig-reel", "ig-feed", "yt-short"].includes(y.platform)); applyAutopilot(s, D); });
   only(); await w.run("16:00", "19:00"); for (const p of ["ig-reel", "ig-feed"] as const) { const o = P().published![p]!; assert.deepEqual([o.retry, o.offline], [true, true], `${p}: three hours later still trying`); } assert.equal(w.count("yt-short"), 1); assert.equal(handList(load(), at("19:00")).filter((x) => x.platform.startsWith("ig-")).length, 0); assert.ok(P().log.filter((l) => /no connection/.test(l.text)).length <= 2, "said once, not every ten minutes");
   blocked = false; await w.run("19:05", "20:00"); assert.deepEqual([w.count("ig-reel"), w.count("ig-feed")], [1, 1]); const t = (p: PlatformId) => mins(w.sent.find((x) => x.p === p)!.t); assert.ok(Math.abs(t("ig-reel") - t("ig-feed")) >= 15); assert.equal(P().published!["ig-reel"]!.error, undefined);
-  blocked = true; const w2 = world({ fail: (p) => (p.startsWith("ig-") ? new PostError("no way", true, 10, undefined, true) : null) }); only(); await w2.run("16:00", "23:55", 10); await w2.run("00:05", "00:05"); await w2.tick("07:00", "2027-03-11"); const o = P().published!["ig-reel"]!; assert.equal(o.retry, undefined); assert.equal(w2.count("ig-reel"), 0); assert.ok(handList(load(), at("07:01", "2027-03-11")).some((x) => x.platform === "ig-reel" && x.again), "the owner may still send it");
+  blocked = true; const w2 = world({ fail: (p) => (p.startsWith("ig-") ? new PostError("no way", true, 10, undefined, true) : null) }); only(); await w2.run("16:00", "23:55", 10); await w2.run("00:05", "00:05"); await w2.tick("07:00", "2027-03-11"); assert.equal(P().published!["ig-reel"]!.retry, true, "the next morning it still tries"); await w2.tick("07:00", "2027-03-12"); const o = P().published!["ig-reel"]!; assert.equal(o.retry, undefined); assert.equal(w2.count("ig-reel"), 0);
 });
 
 test("after a yes KCMAS looks whether the post is really there; when it is not, the owner sees it and may send it again", async () => {
@@ -135,7 +169,7 @@ test("Instagram answers with an error: KCMAS looks whether the post is there bef
   w = world({ fail }); says("unknown"); transact((s) => only(s, "ig-feed")); await w.run("16:00", "17:30"); assert.equal(asked.length, 3); assert.equal(w.count("ig-feed"), 0); assert.match(out().error!, /look there before you post it by hand/); assert.equal(handList(load(), at("17:30")).length, 1);
   // a post that failed with the version before this one
   w = world(); says({ id: "M9", url: "https://instagram.example/p/9" }); transact((s) => { only(s, "ig-feed"); const x = dayFor(s, D)!; x.status = "done"; x.packaged["ig-feed"] = "x"; x.published = { "ig-feed": { t: at("16:00").toISOString(), error: "Application request limit reached", tries: 1 } }; }); assert.equal(handList(load(), at("18:00")).length, 1); await w.tick("18:00"); assert.equal(asked[0].container, undefined); assert.equal(out().url, "https://instagram.example/p/9"); assert.equal(handList(load(), at("18:01")).length, 0);
-  w = world(); says("not"); transact((s) => { only(s, "ig-feed"); const x = dayFor(s, D)!; x.status = "done"; x.packaged["ig-feed"] = "x"; x.published = { "ig-feed": { t: at("16:00").toISOString(), error: "Application request limit reached", tries: 1 } }; }); await w.tick("08:00", "2027-03-11"); await w.tick("08:30", "2027-03-11"); assert.equal(asked.length, 1, "looked for once"); assert.equal(w.count("ig-feed"), 0, "yesterday's post is not sent this morning"); assert.equal(handList(load(), at("08:31", "2027-03-11")).length, 1); outlet.look = async () => "unknown";
+  w = world(); says("not"); transact((s) => { only(s, "ig-feed"); const x = dayFor(s, D)!; x.status = "done"; x.packaged["ig-feed"] = "x"; x.published = { "ig-feed": { t: at("16:00").toISOString(), error: "Application request limit reached", tries: 1 } }; }); await w.tick("08:00", "2027-03-11"); await w.tick("08:30", "2027-03-11"); assert.equal(asked.length, 1, "looked for once"); assert.equal(w.count("ig-feed"), 1, "it is surely not there: sent again, also the next morning"); outlet.look = async () => "unknown";
 });
 
 test("one more post today: its own idea and free times, at most five, not too late, never without photos", () => {

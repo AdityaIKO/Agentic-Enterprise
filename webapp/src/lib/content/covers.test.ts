@@ -27,7 +27,7 @@ test("a picture rests before it opens a post on the same social media again: sev
 
 test("what counts as shown: out, given to the owner, or still going out; not what was skipped, held back or never arrived", () => {
   const w = (o: Partial<ContentDay>, date = T) => whereabouts(day(date, ["ig-reel"], "a", { published: {}, ...o }), "ig-reel", T);
-  assert.equal(w({ published: { "ig-reel": { t: "", id: "1" } } }, "2026-01-01"), "out"); assert.equal(w({ handed: { "ig-reel": "x" } }), "out"); assert.equal(w({ packaged: { "ig-reel": "x" } }), "out"); assert.equal(w({ status: "approved" }), "planned"); assert.equal(w({ status: "awaiting-owner" }), "planned"); assert.equal(w({ status: "skipped" }), null); assert.equal(w({ held: { "ig-reel": "x" } }), null);
+  assert.equal(w({ published: { "ig-reel": { t: "", id: "1" } } }, "2026-01-01"), "out"); assert.equal(w({ handed: { "ig-reel": "x" } }), "out"); assert.equal(w({ packaged: { "ig-reel": "x" } }), "out"); assert.equal(w({ status: "approved" }), "planned"); assert.equal(w({ status: "awaiting-owner" }), "planned"); assert.deepEqual([w({ status: "approved" }, "2027-03-09"), w({ status: "awaiting-owner" }, "2027-03-09"), w({ status: "approved" }, "2027-03-08")], ["planned", null, null], "an approved post of yesterday still goes out"); assert.equal(w({ status: "skipped" }), null); assert.equal(w({ held: { "ig-reel": "x" } }), null);
   assert.equal(w({ published: { "ig-reel": { t: "", error: "no" } }, packaged: { "ig-reel": "x" } }), "planned", "it may be sent again"); assert.equal(w({ published: { "ig-reel": { t: "", error: "no" } } }, "2027-03-01"), null, "it never went out: the picture is free");
 });
 

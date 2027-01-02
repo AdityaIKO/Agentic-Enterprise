@@ -25,7 +25,7 @@ export function whereabouts(d: ContentDay, p: PlatformId, today: string): "out" 
   const o = d.published?.[p]; if (d.handed?.[p] || (o && !o.error)) return "out"; if (!coverOf(renderOf(d, p)) || ["skipped", "failed", "brief"].includes(d.status) && !d.packaged[p]) return null;
   const recent = Date.parse(today) - Date.parse(d.date) <= 86400000; if (o?.error) return recent ? "planned" : null; if (d.held?.[p]) return null;
   if (d.packaged[p]) return "out";                       // given to the owner to post by hand
-  return recent && d.date >= today ? "planned" : null;
+  return recent && (d.date >= today || d.status === "approved" /* late: it still goes out */) ? "planned" : null;
 }
 const alike = (a: ContentAsset, b: ContentAsset) => a.id === b.id || (!!a.dhash && !!b.dhash && hamming(a.dhash, b.dhash) <= LIMITS.nearDuplicate);
 
